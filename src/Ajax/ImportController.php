@@ -354,7 +354,7 @@ final class ImportController
         $status = match ($result->errorCode) {
             'capability_denied' => 403,
             'post_not_found' => 404,
-            'reimport_conflict', 'stale_subtree' => 409,
+            'reimport_conflict', 'stale_subtree', 'selector_conflict' => 409,
             'payload_rejected', 'empty_html', 'invalid_post_id' => 400,
             default => 422,
         };

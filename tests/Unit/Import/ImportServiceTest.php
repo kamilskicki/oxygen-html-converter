@@ -350,7 +350,7 @@ final class ImportServiceTest extends TestCase
         $this->assertSame('journal_empty', $this->service->undo($postId)->errorCode);
     }
 
-    public function testSameNameSelectorOverwriteIsReportedAndRestoredSelectivelyOnUndo(): void
+    public function testUnownedExistingSelectorConflictFailsBeforeWritingAndIdenticalContentReuses(): void
     {
         $postId = $this->createExistingPostWithUserSections();
         $originalSelector = [
@@ -367,38 +367,109 @@ final class ImportServiceTest extends TestCase
             'variables' => [],
             'variableCollections' => [],
         ];
-        $this->runtime->overwriteExistingSelectorName = 'ohc-btn';
 
-        $importResult = $this->service->import(
+        // 1. Existing site selector not owned by this post fails BEFORE writing anything (0 htmlToPage calls, 0 draft created).
+        $conflict = $this->service->import(
             new DialectPayload('<div class="ohc-btn"><p>Hi</p></div>', '.ohc-btn { color: red; }'),
+            ImportTarget::createDraft('Conflict Draft')
+        );
+        $this->assertFalse($conflict->success);
+        $this->assertSame('selector_conflict', $conflict->errorCode);
+        $this->assertStringContainsString('ohc-btn', (string) $conflict->error);
+        $this->assertSame([], $this->runtime->htmlToPageCalls);
+        $this->assertSame([$originalSelector], $this->runtime->designStore['selectors']);
+        $this->assertArrayNotHasKey(11, $GLOBALS['__wp_posts']);
+
+        // 2. Unprefixed site selector (.btn) is rejected at DialectSanitizer before touching store.
+        $unprefixed = $this->service->import(
+            new DialectPayload('<div class="btn"><p>Hi</p></div>', '.btn { color: red; }'),
             ImportTarget::existingPost($postId)
         );
-        $this->assertTrue($importResult->success);
-        $this->assertSame(1, $importResult->counts['overwrittenSelectors']);
-        $this->assertContains('overwritten existing selector ohc-btn', $importResult->notices);
-        $this->assertSame('#ff0000', $this->runtime->designStore['selectors'][0]['properties']['breakpoint_base']['typography']['color']);
+        $this->assertFalse($unprefixed->success);
+        $this->assertSame('payload_rejected', $unprefixed->errorCode);
+        $this->assertSame([], $this->runtime->htmlToPageCalls);
 
-        // Undo while unchanged restores the single previous record.
-        $undoResult = $this->service->undo($postId);
-        $this->assertTrue($undoResult->success);
-        $this->assertSame(1, $undoResult->counts['restoredSelectors']);
-        $this->assertSame($originalSelector, $this->runtime->designStore['selectors'][0]);
+        // 3. Identical content for a plugin-created selector is reused cleanly and recorded in usedSelectors;
+        //    different CSS for that same selector on another post fails BEFORE writing anything.
+        $this->runtime->designStore = [
+            'selectors' => [],
+            'selectorCollections' => [],
+            'variables' => [],
+            'variableCollections' => [],
+        ];
+        $n = 0;
+        $this->runtime->htmlToPageHandler = function (int $pid, string $html, array $args, FakeOxygenRuntime $r) use (&$n): array {
+            unset($args);
+            $n++;
+            $nodeId = 200 + $n * 10;
+            preg_match('/data-ohc-import="([^"]+)"/', $html, $m);
+            $t = $r->trees[$pid];
+            $t['root']['children'][] = [
+                'id' => $nodeId,
+                'data' => [
+                    'type' => 'OxygenElements\\Container',
+                    'properties' => ['settings' => ['advanced' => ['attributes' => [['name' => 'data-ohc-import', 'value' => $m[1] ?? '']]]]],
+                ],
+                'children' => [],
+            ];
+            $r->trees[$pid] = $t;
+            preg_match_all('/class="([^"]+)"/', $html, $cm);
+            foreach ($cm[1] as $c) {
+                foreach (preg_split('/\s+/', trim($c)) ?: [] as $name) {
+                    if ($name === '') {
+                        continue;
+                    }
+                    $found = false;
+                    foreach ($r->designStore['selectors'] as $s) {
+                        if (($s['name'] ?? '') === $name) {
+                            $found = true;
+                            break;
+                        }
+                    }
+                    if (!$found) {
+                        $r->designStore['selectors'][] = [
+                            'id' => 'id-' . $name,
+                            'name' => $name,
+                            'type' => 'class',
+                            'collection' => 'Imported HTML',
+                            'properties' => ['breakpoint_base' => ['typography' => ['color' => '#123']]],
+                        ];
+                    }
+                }
+            }
+            return ['success' => true, 'inserted_element_ids' => [$nodeId], 'created_selectors' => 1, 'created_variables' => 0, 'created_blocks' => [], 'warnings' => []];
+        };
 
-        // Re-import overwriting `ohc-btn`, then user edits `ohc-btn` -> undo MUST keep user's edit and report it.
-        $this->runtime->overwriteExistingSelectorName = 'ohc-btn';
-        $import2 = $this->service->import(
-            new DialectPayload('<div class="ohc-btn"><p>Hi 2</p></div>', '.ohc-btn { color: red; }'),
-            ImportTarget::existingPost($postId)
+        $p1 = $postId;
+        $p2 = $this->createExistingPostWithUserSections();
+
+        $r1 = $this->service->import(
+            new DialectPayload('<div class="ohc-card-a">A</div>', '.ohc-card-a { color: #123; }'),
+            ImportTarget::existingPost($p1)
         );
-        $this->assertTrue($import2->success);
-        $this->runtime->designStore['selectors'][0]['properties']['breakpoint_base']['typography']['color'] = '#00ff00';
+        $this->assertTrue($r1->success);
 
-        $undo2 = $this->service->undo($postId);
-        $this->assertTrue($undo2->success);
-        $this->assertSame(0, $undo2->counts['restoredSelectors']);
-        $this->assertSame(1, $undo2->counts['keptEditedSelectors']);
-        $this->assertContains('kept edited selector ohc-btn', $undo2->notices);
-        $this->assertSame('#00ff00', $this->runtime->designStore['selectors'][0]['properties']['breakpoint_base']['typography']['color']);
+        // Identical CSS on P2 reuses without error and records as used.
+        $r2 = $this->service->import(
+            new DialectPayload('<div class="ohc-card-a">B</div>', '.ohc-card-a { color: #123; }'),
+            ImportTarget::existingPost($p2)
+        );
+        $this->assertTrue($r2->success);
+        $p2Journal = $this->journal->read($p2);
+        $this->assertNotNull($p2Journal);
+        $this->assertSame([], $p2Journal['createdSelectors']);
+        $this->assertContains('ohc-card-a', array_column($p2Journal['usedSelectors'], 'name'));
+
+        // Different CSS for ohc-card-a on P3 fails BEFORE writing anything.
+        $p3 = $this->createExistingPostWithUserSections();
+        $callsBefore = count($this->runtime->htmlToPageCalls);
+        $r3 = $this->service->import(
+            new DialectPayload('<div class="ohc-card-a">C</div>', '.ohc-card-a { color: #999; }'),
+            ImportTarget::existingPost($p3)
+        );
+        $this->assertFalse($r3->success);
+        $this->assertSame('selector_conflict', $r3->errorCode);
+        $this->assertCount($callsBefore, $this->runtime->htmlToPageCalls);
     }
 
     public function testUndoRefusesEditedSubtreeUnlessForceIsTrueAndDeletesEmptyTreeOnPlainPost(): void
@@ -853,9 +924,17 @@ final class ImportServiceTest extends TestCase
         $this->assertSame(['site-var', 'var-edited-drop'], $varIdsAfterUndo);
     }
 
-    public function testReplaceRestoresPrunedRecordsIfPostPruneStepFails(): void
+    public function testReplaceRestoresPrunedRecordsAtOriginalIndexIfPostPruneStepFails(): void
     {
         $postId = $this->createExistingPostWithUserSections();
+        $this->runtime->designStore = [
+            'selectors' => [
+                ['id' => 'site-before', 'name' => 'site-before', 'type' => 'class', 'collection' => 'Default'],
+            ],
+            'selectorCollections' => ['Default'],
+            'variables' => [],
+            'variableCollections' => [],
+        ];
         $this->runtime->nextVariablesToCreate = [
             ['id' => 'var-drop-1', 'cssVariableName' => 'ohc-drop-var', 'type' => 'color', 'value' => '#123'],
         ];
@@ -864,10 +943,12 @@ final class ImportServiceTest extends TestCase
             ImportTarget::existingPost($postId)
         );
         $this->assertTrue($first->success);
-        $firstSelId = $this->runtime->designStore['selectors'][0]['id'];
+        $firstSelId = $this->runtime->designStore['selectors'][1]['id'];
+        // Append another site selector AFTER our imported selector so our selector sits at index 1.
+        $this->runtime->designStore['selectors'][] = ['id' => 'site-after', 'name' => 'site-after', 'type' => 'class', 'collection' => 'Default'];
 
-        // During replace, saveSelectors prunes $firstSelId, then saveVariables throws on first call
-        // (simulating a store write error mid-reconciliation). Rollback must restore $firstSelId!
+        // During replace, saveSelectors prunes $firstSelId at index 1, then saveVariables throws on first call.
+        // Rollback must restore $firstSelId AT ITS ORIGINAL INDEX 1 (preserving CSS cascade order, L4).
         $this->runtime->onSaveVariables = static function (array $vars, array $cols, int $callCount): void {
             unset($vars, $cols);
             if ($callCount === 1) {
@@ -882,8 +963,210 @@ final class ImportServiceTest extends TestCase
         );
         $this->assertFalse($failed->success);
         $this->assertTrue($failed->rolledBack);
-        $this->assertContains($firstSelId, array_column($this->runtime->designStore['selectors'], 'id'));
+        $this->assertSame(['site-before', $firstSelId, 'site-after'], array_column($this->runtime->designStore['selectors'], 'id'));
         $this->assertContains('var-drop-1', array_column($this->runtime->designStore['variables'], 'id'));
+    }
+
+    /**
+     * Regression for C5 H2 PoC (`PruneCrossPostPocTest`):
+     * Two pages share a deterministic class (`ohc-heading-1u2i9`).
+     * - Undoing or replacing page 1 keeps `ohc-heading-1u2i9` styled for page 2
+     *   and transfers ownership to page 2.
+     * - Undoing BOTH pages removes `ohc-heading-1u2i9` cleanly with zero orphans.
+     */
+    public function testSharedDeterministicSelectorSurvivesUndoAndReplaceAcrossPagesAndRemovedWhenAllUndone(): void
+    {
+        foreach (['undo', 'replace'] as $mode) {
+            $GLOBALS['__wp_posts'] = [];
+            $GLOBALS['__wp_post_meta'] = [];
+            $GLOBALS['__wp_options'] = [];
+            $GLOBALS['__wp_next_post_id'] = 10;
+            $this->runtime->trees = [];
+            $this->runtime->designStore = [
+                'selectors' => [],
+                'selectorCollections' => [],
+                'variables' => [],
+                'variableCollections' => [],
+            ];
+
+            $n = 0;
+            $this->runtime->htmlToPageHandler = function (int $pid, string $html, array $args, FakeOxygenRuntime $r) use (&$n): array {
+                unset($args);
+                $n++;
+                $nodeId = 100 + $n * 10;
+                preg_match('/data-ohc-import="([^"]+)"/', $html, $m);
+                $t = $r->trees[$pid];
+                $t['root']['children'][] = [
+                    'id' => $nodeId,
+                    'data' => [
+                        'type' => 'OxygenElements\\Container',
+                        'properties' => ['settings' => ['advanced' => ['attributes' => [['name' => 'data-ohc-import', 'value' => $m[1] ?? '']]]]],
+                    ],
+                    'children' => [],
+                ];
+                $r->trees[$pid] = $t;
+                preg_match_all('/class="([^"]+)"/', $html, $cm);
+                $names = [];
+                foreach ($cm[1] as $c) {
+                    foreach (preg_split('/\s+/', trim($c)) ?: [] as $x) {
+                        if ($x !== '') {
+                            $names[$x] = true;
+                        }
+                    }
+                }
+                if (!in_array('Imported HTML', $r->designStore['selectorCollections'], true)) {
+                    $r->designStore['selectorCollections'][] = 'Imported HTML';
+                }
+                foreach (array_keys($names) as $name) {
+                    $exists = false;
+                    foreach ($r->designStore['selectors'] as $s) {
+                        if (($s['name'] ?? '') === $name) {
+                            $exists = true;
+                            break;
+                        }
+                    }
+                    if (!$exists) {
+                        $r->designStore['selectors'][] = [
+                            'id' => 'id-' . $name,
+                            'name' => $name,
+                            'type' => 'class',
+                            'collection' => 'Imported HTML',
+                            'properties' => ['breakpoint_base' => ['typography' => ['color' => '#123']]],
+                        ];
+                    }
+                }
+                return ['success' => true, 'inserted_element_ids' => [$nodeId], 'created_selectors' => 1, 'created_variables' => 0, 'created_blocks' => [], 'warnings' => []];
+            };
+
+            $p1 = $this->createExistingPostWithUserSections();
+            $p2 = $this->createExistingPostWithUserSections();
+
+            $this->assertTrue($this->service->import(
+                new DialectPayload('<h1 class="ohc-heading-1u2i9">A</h1>', '.ohc-heading-1u2i9 { color: #123; }'),
+                ImportTarget::existingPost($p1)
+            )->success);
+            $this->assertTrue($this->service->import(
+                new DialectPayload('<h1 class="ohc-heading-1u2i9">B</h1>', '.ohc-heading-1u2i9 { color: #123; }'),
+                ImportTarget::existingPost($p2)
+            )->success);
+
+            if ($mode === 'replace') {
+                $r = $this->service->import(
+                    new DialectPayload('<h1 class="ohc-heading-zzzzz">A2</h1>', '.ohc-heading-zzzzz { color: #456; }'),
+                    ImportTarget::existingPost($p1),
+                    ['replace' => true]
+                );
+                $this->assertTrue($r->success, "[$mode] replace on P1 failed");
+                $namesAfterP1 = array_column($this->runtime->designStore['selectors'], 'name');
+                $this->assertContains('ohc-heading-1u2i9', $namesAfterP1, "[$mode] P2's shared selector must survive P1 replace");
+                $this->assertContains('ohc-heading-zzzzz', $namesAfterP1);
+
+                // Undo P2 -> shared selector is now unreferenced everywhere and MUST be removed!
+                $this->assertTrue($this->service->undo($p2)->success);
+                $this->assertSame(['ohc-heading-zzzzz'], array_column($this->runtime->designStore['selectors'], 'name'));
+
+                // Undo P1 -> P1's new selector is also removed cleanly!
+                $this->assertTrue($this->service->undo($p1)->success);
+                $this->assertSame([], $this->runtime->designStore['selectors']);
+            } else {
+                $r = $this->service->undo($p1);
+                $this->assertTrue($r->success, "[$mode] undo on P1 failed");
+                $namesAfterP1 = array_column($this->runtime->designStore['selectors'], 'name');
+                $this->assertContains('ohc-heading-1u2i9', $namesAfterP1, "[$mode] P2's shared selector must survive P1 undo");
+
+                // Undo P2 -> ownership transferred to P2 now removes it cleanly!
+                $this->assertTrue($this->service->undo($p2)->success);
+                $this->assertSame([], $this->runtime->designStore['selectors']);
+            }
+        }
+    }
+
+    public function testUndoAndReplaceKeepSelectorsManuallyReferencedInAnotherPostsOxygenTree(): void
+    {
+        $p1 = $this->createExistingPostWithUserSections();
+        $p2 = $this->createExistingPostWithUserSections();
+
+        $r1 = $this->service->import(
+            new DialectPayload('<div class="ohc-block">Hi</div>', '.ohc-block { display: flex; }'),
+            ImportTarget::existingPost($p1)
+        );
+        $this->assertTrue($r1->success);
+        $createdSelName = (string) $this->runtime->designStore['selectors'][0]['name'];
+
+        // User manually applies P1's imported class to an element in P2 (P2 has NO import journal!).
+        $this->runtime->trees[$p2]['root']['children'][0]['data']['properties'] = [
+            'meta' => ['classes' => [$createdSelName]],
+        ];
+
+        $undoP1 = $this->service->undo($p1);
+        $this->assertTrue($undoP1->success);
+        $this->assertSame(0, $undoP1->counts['removedSelectors']);
+        $this->assertContains($createdSelName, array_column($this->runtime->designStore['selectors'], 'name'));
+    }
+
+    /**
+     * Explicit verification of Item D:
+     * Import A -> Import B with replace -> Undo => selectors created by A that B no longer
+     * uses are pruned at replace time, and undo leaves zero orphaned selectors.
+     */
+    public function testImportAThenReplaceBThenUndoLeavesZeroOrphanedSelectors(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+        $callNum = 0;
+        $this->runtime->htmlToPageHandler = function (int $pid, string $html, array $args, FakeOxygenRuntime $r) use (&$callNum): array {
+            $callNum++;
+            $nodeId = 300 + $callNum * 10;
+            preg_match('/data-ohc-import="([^"]+)"/', $html, $m);
+            $t = $r->trees[$pid];
+            $children = $t['root']['children'];
+            $pos = isset($args['position']) ? (int) $args['position'] : count($children);
+            array_splice($children, max(0, min($pos, count($children))), 0, [[
+                'id' => $nodeId,
+                'data' => [
+                    'type' => 'OxygenElements\\Container',
+                    'properties' => ['settings' => ['advanced' => ['attributes' => [['name' => 'data-ohc-import', 'value' => $m[1] ?? '']]]]],
+                ],
+                'children' => [],
+            ]]);
+            $t['root']['children'] = $children;
+            $r->trees[$pid] = $t;
+
+            if (!in_array('Imported HTML', $r->designStore['selectorCollections'], true)) {
+                $r->designStore['selectorCollections'][] = 'Imported HTML';
+            }
+            if ($callNum === 1) {
+                $r->designStore['selectors'][] = ['id' => 'id-a1', 'name' => 'ohc-a1', 'type' => 'class', 'collection' => 'Imported HTML', 'properties' => ['color' => '#111']];
+                $r->designStore['selectors'][] = ['id' => 'id-a2', 'name' => 'ohc-a2', 'type' => 'class', 'collection' => 'Imported HTML', 'properties' => ['color' => '#222']];
+                return ['success' => true, 'inserted_element_ids' => [$nodeId], 'created_selectors' => 2, 'created_variables' => 0, 'created_blocks' => [], 'warnings' => []];
+            }
+            $r->designStore['selectors'][] = ['id' => 'id-b1', 'name' => 'ohc-b1', 'type' => 'class', 'collection' => 'Imported HTML', 'properties' => ['color' => '#333']];
+            return ['success' => true, 'inserted_element_ids' => [$nodeId], 'created_selectors' => 1, 'created_variables' => 0, 'created_blocks' => [], 'warnings' => []];
+        };
+
+        // Import A creates ohc-a1 and ohc-a2.
+        $resA = $this->service->import(
+            new DialectPayload('<div class="ohc-a1 ohc-a2">A</div>', '.ohc-a1 { color: #111; } .ohc-a2 { color: #222; }'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($resA->success);
+        $this->assertSame(['ohc-a1', 'ohc-a2'], array_column($this->runtime->designStore['selectors'], 'name'));
+
+        // Import B with replace=true keeps ohc-a1, adds ohc-b1, and drops ohc-a2.
+        $resB = $this->service->import(
+            new DialectPayload('<div class="ohc-a1 ohc-b1">B</div>', '.ohc-a1 { color: #111; } .ohc-b1 { color: #333; }'),
+            ImportTarget::existingPost($postId),
+            ['replace' => true]
+        );
+        $this->assertTrue($resB->success);
+        $this->assertSame(1, $resB->counts['prunedPreviousSelectors']);
+        $this->assertSame(['ohc-a1', 'ohc-b1'], array_column($this->runtime->designStore['selectors'], 'name'));
+
+        // Undo removes both ohc-a1 (from A) and ohc-b1 (from B), leaving ZERO orphaned selectors or collections.
+        $undo = $this->service->undo($postId);
+        $this->assertTrue($undo->success);
+        $this->assertSame(2, $undo->counts['removedSelectors']);
+        $this->assertSame([], $this->runtime->designStore['selectors']);
+        $this->assertSame([], $this->runtime->designStore['selectorCollections']);
     }
 
     private function createExistingPostWithUserSections(): int

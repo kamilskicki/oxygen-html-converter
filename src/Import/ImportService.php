@@ -110,43 +110,15 @@ final class ImportService
             return ImportResult::failed(__('The sanitised HTML fragment is empty; nothing to import.', 'oxygen-html-converter'), 'empty_html', $target->postId, $sanitized->findings, [], $this->elapsedMs($startNs));
         }
 
-        $createdDraft = false;
-        if ($target->isNewDraft()) {
-            $inserted = wp_insert_post([
-                'post_type' => $target->postType,
-                'post_status' => 'draft',
-                'post_title' => $target->title !== '' ? $target->title : __('Imported Page', 'oxygen-html-converter'),
-                'post_content' => '',
-            ], true);
-
-            if ($inserted instanceof WP_Error || (int) $inserted < 1) {
-                $msg = $inserted instanceof WP_Error ? $this->wpErrorMessage($inserted, __('Failed to create draft post.', 'oxygen-html-converter')) : __('Failed to create draft post.', 'oxygen-html-converter');
-                return ImportResult::failed($msg, 'draft_creation_failed', null, $sanitized->findings, [], $this->elapsedMs($startNs));
-            }
-
-            $postId = (int) $inserted;
-            $createdDraft = true;
-            if (!current_user_can('edit_post', $postId)) {
-                wp_delete_post($postId, true);
-                return ImportResult::failed(__('You do not have permission to edit the newly created draft post.', 'oxygen-html-converter'), 'capability_denied', null, $sanitized->findings, [], $this->elapsedMs($startNs));
-            }
-        } else {
-            $postId = (int) $target->postId;
-        }
-
         $importId = bin2hex(random_bytes(6));
         $markedHtml = $this->stampImportMarker($sanitized->html, $importId, $sanitized->leftoverCss !== '');
 
         try {
             return $this->runtime->withDesignLock(
-                fn (): ImportResult => $this->executeImportLocked($postId, $createdDraft, $importId, $markedHtml, $sanitized, $options, $startNs)
+                fn (): ImportResult => $this->executeImportLocked($target, $importId, $markedHtml, $sanitized, $options, $startNs)
             );
         } catch (Throwable $e) {
-            if ($createdDraft) {
-                wp_delete_post($postId, true);
-                $this->journal->delete($postId);
-            }
-            return ImportResult::failed($e->getMessage(), 'design_lock_failed', $createdDraft ? null : $postId, $sanitized->findings, [], $this->elapsedMs($startNs));
+            return ImportResult::failed($e->getMessage(), 'design_lock_failed', $target->postId, $sanitized->findings, [], $this->elapsedMs($startNs));
         }
     }
 
@@ -214,8 +186,7 @@ final class ImportService
      * @param array<string, mixed> $options
      */
     private function executeImportLocked(
-        int $postId,
-        bool $createdDraft,
+        ImportTarget $target,
         string $importId,
         string $markedHtml,
         SanitizerResult $sanitized,
@@ -223,14 +194,68 @@ final class ImportService
         int $startNs
     ): ImportResult {
         $notices = [];
-        $recoveredPending = $this->recoverPendingImports($postId, $notices);
+        $targetPostId = $target->isNewDraft() ? 0 : (int) $target->postId;
+        $recoveredPending = $this->recoverPendingImports($targetPostId, $notices);
 
-        $previousJournal = $this->journal->read($postId);
+        $previousJournal = $targetPostId > 0 ? $this->journal->read($targetPostId) : null;
         $previousCompleted = is_array($previousJournal) && ($previousJournal['status'] ?? '') === ImportJournal::STATUS_COMPLETED
             ? $previousJournal
             : null;
 
         $beforeStore = $this->runtime->readDesignStore();
+        $allJournals = $this->journal->readAllCompleted();
+        $incomingCssHashes = $this->extractSelectorCssHashes($sanitized->css);
+
+        // H1 server defence in depth: never overwrite an existing site selector that this
+        // post's journal does not exclusively own (identical content = reuse, recorded as "used").
+        $conflicts = $this->findUnownedSelectorConflicts(
+            $targetPostId,
+            $beforeStore,
+            $incomingCssHashes,
+            $previousCompleted,
+            $allJournals
+        );
+        if ($conflicts !== []) {
+            return ImportResult::failed(
+                sprintf(
+                    /* translators: %s: comma-separated list of conflicting selector names. */
+                    __('Import aborted: selector(s) already exist in the site design store with different styles and are not owned by this post: %s', 'oxygen-html-converter'),
+                    implode(', ', $conflicts)
+                ),
+                'selector_conflict',
+                $target->postId,
+                $sanitized->findings,
+                [],
+                $this->elapsedMs($startNs),
+                false,
+                $notices
+            );
+        }
+
+        $createdDraft = false;
+        if ($target->isNewDraft()) {
+            $inserted = wp_insert_post([
+                'post_type' => $target->postType,
+                'post_status' => 'draft',
+                'post_title' => $target->title !== '' ? $target->title : __('Imported Page', 'oxygen-html-converter'),
+                'post_content' => '',
+            ], true);
+
+            if ($inserted instanceof WP_Error || (int) $inserted < 1) {
+                $msg = $inserted instanceof WP_Error ? $this->wpErrorMessage($inserted, __('Failed to create draft post.', 'oxygen-html-converter')) : __('Failed to create draft post.', 'oxygen-html-converter');
+                return ImportResult::failed($msg, 'draft_creation_failed', null, $sanitized->findings, [], $this->elapsedMs($startNs), false, $notices);
+            }
+
+            $postId = (int) $inserted;
+            $createdDraft = true;
+            if (!current_user_can('edit_post', $postId)) {
+                wp_delete_post($postId, true);
+                return ImportResult::failed(__('You do not have permission to edit the newly created draft post.', 'oxygen-html-converter'), 'capability_denied', null, $sanitized->findings, [], $this->elapsedMs($startNs), false, $notices);
+            }
+        } else {
+            $postId = $targetPostId;
+        }
+
         $treeBefore = $this->runtime->readTree($postId);
         $hadTreeBefore = $treeBefore !== null;
 
@@ -278,13 +303,16 @@ final class ImportService
 
         $vendorWarnings = [];
         $removedPreviousSubtree = false;
-        /** @var array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $prunedDuringReplace */
+        /** @var array{selectors: list<array{index: int, record: array<string, mixed>}>, selectorCollections: list<string>, variables: list<array{index: int, record: array<string, mixed>}>, variableCollections: list<string>} $prunedDuringReplace */
         $prunedDuringReplace = [
             'selectors' => [],
             'selectorCollections' => [],
             'variables' => [],
             'variableCollections' => [],
         ];
+        /** @var array<int, array<string, mixed>> $transferredJournalBackups */
+        $transferredJournalBackups = [];
+        $failureCode = 'importer_failed';
 
         try {
             $removedPreviousCount = 0;
@@ -356,7 +384,22 @@ final class ImportService
             }
 
             $afterStore = $this->runtime->readDesignStore();
-            $diff = $this->computeDesignStoreDiff($beforeStore, $afterStore);
+            $diff = $this->computeDesignStoreDiff($beforeStore, $afterStore, $incomingCssHashes);
+
+            // Post-write defence in depth: if the vendor mutated any selector not exclusively
+            // owned by this post, roll back immediately and report selector_conflict.
+            $unownedOverwritten = $this->findUnownedOverwrittenSelectors($postId, $diff['overwrittenSelectors'], $previousCompleted, $allJournals);
+            if ($unownedOverwritten !== []) {
+                $failureCode = 'selector_conflict';
+                throw new RuntimeException(
+                    sprintf(
+                        /* translators: %s: comma-separated list of conflicting selector names. */
+                        __('Import aborted: selector(s) already exist in the site design store with different styles and are not owned by this post: %s', 'oxygen-html-converter'),
+                        implode(', ', $unownedOverwritten)
+                    )
+                );
+            }
+
             $prunedPreviousSelectors = 0;
             $prunedPreviousVariables = 0;
             $newlyOverwrittenIds = [];
@@ -364,6 +407,7 @@ final class ImportService
                 $newlyOverwrittenIds[$ov['id']] = true;
             }
 
+            $effectiveStore = $afterStore;
             if (!empty($options['replace']) && $previousCompleted !== null) {
                 $reconciled = $this->reconcileReplacedOwnership(
                     $postId,
@@ -373,12 +417,17 @@ final class ImportService
                     $afterStore,
                     $sanitized,
                     $markedLoc,
+                    $treeAfter,
+                    $incomingCssHashes,
+                    $allJournals,
                     $notices,
-                    $prunedDuringReplace
+                    $prunedDuringReplace,
+                    $transferredJournalBackups
                 );
                 $diff = $reconciled['diff'];
                 $prunedPreviousSelectors = $reconciled['prunedSelectors'];
                 $prunedPreviousVariables = $reconciled['prunedVariables'];
+                $effectiveStore = $reconciled['store'];
             }
 
             foreach ($diff['overwrittenSelectors'] as $overwritten) {
@@ -386,6 +435,8 @@ final class ImportService
                     $notices[] = sprintf('overwritten existing selector %s', $overwritten['name']);
                 }
             }
+
+            $used = $this->computeUsedDesignTokens($effectiveStore, $diff, $sanitized, $markedLoc);
 
             $this->journal->saveCompleted($postId, array_merge([
                 'importId' => $importId,
@@ -395,6 +446,8 @@ final class ImportService
                 'subtreeHash' => $markedLoc !== null ? ImportJournal::hashValue($markedLoc['node']) : null,
                 'parentId' => $markedLoc['parentId'] ?? null,
                 'position' => $markedLoc['index'] ?? null,
+                'usedSelectors' => $used['selectors'],
+                'usedVariables' => $used['variables'],
             ], $diff));
 
             return ImportResult::succeeded(
@@ -432,6 +485,7 @@ final class ImportService
                 $removedPreviousSubtree ? $replacedSubtreeInfo : null,
                 $previousCompleted,
                 $prunedDuringReplace,
+                $transferredJournalBackups,
                 $notices,
                 $rollbackError
             );
@@ -447,7 +501,7 @@ final class ImportService
 
             return ImportResult::failed(
                 $errorMessage,
-                'importer_failed',
+                $failureCode,
                 $createdDraft ? null : $postId,
                 $sanitized->findings,
                 $vendorWarnings,
@@ -508,11 +562,12 @@ final class ImportService
             $this->persistOrDeleteTree($postId, $currentTree, !empty($record['hadTreeBefore']));
         }
 
-        $diffStats = $this->revertDesignStoreDiff($record, $notices);
+        $remainingPostTree = $this->runtime->readTree($postId);
+        $diffStats = $this->revertDesignStoreDiff($record, $notices, $postId, $remainingPostTree, true);
         $this->runtime->regenerateCss($postId);
         $this->journal->delete($postId);
 
-            return ImportResult::succeeded($postId, $editUrl, $viewUrl, [], array_merge(['removedSubtree' => $removedSubtree ? 1 : 0], $diffStats), [], [], $this->elapsedMs($startNs), null, $notices, $importId !== '' ? $importId : null);
+        return ImportResult::succeeded($postId, $editUrl, $viewUrl, [], array_merge(['removedSubtree' => $removedSubtree ? 1 : 0], $diffStats), [], [], $this->elapsedMs($startNs), null, $notices, $importId !== '' ? $importId : null);
     }
 
     /**
@@ -627,11 +682,12 @@ final class ImportService
      * @param array{node: array<string, mixed>, parentId: int, index: int}|null $restorableSubtree
      * @param array<string, mixed>|null                                         $previousCompleted
      * @param array{
-     *     selectors: list<array<string, mixed>>,
+     *     selectors: list<array{index: int, record: array<string, mixed>}>,
      *     selectorCollections: list<string>,
-     *     variables: list<array<string, mixed>>,
+     *     variables: list<array{index: int, record: array<string, mixed>}>,
      *     variableCollections: list<string>
      * } $prunedDuringReplace
+     * @param array<int, array<string, mixed>>                                  $transferredJournalBackups
      * @param list<string>                                                      $notices
      */
     private function rollbackAfterFailureLocked(
@@ -643,6 +699,7 @@ final class ImportService
         ?array $restorableSubtree,
         ?array $previousCompleted,
         array $prunedDuringReplace,
+        array $transferredJournalBackups,
         array &$notices,
         ?string &$rollbackError
     ): bool {
@@ -651,10 +708,18 @@ final class ImportService
 
         try {
             $failedDiff = $this->computeDesignStoreDiff($beforeStore, $this->runtime->readDesignStore());
-            $this->revertDesignStoreDiff($failedDiff, $notices);
+            $this->revertDesignStoreDiff($failedDiff, $notices, $postId, null, false);
             $this->restorePrunedDesignRecords($prunedDuringReplace);
         } catch (Throwable $e) {
             $errors[] = $e->getMessage();
+        }
+
+        foreach ($transferredJournalBackups as $otherPostId => $originalOtherRecord) {
+            try {
+                $this->journal->saveCompleted($otherPostId, $originalOtherRecord);
+            } catch (Throwable $e) {
+                $errors[] = $e->getMessage();
+            }
         }
 
         if ($createdDraft) {
@@ -707,14 +772,17 @@ final class ImportService
 
     /**
      * Reconcile selector/variable ownership across a replace import:
-     * - Carry forward previously created records that remain referenced (updating hashes).
-     * - Remove previously created records no longer referenced when still unmodified.
-     * - Preserve original `previous` snapshots for repeatedly overwritten site records
-     *   and restore unreferenced unmodified overwritten records.
+     * - Carry forward previously created records that remain referenced on this post.
+     * - If another post's journal lists a previously created record as used, keep it
+     *   in the site store and transfer ownership to a remaining user post's journal.
+     * - If another post's Oxygen tree (or this post's remaining tree) references a
+     *   previously created record, keep it in the site store.
+     * - Only remove previously created records that are unreferenced everywhere AND
+     *   unmodified since import.
      *
      * @param array<string, mixed> $previousCompleted
      * @param array{
-     *     createdSelectors: list<array{id: string, name: string, hash: string}>,
+     *     createdSelectors: list<array{id: string, name: string, hash: string, cssHash?: string}>,
      *     overwrittenSelectors: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
      *     createdSelectorCollections: list<string>,
      *     createdVariables: list<array{id: string, name: string, hash: string}>,
@@ -724,11 +792,15 @@ final class ImportService
      * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $beforeStore
      * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $afterStore
      * @param array{node: array<string, mixed>, parentId: int, index: int}|null $markedLoc
+     * @param array<string, mixed>|null $treeAfter
+     * @param array<string, string> $incomingCssHashes
+     * @param array<int, array<string, mixed>> $allJournals
      * @param list<string> $notices
-     * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $prunedDuringReplace
+     * @param array{selectors: list<array{index: int, record: array<string, mixed>}>, selectorCollections: list<string>, variables: list<array{index: int, record: array<string, mixed>}>, variableCollections: list<string>} $prunedDuringReplace
+     * @param array<int, array<string, mixed>> $transferredJournalBackups
      * @return array{
      *     diff: array{
-     *         createdSelectors: list<array{id: string, name: string, hash: string}>,
+     *         createdSelectors: list<array{id: string, name: string, hash: string, cssHash?: string}>,
      *         overwrittenSelectors: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
      *         createdSelectorCollections: list<string>,
      *         createdVariables: list<array{id: string, name: string, hash: string}>,
@@ -736,7 +808,8 @@ final class ImportService
      *         createdVariableCollections: list<string>
      *     },
      *     prunedSelectors: int,
-     *     prunedVariables: int
+     *     prunedVariables: int,
+     *     store: array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>}
      * }
      */
     private function reconcileReplacedOwnership(
@@ -747,14 +820,59 @@ final class ImportService
         array $afterStore,
         SanitizerResult $sanitized,
         ?array $markedLoc,
+        ?array $treeAfter,
+        array $incomingCssHashes,
+        array $allJournals,
         array &$notices,
-        array &$prunedDuringReplace
+        array &$prunedDuringReplace,
+        array &$transferredJournalBackups
     ): array {
         $htmlClasses = $this->extractHtmlClassNames($sanitized->html);
         $treeRefs = $markedLoc !== null
             ? $this->extractTreeSelectorAndVariableRefs($markedLoc['node'])
             : ['selectors' => [], 'variables' => []];
+        $postTreeRefs = (is_array($treeAfter) && is_array($treeAfter['root'] ?? null))
+            ? $this->extractTreeSelectorAndVariableRefs($treeAfter['root'])
+            : ['selectors' => [], 'variables' => []];
         $combinedCss = $sanitized->css . "\n" . $sanitized->leftoverCss;
+
+        $otherUsers = $this->indexOtherPostJournalUsers($postId, $allJournals);
+
+        // Single chunked cross-post Oxygen tree scan for all unreferenced candidates from previousCompleted.
+        $prevCreatedSel = is_array($previousCompleted['createdSelectors'] ?? null) ? $previousCompleted['createdSelectors'] : [];
+        $prevCreatedVar = is_array($previousCompleted['createdVariables'] ?? null) ? $previousCompleted['createdVariables'] : [];
+        $prevSelCols = is_array($previousCompleted['createdSelectorCollections'] ?? null) ? $previousCompleted['createdSelectorCollections'] : [];
+        $prevVarCols = is_array($previousCompleted['createdVariableCollections'] ?? null) ? $previousCompleted['createdVariableCollections'] : [];
+
+        $selNeedles = [];
+        foreach ($prevCreatedSel as $entry) {
+            if (is_array($entry)) {
+                if (is_string($entry['id'] ?? null) && $entry['id'] !== '') {
+                    $selNeedles[] = $entry['id'];
+                }
+                if (is_string($entry['name'] ?? null) && $entry['name'] !== '') {
+                    $selNeedles[] = $entry['name'];
+                }
+            }
+        }
+        $varNeedles = [];
+        foreach ($prevCreatedVar as $entry) {
+            if (is_array($entry)) {
+                if (is_string($entry['id'] ?? null) && $entry['id'] !== '') {
+                    $varNeedles[] = $entry['id'];
+                }
+                if (is_string($entry['name'] ?? null) && $entry['name'] !== '') {
+                    $varNeedles[] = $entry['name'];
+                }
+            }
+        }
+
+        $crossTreeRefs = ($selNeedles !== [] || $varNeedles !== [])
+            ? $this->runtime->findReferencedDesignTokensInOtherTrees($postId, array_values(array_unique($selNeedles)), array_values(array_unique($varNeedles)))
+            : ['selectors' => [], 'variables' => []];
+
+        /** @var array<int, array<string, mixed>> $updatedJournals */
+        $updatedJournals = [];
 
         // Reconcile selectors first so kept selectors are known when checking variable references.
         [$nextSelectors, $nextSelCols, $selChanged, $carriedCreatedSel, $carriedOverwrittenSel, $carriedSelCols, $prunedSelCount]
@@ -764,17 +882,25 @@ final class ImportService
                 $beforeStore['selectors'],
                 $afterStore['selectors'],
                 $afterStore['selectorCollections'],
-                is_array($previousCompleted['createdSelectors'] ?? null) ? $previousCompleted['createdSelectors'] : [],
+                $prevCreatedSel,
                 is_array($previousCompleted['overwrittenSelectors'] ?? null) ? $previousCompleted['overwrittenSelectors'] : [],
-                is_array($previousCompleted['createdSelectorCollections'] ?? null) ? $previousCompleted['createdSelectorCollections'] : [],
+                $prevSelCols,
                 $diff['createdSelectors'],
                 $diff['overwrittenSelectors'],
                 $diff['createdSelectorCollections'],
                 fn (string $id, string $name, bool $overwrittenNow): bool => $overwrittenNow
                     || isset($treeRefs['selectors'][$id])
                     || ($name !== '' && isset($treeRefs['selectors'][$name]))
+                    || isset($postTreeRefs['selectors'][$id])
+                    || ($name !== '' && isset($postTreeRefs['selectors'][$name]))
                     || ($name !== '' && isset($htmlClasses[$name]))
                     || ($name !== '' && $this->cssReferencesSelector($combinedCss, $name)),
+                $incomingCssHashes,
+                $otherUsers['selectors'],
+                $crossTreeRefs['selectors'],
+                $allJournals,
+                $updatedJournals,
+                $transferredJournalBackups,
                 $notices,
                 $prunedDuringReplace['selectors'],
                 $prunedDuringReplace['selectorCollections']
@@ -794,20 +920,31 @@ final class ImportService
                 $beforeStore['variables'],
                 $afterStore['variables'],
                 $afterStore['variableCollections'],
-                is_array($previousCompleted['createdVariables'] ?? null) ? $previousCompleted['createdVariables'] : [],
+                $prevCreatedVar,
                 is_array($previousCompleted['overwrittenVariables'] ?? null) ? $previousCompleted['overwrittenVariables'] : [],
-                is_array($previousCompleted['createdVariableCollections'] ?? null) ? $previousCompleted['createdVariableCollections'] : [],
+                $prevVarCols,
                 $diff['createdVariables'],
                 $diff['overwrittenVariables'],
                 $diff['createdVariableCollections'],
                 fn (string $id, string $name, bool $overwrittenNow): bool => $overwrittenNow
                     || isset($treeRefs['variables'][$id])
+                    || isset($postTreeRefs['variables'][$id])
                     || str_contains($varSearchText, '{var-' . $id . '}')
                     || ($name !== '' && $this->textReferencesCssVariable($varSearchText, $name)),
+                [],
+                $otherUsers['variables'],
+                $crossTreeRefs['variables'],
+                $allJournals,
+                $updatedJournals,
+                $transferredJournalBackups,
                 $notices,
                 $prunedDuringReplace['variables'],
                 $prunedDuringReplace['variableCollections']
             );
+
+        foreach ($updatedJournals as $recipientPostId => $recipientRecord) {
+            $this->journal->saveCompleted($recipientPostId, $recipientRecord);
+        }
 
         if ($varChanged) {
             $this->runtime->saveVariables($nextVariables, $nextVarCols);
@@ -828,6 +965,12 @@ final class ImportService
             ],
             'prunedSelectors' => $prunedSelCount,
             'prunedVariables' => $prunedVarCount,
+            'store' => [
+                'selectors' => $nextSelectors,
+                'selectorCollections' => $nextSelCols,
+                'variables' => $nextVariables,
+                'variableCollections' => $nextVarCols,
+            ],
         ];
     }
 
@@ -838,18 +981,24 @@ final class ImportService
      * @param list<mixed>                                                                                $prevCreated
      * @param list<mixed>                                                                                $prevOverwritten
      * @param list<mixed>                                                                                $prevCreatedCols
-     * @param list<array{id: string, name: string, hash: string}>                                        $newCreated
+     * @param list<array{id: string, name: string, hash: string, cssHash?: string}>                      $newCreated
      * @param list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>   $newOverwritten
      * @param list<string>                                                                               $newCreatedCols
-     * @param callable(string, string, bool): bool                                                       $isReferenced
+     * @param callable(string, string, bool): bool                                                       $isReferencedOnThisPost
+     * @param array<string, string>                                                                      $incomingCssHashes
+     * @param array<string, list<int>>                                                                   $otherJournalUsers
+     * @param array<string, true>                                                                        $otherTreeRefs
+     * @param array<int, array<string, mixed>>                                                           $allJournals
+     * @param array<int, array<string, mixed>>                                                           $updatedJournals
+     * @param array<int, array<string, mixed>>                                                           $transferredBackups
      * @param list<string>                                                                               $notices
-     * @param list<array<string, mixed>>                                                                 $prunedRecordsOut
+     * @param list<array{index: int, record: array<string, mixed>}>                                      $prunedRecordsOut
      * @param list<string>                                                                               $prunedColsOut
      * @return array{
      *     0: list<array<string, mixed>>,
      *     1: list<string>,
      *     2: bool,
-     *     3: list<array{id: string, name: string, hash: string}>,
+     *     3: list<array{id: string, name: string, hash: string, cssHash?: string}>,
      *     4: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
      *     5: list<string>,
      *     6: int
@@ -867,7 +1016,13 @@ final class ImportService
         array $newCreated,
         array $newOverwritten,
         array $newCreatedCols,
-        callable $isReferenced,
+        callable $isReferencedOnThisPost,
+        array $incomingCssHashes,
+        array $otherJournalUsers,
+        array $otherTreeRefs,
+        array $allJournals,
+        array &$updatedJournals,
+        array &$transferredBackups,
         array &$notices,
         array &$prunedRecordsOut,
         array &$prunedColsOut
@@ -880,14 +1035,16 @@ final class ImportService
             }
         }
         $afterById = [];
-        foreach ($afterRecords as $rec) {
+        $afterIndexById = [];
+        foreach ($afterRecords as $idx => $rec) {
             $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
             if ($id !== '') {
                 $afterById[$id] = $rec;
+                $afterIndexById[$id] = $idx;
             }
         }
 
-        /** @var array<string, array{id: string, name: string, hash: string}> $carriedCreated */
+        /** @var array<string, array{id: string, name: string, hash: string, cssHash?: string}> $carriedCreated */
         $carriedCreated = [];
         foreach ($newCreated as $entry) {
             $carriedCreated[$entry['id']] = $entry;
@@ -897,6 +1054,8 @@ final class ImportService
         foreach ($newOverwritten as $entry) {
             $carriedOverwritten[$entry['id']] = $entry;
         }
+
+        $prevColsList = array_values(array_filter($prevCreatedCols, static fn (mixed $c): bool => is_string($c) && $c !== ''));
 
         $removeIds = [];
         /** @var array<string, array<string, mixed>> $restoreMap */
@@ -909,6 +1068,7 @@ final class ImportService
             $id = $prev['id'];
             $prevHash = $prev['hash'];
             $prevName = is_string($prev['name'] ?? null) ? $prev['name'] : '';
+            $prevCssHash = is_string($prev['cssHash'] ?? null) && $prev['cssHash'] !== '' ? $prev['cssHash'] : null;
 
             if (!isset($afterById[$id])) {
                 continue;
@@ -919,17 +1079,54 @@ final class ImportService
             $liveHash = ImportJournal::hashValue($liveRec);
             $overwrittenNow = isset($carriedOverwritten[$id]);
 
-            if ($isReferenced($id, $liveName, $overwrittenNow)) {
+            if ($isReferencedOnThisPost($id, $liveName, $overwrittenNow)) {
                 unset($carriedOverwritten[$id]);
                 $unmodifiedBefore = isset($beforeById[$id]) && ImportJournal::hashValue($beforeById[$id]) === $prevHash;
                 $recordedHash = ($overwrittenNow || $unmodifiedBefore) ? $liveHash : $prevHash;
-                $carriedCreated[$id] = ['id' => $id, 'name' => $liveName, 'hash' => $recordedHash];
+                $carried = ['id' => $id, 'name' => $liveName, 'hash' => $recordedHash];
+                $nextCssHash = $incomingCssHashes[$liveName] ?? $prevCssHash;
+                if ($nextCssHash !== null) {
+                    $carried['cssHash'] = $nextCssHash;
+                }
+                $carriedCreated[$id] = $carried;
                 continue;
             }
 
+            // Condition (b): check whether any OTHER post's journal lists this record as used.
+            $otherUserPostIds = array_values(array_unique(array_merge(
+                $otherJournalUsers[$id] ?? [],
+                $liveName !== '' ? ($otherJournalUsers[$liveName] ?? []) : []
+            )));
+            if ($otherUserPostIds !== []) {
+                $transferEntry = ['id' => $id, 'name' => $liveName, 'hash' => $prevHash];
+                if ($prevCssHash !== null) {
+                    $transferEntry['cssHash'] = $prevCssHash;
+                }
+                $recCol = is_string($liveRec['collection'] ?? null) && in_array($liveRec['collection'], $prevColsList, true)
+                    ? $liveRec['collection']
+                    : null;
+                $this->transferRecordOwnershipToPost(
+                    $kind,
+                    $otherUserPostIds,
+                    $transferEntry,
+                    $recCol,
+                    $allJournals,
+                    $updatedJournals,
+                    $transferredBackups
+                );
+                continue;
+            }
+
+            // Condition (c): check whether any OTHER post's Oxygen tree references this record.
+            if (isset($otherTreeRefs[$id]) || ($liveName !== '' && isset($otherTreeRefs[$liveName]))) {
+                $notices[] = sprintf('kept %s %s (referenced in another post)', $kind, $liveName !== '' ? $liveName : $id);
+                continue;
+            }
+
+            // Condition (d): remove ONLY if unmodified since import.
             if ($liveHash === $prevHash) {
                 $removeIds[$id] = true;
-                $prunedRecordsOut[] = $liveRec;
+                $prunedRecordsOut[] = ['index' => $afterIndexById[$id], 'record' => $liveRec];
             } else {
                 $notices[] = sprintf('kept edited %s %s', $kind, $liveName !== '' ? $liveName : $id);
             }
@@ -964,7 +1161,7 @@ final class ImportService
                 continue;
             }
 
-            if ($isReferenced($id, $liveName, false)) {
+            if ($isReferencedOnThisPost($id, $liveName, false)) {
                 $carriedOverwritten[$id] = [
                     'id' => $id,
                     'name' => $liveName,
@@ -997,8 +1194,7 @@ final class ImportService
             $nextRecords[] = $rec;
         }
 
-        $prevCols = array_values(array_filter($prevCreatedCols, static fn (mixed $c): bool => is_string($c) && $c !== ''));
-        $unionCreatedCols = array_values(array_unique(array_merge($prevCols, $newCreatedCols)));
+        $unionCreatedCols = array_values(array_unique(array_merge($prevColsList, $newCreatedCols)));
         $nextCollections = $afterCollections;
         $colsChanged = false;
 
@@ -1025,10 +1221,13 @@ final class ImportService
     }
 
     /**
+     * Restore records pruned during a failed replace at their original indices so
+     * Oxygen's CSS cascade order is preserved (L4).
+     *
      * @param array{
-     *     selectors: list<array<string, mixed>>,
+     *     selectors: list<array{index: int, record: array<string, mixed>}>,
      *     selectorCollections: list<string>,
-     *     variables: list<array<string, mixed>>,
+     *     variables: list<array{index: int, record: array<string, mixed>}>,
      *     variableCollections: list<string>
      * } $prunedDuringReplace
      */
@@ -1043,22 +1242,7 @@ final class ImportService
         $liveStore = $this->runtime->readDesignStore();
 
         if ($hasSel) {
-            $existingIds = [];
-            foreach ($liveStore['selectors'] as $rec) {
-                if (is_string($rec['id'] ?? null) && $rec['id'] !== '') {
-                    $existingIds[$rec['id']] = true;
-                }
-            }
-            $nextSel = $liveStore['selectors'];
-            $changed = false;
-            foreach ($prunedDuringReplace['selectors'] as $rec) {
-                $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
-                if ($id !== '' && !isset($existingIds[$id])) {
-                    $nextSel[] = $rec;
-                    $existingIds[$id] = true;
-                    $changed = true;
-                }
-            }
+            [$nextSel, $changed] = $this->reinsertRecordsAtOriginalIndices($liveStore['selectors'], $prunedDuringReplace['selectors']);
             $nextCols = array_values(array_unique(array_merge($liveStore['selectorCollections'], $prunedDuringReplace['selectorCollections'])));
             if ($changed || count($nextCols) !== count($liveStore['selectorCollections'])) {
                 $this->runtime->saveSelectors($nextSel, $nextCols);
@@ -1066,27 +1250,46 @@ final class ImportService
         }
 
         if ($hasVar) {
-            $existingIds = [];
-            foreach ($liveStore['variables'] as $rec) {
-                if (is_string($rec['id'] ?? null) && $rec['id'] !== '') {
-                    $existingIds[$rec['id']] = true;
-                }
-            }
-            $nextVar = $liveStore['variables'];
-            $changed = false;
-            foreach ($prunedDuringReplace['variables'] as $rec) {
-                $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
-                if ($id !== '' && !isset($existingIds[$id])) {
-                    $nextVar[] = $rec;
-                    $existingIds[$id] = true;
-                    $changed = true;
-                }
-            }
+            [$nextVar, $changed] = $this->reinsertRecordsAtOriginalIndices($liveStore['variables'], $prunedDuringReplace['variables']);
             $nextCols = array_values(array_unique(array_merge($liveStore['variableCollections'], $prunedDuringReplace['variableCollections'])));
             if ($changed || count($nextCols) !== count($liveStore['variableCollections'])) {
                 $this->runtime->saveVariables($nextVar, $nextCols);
             }
         }
+    }
+
+    /**
+     * @param list<array<string, mixed>>                              $liveRecords
+     * @param list<array{index: int, record: array<string, mixed>}>   $prunedEntries
+     * @return array{0: list<array<string, mixed>>, 1: bool}
+     */
+    private function reinsertRecordsAtOriginalIndices(array $liveRecords, array $prunedEntries): array
+    {
+        $existingIds = [];
+        foreach ($liveRecords as $rec) {
+            if (is_string($rec['id'] ?? null) && $rec['id'] !== '') {
+                $existingIds[$rec['id']] = true;
+            }
+        }
+
+        $sorted = $prunedEntries;
+        usort($sorted, static fn (array $a, array $b): int => $a['index'] <=> $b['index']);
+
+        $next = $liveRecords;
+        $changed = false;
+        foreach ($sorted as $entry) {
+            $rec = $entry['record'];
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            if ($id === '' || isset($existingIds[$id])) {
+                continue;
+            }
+            $insertAt = max(0, min($entry['index'], count($next)));
+            array_splice($next, $insertAt, 0, [$rec]);
+            $existingIds[$id] = true;
+            $changed = true;
+        }
+
+        return [$next, $changed];
     }
 
     /**
@@ -1179,8 +1382,9 @@ final class ImportService
     /**
      * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $before
      * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $after
+     * @param array<string, string> $selectorCssHashes
      * @return array{
-     *     createdSelectors: list<array{id: string, name: string, hash: string}>,
+     *     createdSelectors: list<array{id: string, name: string, hash: string, cssHash?: string}>,
      *     overwrittenSelectors: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
      *     createdSelectorCollections: list<string>,
      *     createdVariables: list<array{id: string, name: string, hash: string}>,
@@ -1188,9 +1392,16 @@ final class ImportService
      *     createdVariableCollections: list<string>
      * }
      */
-    private function computeDesignStoreDiff(array $before, array $after): array
+    private function computeDesignStoreDiff(array $before, array $after, array $selectorCssHashes = []): array
     {
         [$createdSel, $overwrittenSel] = $this->diffRecordLists($before['selectors'], $after['selectors'], 'name');
+        if ($selectorCssHashes !== []) {
+            foreach ($createdSel as $idx => $entry) {
+                if (isset($selectorCssHashes[$entry['name']])) {
+                    $createdSel[$idx]['cssHash'] = $selectorCssHashes[$entry['name']];
+                }
+            }
+        }
         [$createdVar, $overwrittenVar] = $this->diffRecordLists($before['variables'], $after['variables'], 'cssVariableName');
 
         return [
@@ -1241,12 +1452,20 @@ final class ImportService
     }
 
     /**
-     * @param array<string, mixed> $diff
-     * @param list<string>         $notices
+     * @param array<string, mixed>      $diff
+     * @param list<string>              $notices
+     * @param int                       $postId
+     * @param array<string, mixed>|null $remainingPostTree
+     * @param bool                      $checkCrossPostRefs
      * @return array<string, int>
      */
-    private function revertDesignStoreDiff(array $diff, array &$notices): array
-    {
+    private function revertDesignStoreDiff(
+        array $diff,
+        array &$notices,
+        int $postId = 0,
+        ?array $remainingPostTree = null,
+        bool $checkCrossPostRefs = false
+    ): array {
         $createdSel = is_array($diff['createdSelectors'] ?? null) ? $diff['createdSelectors'] : [];
         $overwrittenSel = is_array($diff['overwrittenSelectors'] ?? null) ? $diff['overwrittenSelectors'] : [];
         $createdSelCols = is_array($diff['createdSelectorCollections'] ?? null) ? $diff['createdSelectorCollections'] : [];
@@ -1267,9 +1486,72 @@ final class ImportService
 
         $liveStore = $this->runtime->readDesignStore();
 
+        $allJournals = [];
+        $otherUsers = ['selectors' => [], 'variables' => []];
+        $otherTreeRefs = ['selectors' => [], 'variables' => []];
+        $samePostRefs = ['selectors' => [], 'variables' => []];
+        /** @var array<int, array<string, mixed>> $updatedJournals */
+        $updatedJournals = [];
+        /** @var array<int, array<string, mixed>> $unusedBackups */
+        $unusedBackups = [];
+
+        if ($checkCrossPostRefs) {
+            $allJournals = $this->journal->readAllCompleted();
+            $otherUsers = $this->indexOtherPostJournalUsers($postId, $allJournals);
+
+            if (is_array($remainingPostTree) && is_array($remainingPostTree['root'] ?? null)) {
+                $samePostRefs = $this->extractTreeSelectorAndVariableRefs($remainingPostTree['root']);
+            }
+
+            $selNeedles = [];
+            foreach ($createdSel as $e) {
+                if (is_array($e)) {
+                    if (is_string($e['id'] ?? null) && $e['id'] !== '') {
+                        $selNeedles[] = $e['id'];
+                    }
+                    if (is_string($e['name'] ?? null) && $e['name'] !== '') {
+                        $selNeedles[] = $e['name'];
+                    }
+                }
+            }
+            $varNeedles = [];
+            foreach ($createdVar as $e) {
+                if (is_array($e)) {
+                    if (is_string($e['id'] ?? null) && $e['id'] !== '') {
+                        $varNeedles[] = $e['id'];
+                    }
+                    if (is_string($e['name'] ?? null) && $e['name'] !== '') {
+                        $varNeedles[] = $e['name'];
+                    }
+                }
+            }
+            if ($selNeedles !== [] || $varNeedles !== []) {
+                $otherTreeRefs = $this->runtime->findReferencedDesignTokensInOtherTrees(
+                    $postId,
+                    array_values(array_unique($selNeedles)),
+                    array_values(array_unique($varNeedles))
+                );
+            }
+        }
+
         if ($hasSel) {
             [$nextSel, $changed, $stats['removedSelectors'], $stats['restoredSelectors'], $stats['keptEditedSelectors']]
-                = $this->applySelectiveRecordRevert($liveStore['selectors'], $createdSel, $overwrittenSel, 'selector', $notices);
+                = $this->applySelectiveRecordRevert(
+                    $liveStore['selectors'],
+                    $createdSel,
+                    $overwrittenSel,
+                    $createdSelCols,
+                    'selector',
+                    'name',
+                    $checkCrossPostRefs,
+                    $otherUsers['selectors'],
+                    $otherTreeRefs['selectors'],
+                    $samePostRefs['selectors'],
+                    $allJournals,
+                    $updatedJournals,
+                    $unusedBackups,
+                    $notices
+                );
             [$nextCols, $colChanged] = $this->pruneUnusedCollections($liveStore['selectorCollections'], $createdSelCols, $nextSel);
             if ($changed || $colChanged) {
                 $this->runtime->saveSelectors($nextSel, $nextCols);
@@ -1278,25 +1560,65 @@ final class ImportService
 
         if ($hasVar) {
             [$nextVar, $changed, $stats['removedVariables'], $stats['restoredVariables'], $stats['keptEditedVariables']]
-                = $this->applySelectiveRecordRevert($liveStore['variables'], $createdVar, $overwrittenVar, 'variable', $notices);
+                = $this->applySelectiveRecordRevert(
+                    $liveStore['variables'],
+                    $createdVar,
+                    $overwrittenVar,
+                    $createdVarCols,
+                    'variable',
+                    'cssVariableName',
+                    $checkCrossPostRefs,
+                    $otherUsers['variables'],
+                    $otherTreeRefs['variables'],
+                    $samePostRefs['variables'],
+                    $allJournals,
+                    $updatedJournals,
+                    $unusedBackups,
+                    $notices
+                );
             [$nextCols, $colChanged] = $this->pruneUnusedCollections($liveStore['variableCollections'], $createdVarCols, $nextVar);
             if ($changed || $colChanged) {
                 $this->runtime->saveVariables($nextVar, $nextCols);
             }
         }
 
+        foreach ($updatedJournals as $recipientPostId => $recipientRecord) {
+            $this->journal->saveCompleted($recipientPostId, $recipientRecord);
+        }
+
         return $stats;
     }
 
     /**
-     * @param list<array<string, mixed>> $liveRecords
-     * @param list<mixed>                $created
-     * @param list<mixed>                $overwritten
-     * @param list<string>               $notices
+     * @param list<array<string, mixed>>       $liveRecords
+     * @param list<mixed>                      $created
+     * @param list<mixed>                      $overwritten
+     * @param list<mixed>                      $createdCols
+     * @param array<string, list<int>>         $otherJournalUsers
+     * @param array<string, true>              $otherTreeRefs
+     * @param array<string, true>              $samePostRefs
+     * @param array<int, array<string, mixed>> $allJournals
+     * @param array<int, array<string, mixed>> $updatedJournals
+     * @param array<int, array<string, mixed>> $transferredBackups
+     * @param list<string>                     $notices
      * @return array{0: list<array<string, mixed>>, 1: bool, 2: int, 3: int, 4: int}
      */
-    private function applySelectiveRecordRevert(array $liveRecords, array $created, array $overwritten, string $kind, array &$notices): array
-    {
+    private function applySelectiveRecordRevert(
+        array $liveRecords,
+        array $created,
+        array $overwritten,
+        array $createdCols,
+        string $kind,
+        string $nameField,
+        bool $checkCrossPostRefs,
+        array $otherJournalUsers,
+        array $otherTreeRefs,
+        array $samePostRefs,
+        array $allJournals,
+        array &$updatedJournals,
+        array &$transferredBackups,
+        array &$notices
+    ): array {
         $createdMap = [];
         foreach ($created as $e) {
             if (is_array($e) && is_string($e['id'] ?? null) && isset($e['hash'])) {
@@ -1310,6 +1632,8 @@ final class ImportService
             }
         }
 
+        $createdColsList = array_values(array_filter($createdCols, static fn (mixed $c): bool => is_string($c) && $c !== ''));
+
         $next = [];
         $changed = false;
         $removed = 0;
@@ -1320,13 +1644,55 @@ final class ImportService
             $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
             if ($id !== '' && isset($createdMap[$id])) {
                 $entry = $createdMap[$id];
+                $liveName = is_string($rec[$nameField] ?? null) && $rec[$nameField] !== ''
+                    ? $rec[$nameField]
+                    : (is_string($entry['name'] ?? null) ? $entry['name'] : '');
+
+                if ($checkCrossPostRefs) {
+                    $otherUserPostIds = array_values(array_unique(array_merge(
+                        $otherJournalUsers[$id] ?? [],
+                        $liveName !== '' ? ($otherJournalUsers[$liveName] ?? []) : []
+                    )));
+                    if ($otherUserPostIds !== []) {
+                        $transferEntry = ['id' => $id, 'name' => $liveName, 'hash' => (string) $entry['hash']];
+                        if (is_string($entry['cssHash'] ?? null) && $entry['cssHash'] !== '') {
+                            $transferEntry['cssHash'] = $entry['cssHash'];
+                        }
+                        $recCol = is_string($rec['collection'] ?? null) && in_array($rec['collection'], $createdColsList, true)
+                            ? $rec['collection']
+                            : null;
+                        $this->transferRecordOwnershipToPost(
+                            $kind,
+                            $otherUserPostIds,
+                            $transferEntry,
+                            $recCol,
+                            $allJournals,
+                            $updatedJournals,
+                            $transferredBackups
+                        );
+                        $next[] = $rec;
+                        continue;
+                    }
+
+                    if (
+                        isset($otherTreeRefs[$id])
+                        || ($liveName !== '' && isset($otherTreeRefs[$liveName]))
+                        || isset($samePostRefs[$id])
+                        || ($liveName !== '' && isset($samePostRefs[$liveName]))
+                    ) {
+                        $notices[] = sprintf('kept %s %s (still referenced)', $kind, $liveName !== '' ? $liveName : $id);
+                        $next[] = $rec;
+                        continue;
+                    }
+                }
+
                 if (ImportJournal::hashValue($rec) === (string) $entry['hash']) {
                     $changed = true;
                     $removed++;
                     continue;
                 }
                 $keptEdited++;
-                $notices[] = sprintf('kept edited %s %s', $kind, is_string($entry['name'] ?? null) && $entry['name'] !== '' ? $entry['name'] : $id);
+                $notices[] = sprintf('kept edited %s %s', $kind, $liveName !== '' ? $liveName : $id);
                 $next[] = $rec;
                 continue;
             }
@@ -1347,6 +1713,493 @@ final class ImportService
         }
 
         return [$next, $changed, $removed, $restored, $keptEdited];
+    }
+
+    /**
+     * Extract canonicalized CSS hashes per selector name (and `@keyframes` name)
+     * from sanitized dialect CSS using CssTokenizer so pre-write conflict checks
+     * can tell identical reusable selectors from conflicting different ones.
+     *
+     * @return array<string, string>
+     */
+    private function extractSelectorCssHashes(string $dialectCss): array
+    {
+        if (trim($dialectCss) === '') {
+            return [];
+        }
+
+        $rulesByName = [];
+        $tokenizer = new CssTokenizer($dialectCss);
+        $this->collectSelectorRulesFromTokenizer($tokenizer, '', $rulesByName);
+
+        $hashes = [];
+        foreach ($rulesByName as $name => $rules) {
+            $hashes[$name] = ImportJournal::hashValue($rules);
+        }
+
+        return $hashes;
+    }
+
+    /**
+     * @param array<string, list<string>> $rulesByName
+     */
+    private function collectSelectorRulesFromTokenizer(CssTokenizer $tokenizer, string $mediaScope, array &$rulesByName): void
+    {
+        while (($tok = $tokenizer->peek()) !== null) {
+            $type = $tok['type'];
+            if ($type === CssTokenizer::T_RBRACE) {
+                $tokenizer->next();
+                return;
+            }
+            if ($type === CssTokenizer::T_WS || $type === CssTokenizer::T_SEMI || $type === CssTokenizer::T_CDO || $type === CssTokenizer::T_CDC) {
+                $tokenizer->next();
+                continue;
+            }
+            if ($type === CssTokenizer::T_AT) {
+                $atTok = $tokenizer->next();
+                $atName = $atTok !== null ? $atTok['value'] : '';
+                [$preludeTokens, $delim] = $this->readTokensUntilBlockOrSemi($tokenizer);
+                if ($delim !== CssTokenizer::T_LBRACE) {
+                    if ($delim === CssTokenizer::T_SEMI) {
+                        $tokenizer->next();
+                    }
+                    continue;
+                }
+                $tokenizer->next();
+                $preludeCanonical = $this->canonicalizeTokens($preludeTokens);
+                if ($atName === 'keyframes' || str_ends_with($atName, '-keyframes')) {
+                    $body = $this->readBlockBodyCanonical($tokenizer);
+                    $kfName = '';
+                    foreach ($preludeTokens as $pt) {
+                        if ($pt['type'] === CssTokenizer::T_IDENT || $pt['type'] === CssTokenizer::T_STRING) {
+                            $kfName = $pt['value'];
+                            break;
+                        }
+                    }
+                    if ($kfName !== '') {
+                        $canonical = '@keyframes ' . $kfName . '{' . $body . '}';
+                        $rulesByName[$kfName][] = $canonical;
+                        $rulesByName['@keyframes ' . $kfName][] = $canonical;
+                    }
+                } elseif ($atName === 'media') {
+                    $this->collectSelectorRulesFromTokenizer($tokenizer, $preludeCanonical, $rulesByName);
+                } else {
+                    $this->readBlockBodyCanonical($tokenizer);
+                }
+                continue;
+            }
+
+            [$selTokens, $delim] = $this->readTokensUntilBlockOrSemi($tokenizer);
+            if ($delim !== CssTokenizer::T_LBRACE) {
+                if ($delim === CssTokenizer::T_SEMI) {
+                    $tokenizer->next();
+                }
+                continue;
+            }
+            $tokenizer->next();
+            $bodyCanonical = $this->readBlockBodyCanonical($tokenizer);
+            $selCanonical = $this->canonicalizeTokens($selTokens);
+
+            $rootClass = null;
+            for ($i = 0, $cnt = count($selTokens); $i < $cnt; $i++) {
+                if ($selTokens[$i]['type'] === CssTokenizer::T_WS) {
+                    continue;
+                }
+                if ($selTokens[$i]['type'] === CssTokenizer::T_DELIM && $selTokens[$i]['raw'] === '.' && $i + 1 < $cnt && $selTokens[$i + 1]['type'] === CssTokenizer::T_IDENT) {
+                    $rootClass = $selTokens[$i + 1]['value'];
+                }
+                break;
+            }
+
+            if ($rootClass !== null && $rootClass !== '') {
+                $rulesByName[$rootClass][] = $mediaScope . '|' . $selCanonical . '{' . $bodyCanonical . '}';
+            }
+        }
+    }
+
+    /**
+     * @return array{0: list<array{type: string, raw: string, value: string}>, 1: string}
+     */
+    private function readTokensUntilBlockOrSemi(CssTokenizer $tokenizer): array
+    {
+        $tokens = [];
+        $paren = 0;
+        $bracket = 0;
+        while (($tok = $tokenizer->peek()) !== null) {
+            $type = $tok['type'];
+            if ($paren === 0 && $bracket === 0 && ($type === CssTokenizer::T_LBRACE || $type === CssTokenizer::T_SEMI || $type === CssTokenizer::T_RBRACE)) {
+                return [$tokens, $type];
+            }
+            $tokenizer->next();
+            if ($type === CssTokenizer::T_LPAREN || $type === CssTokenizer::T_FUNCTION) {
+                $paren++;
+            } elseif ($type === CssTokenizer::T_RPAREN && $paren > 0) {
+                $paren--;
+            } elseif ($type === CssTokenizer::T_LBRACKET) {
+                $bracket++;
+            } elseif ($type === CssTokenizer::T_RBRACKET && $bracket > 0) {
+                $bracket--;
+            }
+            $tokens[] = $tok;
+        }
+        return [$tokens, ''];
+    }
+
+    private function readBlockBodyCanonical(CssTokenizer $tokenizer): string
+    {
+        $depth = 1;
+        $tokens = [];
+        while (($tok = $tokenizer->next()) !== null) {
+            if ($tok['type'] === CssTokenizer::T_LBRACE) {
+                $depth++;
+            } elseif ($tok['type'] === CssTokenizer::T_RBRACE) {
+                $depth--;
+                if ($depth === 0) {
+                    break;
+                }
+            }
+            $tokens[] = $tok;
+        }
+        return $this->canonicalizeTokens($tokens);
+    }
+
+    /**
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     */
+    private function canonicalizeTokens(array $tokens): string
+    {
+        $out = '';
+        $prevWs = false;
+        foreach ($tokens as $tok) {
+            if ($tok['type'] === CssTokenizer::T_WS) {
+                if (!$prevWs && $out !== '') {
+                    $out .= ' ';
+                    $prevWs = true;
+                }
+                continue;
+            }
+            $out .= $tok['raw'];
+            $prevWs = false;
+        }
+        return trim($out);
+    }
+
+    /**
+     * Pre-write check: reject if any payload selector name already exists in the
+     * site design store with different content and is not exclusively owned by this post.
+     *
+     * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $beforeStore
+     * @param array<string, string>            $incomingCssHashes
+     * @param array<string, mixed>|null        $previousCompleted
+     * @param array<int, array<string, mixed>> $allJournals
+     * @return list<string>
+     */
+    private function findUnownedSelectorConflicts(
+        int $targetPostId,
+        array $beforeStore,
+        array $incomingCssHashes,
+        ?array $previousCompleted,
+        array $allJournals
+    ): array {
+        if ($incomingCssHashes === [] || $beforeStore['selectors'] === []) {
+            return [];
+        }
+
+        $thisPostOwnedIds = [];
+        if ($targetPostId > 0 && is_array($previousCompleted)) {
+            foreach (is_array($previousCompleted['createdSelectors'] ?? null) ? $previousCompleted['createdSelectors'] : [] as $entry) {
+                if (is_array($entry) && is_string($entry['id'] ?? null) && $entry['id'] !== '') {
+                    $thisPostOwnedIds[$entry['id']] = true;
+                }
+            }
+        }
+
+        $otherUsers = $this->indexOtherPostJournalUsers($targetPostId, $allJournals)['selectors'];
+
+        /** @var array<string, array{hash: string, cssHash: string}> $pluginKnownCreators */
+        $pluginKnownCreators = [];
+        foreach ($allJournals as $journalRec) {
+            foreach (is_array($journalRec['createdSelectors'] ?? null) ? $journalRec['createdSelectors'] : [] as $entry) {
+                if (
+                    is_array($entry)
+                    && is_string($entry['id'] ?? null) && $entry['id'] !== ''
+                    && is_string($entry['hash'] ?? null) && $entry['hash'] !== ''
+                    && is_string($entry['cssHash'] ?? null) && $entry['cssHash'] !== ''
+                ) {
+                    $pluginKnownCreators[$entry['id']] = [
+                        'hash' => $entry['hash'],
+                        'cssHash' => $entry['cssHash'],
+                    ];
+                }
+            }
+        }
+
+        $conflicts = [];
+        foreach ($beforeStore['selectors'] as $sel) {
+            $selId = is_string($sel['id'] ?? null) ? $sel['id'] : '';
+            $selName = is_string($sel['name'] ?? null) ? $sel['name'] : '';
+            if ($selId === '' || $selName === '' || !isset($incomingCssHashes[$selName])) {
+                continue;
+            }
+
+            $incomingHash = $incomingCssHashes[$selName];
+
+            // Identical unmodified plugin selector => safe reuse (recorded as "used").
+            if (
+                isset($pluginKnownCreators[$selId])
+                && $pluginKnownCreators[$selId]['cssHash'] === $incomingHash
+                && ImportJournal::hashValue($sel) === $pluginKnownCreators[$selId]['hash']
+            ) {
+                continue;
+            }
+
+            // Exclusively owned by this post (and no other post uses it) => allowed to update.
+            $exclusivelyOwned = $targetPostId > 0
+                && isset($thisPostOwnedIds[$selId])
+                && empty($otherUsers[$selId])
+                && empty($otherUsers[$selName]);
+            if ($exclusivelyOwned) {
+                continue;
+            }
+
+            $conflicts[] = $selName;
+        }
+
+        return array_values(array_unique($conflicts));
+    }
+
+    /**
+     * Post-write defence in depth: verify Oxygen's importer did not overwrite any
+     * existing selector that this post does not exclusively own.
+     *
+     * @param list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}> $overwrittenSelectors
+     * @param array<string, mixed>|null                                                                $previousCompleted
+     * @param array<int, array<string, mixed>>                                                         $allJournals
+     * @return list<string>
+     */
+    private function findUnownedOverwrittenSelectors(
+        int $postId,
+        array $overwrittenSelectors,
+        ?array $previousCompleted,
+        array $allJournals
+    ): array {
+        if ($overwrittenSelectors === []) {
+            return [];
+        }
+
+        $thisPostOwnedIds = [];
+        if (is_array($previousCompleted)) {
+            foreach (is_array($previousCompleted['createdSelectors'] ?? null) ? $previousCompleted['createdSelectors'] : [] as $entry) {
+                if (is_array($entry) && is_string($entry['id'] ?? null) && $entry['id'] !== '') {
+                    $thisPostOwnedIds[$entry['id']] = true;
+                }
+            }
+        }
+        $otherUsers = $this->indexOtherPostJournalUsers($postId, $allJournals)['selectors'];
+
+        $offenders = [];
+        foreach ($overwrittenSelectors as $ov) {
+            $id = $ov['id'];
+            $name = $ov['name'];
+            $exclusivelyOwned = isset($thisPostOwnedIds[$id])
+                && empty($otherUsers[$id])
+                && empty($otherUsers[$name]);
+            if (!$exclusivelyOwned) {
+                $offenders[] = $name !== '' ? $name : $id;
+            }
+        }
+
+        return array_values(array_unique($offenders));
+    }
+
+    /**
+     * Compute every selector and variable in the design store USED (created or reused)
+     * by the current import so cross-post reference tracking knows all active users.
+     *
+     * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $store
+     * @param array{
+     *     createdSelectors: list<array{id: string, name: string, hash: string, cssHash?: string}>,
+     *     overwrittenSelectors: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
+     *     createdSelectorCollections: list<string>,
+     *     createdVariables: list<array{id: string, name: string, hash: string}>,
+     *     overwrittenVariables: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
+     *     createdVariableCollections: list<string>
+     * } $diff
+     * @param array{node: array<string, mixed>, parentId: int, index: int}|null $markedLoc
+     * @return array{selectors: list<array{id: string, name: string}>, variables: list<array{id: string, name: string}>}
+     */
+    private function computeUsedDesignTokens(
+        array $store,
+        array $diff,
+        SanitizerResult $sanitized,
+        ?array $markedLoc
+    ): array {
+        $htmlClasses = $this->extractHtmlClassNames($sanitized->html);
+        $treeRefs = $markedLoc !== null
+            ? $this->extractTreeSelectorAndVariableRefs($markedLoc['node'])
+            : ['selectors' => [], 'variables' => []];
+        $combinedCss = $sanitized->css . "\n" . $sanitized->leftoverCss;
+
+        $createdSelIds = [];
+        foreach ($diff['createdSelectors'] as $entry) {
+            $createdSelIds[$entry['id']] = true;
+        }
+        $usedSelectors = [];
+        $usedSelectorRecords = [];
+        foreach ($store['selectors'] as $sel) {
+            $id = is_string($sel['id'] ?? null) ? $sel['id'] : '';
+            $name = is_string($sel['name'] ?? null) ? $sel['name'] : '';
+            if ($id === '' && $name === '') {
+                continue;
+            }
+            $isUsed = ($id !== '' && isset($createdSelIds[$id]))
+                || ($id !== '' && isset($treeRefs['selectors'][$id]))
+                || ($name !== '' && isset($treeRefs['selectors'][$name]))
+                || ($name !== '' && isset($htmlClasses[$name]))
+                || ($name !== '' && $this->cssReferencesSelector($combinedCss, $name));
+            if ($isUsed) {
+                $usedSelectors[] = ['id' => $id, 'name' => $name];
+                $usedSelectorRecords[] = $sel;
+            }
+        }
+
+        $createdVarIds = [];
+        foreach ($diff['createdVariables'] as $entry) {
+            $createdVarIds[$entry['id']] = true;
+        }
+        $usedSelJson = wp_json_encode($usedSelectorRecords);
+        $varSearchText = $combinedCss . "\n" . $sanitized->html . "\n" . (is_string($usedSelJson) ? $usedSelJson : '');
+
+        $usedVariables = [];
+        foreach ($store['variables'] as $var) {
+            $id = is_string($var['id'] ?? null) ? $var['id'] : '';
+            $name = is_string($var['cssVariableName'] ?? null) ? $var['cssVariableName'] : '';
+            if ($id === '' && $name === '') {
+                continue;
+            }
+            $isUsed = ($id !== '' && isset($createdVarIds[$id]))
+                || ($id !== '' && isset($treeRefs['variables'][$id]))
+                || ($id !== '' && str_contains($varSearchText, '{var-' . $id . '}'))
+                || ($name !== '' && $this->textReferencesCssVariable($varSearchText, $name));
+            if ($isUsed) {
+                $usedVariables[] = ['id' => $id, 'name' => $name];
+            }
+        }
+
+        return ['selectors' => $usedSelectors, 'variables' => $usedVariables];
+    }
+
+    /**
+     * Index every selector/variable ID and name used or owned by any completed journal
+     * other than `$excludePostId`.
+     *
+     * @param array<int, array<string, mixed>> $allJournals
+     * @return array{selectors: array<string, list<int>>, variables: array<string, list<int>>}
+     */
+    private function indexOtherPostJournalUsers(int $excludePostId, array $allJournals): array
+    {
+        $selUsers = [];
+        $varUsers = [];
+
+        foreach ($allJournals as $otherPostId => $record) {
+            if ($otherPostId === $excludePostId) {
+                continue;
+            }
+            foreach (['createdSelectors', 'usedSelectors'] as $field) {
+                foreach (is_array($record[$field] ?? null) ? $record[$field] : [] as $entry) {
+                    if (!is_array($entry)) {
+                        continue;
+                    }
+                    $id = is_string($entry['id'] ?? null) ? $entry['id'] : '';
+                    $name = is_string($entry['name'] ?? null) ? $entry['name'] : '';
+                    if ($id !== '') {
+                        $selUsers[$id][] = $otherPostId;
+                    }
+                    if ($name !== '') {
+                        $selUsers[$name][] = $otherPostId;
+                    }
+                }
+            }
+            foreach (['createdVariables', 'usedVariables'] as $field) {
+                foreach (is_array($record[$field] ?? null) ? $record[$field] : [] as $entry) {
+                    if (!is_array($entry)) {
+                        continue;
+                    }
+                    $id = is_string($entry['id'] ?? null) ? $entry['id'] : '';
+                    $name = is_string($entry['name'] ?? null) ? $entry['name'] : '';
+                    if ($id !== '') {
+                        $varUsers[$id][] = $otherPostId;
+                    }
+                    if ($name !== '') {
+                        $varUsers[$name][] = $otherPostId;
+                    }
+                }
+            }
+        }
+
+        return ['selectors' => $selUsers, 'variables' => $varUsers];
+    }
+
+    /**
+     * Transfer ownership of a plugin-created selector or variable to a remaining user
+     * post's journal when the creating post is undone or replaced while others still use it.
+     *
+     * @param list<int>                                                  $candidatePostIds
+     * @param array{id: string, name: string, hash: string, cssHash?: string} $recordEntry
+     * @param array<int, array<string, mixed>>                           $allJournals
+     * @param array<int, array<string, mixed>>                           $updatedJournals
+     * @param array<int, array<string, mixed>>                           $transferredBackups
+     */
+    private function transferRecordOwnershipToPost(
+        string $kind,
+        array $candidatePostIds,
+        array $recordEntry,
+        ?string $collectionName,
+        array $allJournals,
+        array &$updatedJournals,
+        array &$transferredBackups
+    ): void {
+        $createdField = $kind === 'selector' ? 'createdSelectors' : 'createdVariables';
+        $colField = $kind === 'selector' ? 'createdSelectorCollections' : 'createdVariableCollections';
+
+        // If another remaining user already owns this ID in its created list, nothing to transfer.
+        foreach ($candidatePostIds as $pid) {
+            $rec = $updatedJournals[$pid] ?? ($allJournals[$pid] ?? null);
+            if (!is_array($rec)) {
+                continue;
+            }
+            foreach (is_array($rec[$createdField] ?? null) ? $rec[$createdField] : [] as $existing) {
+                if (is_array($existing) && ($existing['id'] ?? '') === $recordEntry['id']) {
+                    return;
+                }
+            }
+        }
+
+        foreach ($candidatePostIds as $recipientPostId) {
+            if (!isset($allJournals[$recipientPostId])) {
+                continue;
+            }
+            if (!isset($updatedJournals[$recipientPostId])) {
+                $updatedJournals[$recipientPostId] = $allJournals[$recipientPostId];
+                $transferredBackups[$recipientPostId] = $allJournals[$recipientPostId];
+            }
+            $createdList = is_array($updatedJournals[$recipientPostId][$createdField] ?? null)
+                ? $updatedJournals[$recipientPostId][$createdField]
+                : [];
+            $createdList[] = $recordEntry;
+            $updatedJournals[$recipientPostId][$createdField] = $createdList;
+
+            if ($collectionName !== null && $collectionName !== '') {
+                $cols = is_array($updatedJournals[$recipientPostId][$colField] ?? null)
+                    ? $updatedJournals[$recipientPostId][$colField]
+                    : [];
+                if (!in_array($collectionName, $cols, true)) {
+                    $cols[] = $collectionName;
+                    $updatedJournals[$recipientPostId][$colField] = $cols;
+                }
+            }
+            return;
+        }
     }
 
     /**

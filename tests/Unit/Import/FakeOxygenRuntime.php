@@ -392,6 +392,47 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
         ];
     }
 
+    public function findReferencedDesignTokensInOtherTrees(
+        int $excludePostId,
+        array $selectorNeedles,
+        array $variableNeedles
+    ): array {
+        $remainingSelectors = [];
+        foreach ($selectorNeedles as $needle) {
+            if ($needle !== '') {
+                $remainingSelectors[$needle] = true;
+            }
+        }
+        $remainingVariables = [];
+        foreach ($variableNeedles as $needle) {
+            if ($needle !== '') {
+                $remainingVariables[$needle] = true;
+            }
+        }
+
+        $foundSelectors = [];
+        $foundVariables = [];
+        if ($remainingSelectors === [] && $remainingVariables === []) {
+            return ['selectors' => [], 'variables' => []];
+        }
+
+        foreach ($this->trees as $pid => $tree) {
+            if ($pid === $excludePostId) {
+                continue;
+            }
+            $rawTree = wp_json_encode($tree);
+            if (!is_string($rawTree) || $rawTree === '') {
+                continue;
+            }
+            OxygenRuntime::scanRawTreeForDesignTokens($rawTree, $remainingSelectors, $remainingVariables, $foundSelectors, $foundVariables);
+            if ($remainingSelectors === [] && $remainingVariables === []) {
+                break;
+            }
+        }
+
+        return ['selectors' => $foundSelectors, 'variables' => $foundVariables];
+    }
+
     /**
      * @param array<string, mixed> $node
      * @param array<string, mixed> $childToInsert

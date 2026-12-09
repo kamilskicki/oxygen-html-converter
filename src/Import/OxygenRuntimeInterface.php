@@ -135,4 +135,20 @@ interface OxygenRuntimeInterface
      * @return array<string, mixed>
      */
     public function makeCssCodeNode(int $id, string $cssCode, string $label): array;
+
+    /**
+     * Scan Oxygen tree post meta of all posts other than `$excludePostId` in bounded
+     * chunks (single pass for all candidates) to find which candidate selector or
+     * variable identifiers/names are still referenced elsewhere on the site.
+     *
+     * @param int          $excludePostId   Post ID to skip (0 scans every post).
+     * @param list<string> $selectorNeedles Candidate selector IDs and names.
+     * @param list<string> $variableNeedles Candidate variable IDs and CSS variable names.
+     * @return array{selectors: array<string, true>, variables: array<string, true>}
+     */
+    public function findReferencedDesignTokensInOtherTrees(
+        int $excludePostId,
+        array $selectorNeedles,
+        array $variableNeedles
+    ): array;
 }

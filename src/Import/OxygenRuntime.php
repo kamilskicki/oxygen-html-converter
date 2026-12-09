@@ -374,6 +374,149 @@ final class OxygenRuntime implements OxygenRuntimeInterface
         ];
     }
 
+    public function findReferencedDesignTokensInOtherTrees(
+        int $excludePostId,
+        array $selectorNeedles,
+        array $variableNeedles
+    ): array {
+        $remainingSelectors = [];
+        foreach ($selectorNeedles as $needle) {
+            if ($needle !== '') {
+                $remainingSelectors[$needle] = true;
+            }
+        }
+        $remainingVariables = [];
+        foreach ($variableNeedles as $needle) {
+            if ($needle !== '') {
+                $remainingVariables[$needle] = true;
+            }
+        }
+
+        $foundSelectors = [];
+        $foundVariables = [];
+
+        if ($remainingSelectors === [] && $remainingVariables === []) {
+            return ['selectors' => [], 'variables' => []];
+        }
+
+        $metaKey = $this->metaPrefix() . 'data';
+
+        global $wpdb;
+        if (is_object($wpdb) && isset($wpdb->postmeta) && method_exists($wpdb, 'prepare') && method_exists($wpdb, 'get_results')) {
+            $chunkSize = 100;
+            $lastMetaId = 0;
+
+            while ($remainingSelectors !== [] || $remainingVariables !== []) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Single-pass chunked scan of Oxygen trees for cross-post selector/variable references.
+                $rows = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT meta_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id != %d AND meta_id > %d ORDER BY meta_id ASC LIMIT %d",
+                        $metaKey,
+                        $excludePostId,
+                        $lastMetaId,
+                        $chunkSize
+                    ),
+                    'ARRAY_A'
+                );
+
+                if (!is_array($rows) || $rows === []) {
+                    break;
+                }
+
+                foreach ($rows as $row) {
+                    if (!is_array($row)) {
+                        continue;
+                    }
+                    $metaId = isset($row['meta_id']) ? (int) $row['meta_id'] : 0;
+                    if ($metaId > $lastMetaId) {
+                        $lastMetaId = $metaId;
+                    }
+                    $rawTree = is_string($row['meta_value'] ?? null) ? $row['meta_value'] : '';
+                    if ($rawTree === '') {
+                        continue;
+                    }
+                    self::scanRawTreeForDesignTokens($rawTree, $remainingSelectors, $remainingVariables, $foundSelectors, $foundVariables);
+                    if ($remainingSelectors === [] && $remainingVariables === []) {
+                        break 2;
+                    }
+                }
+
+                if (count($rows) < $chunkSize) {
+                    break;
+                }
+            }
+
+            return ['selectors' => $foundSelectors, 'variables' => $foundVariables];
+        }
+
+        if (isset($GLOBALS['__wp_post_meta']) && is_array($GLOBALS['__wp_post_meta'])) {
+            foreach ($GLOBALS['__wp_post_meta'] as $rawPostId => $meta) {
+                if (!is_numeric($rawPostId) || (int) $rawPostId === $excludePostId || !is_array($meta)) {
+                    continue;
+                }
+                $rawTree = $meta[$metaKey] ?? null;
+                if (is_array($rawTree)) {
+                    $encoded = wp_json_encode($rawTree);
+                    $rawTree = is_string($encoded) ? $encoded : '';
+                }
+                if (!is_string($rawTree) || $rawTree === '') {
+                    continue;
+                }
+                self::scanRawTreeForDesignTokens($rawTree, $remainingSelectors, $remainingVariables, $foundSelectors, $foundVariables);
+                if ($remainingSelectors === [] && $remainingVariables === []) {
+                    break;
+                }
+            }
+        }
+
+        return ['selectors' => $foundSelectors, 'variables' => $foundVariables];
+    }
+
+    /**
+     * Scan a single serialised Oxygen tree blob against remaining candidate selector and
+     * variable needles, moving any matches from `$remaining*` into `$found*`.
+     *
+     * @param array<string, true> $remainingSelectors
+     * @param array<string, true> $remainingVariables
+     * @param array<string, true> $foundSelectors
+     * @param array<string, true> $foundVariables
+     */
+    public static function scanRawTreeForDesignTokens(
+        string $rawTree,
+        array &$remainingSelectors,
+        array &$remainingVariables,
+        array &$foundSelectors,
+        array &$foundVariables
+    ): void {
+        foreach (array_keys($remainingSelectors) as $needle) {
+            if (!str_contains($rawTree, $needle)) {
+                continue;
+            }
+            if (preg_match('/^[A-Za-z0-9_-]+$/', $needle) === 1) {
+                if (preg_match('/(?<![A-Za-z0-9_-])' . preg_quote($needle, '/') . '(?![A-Za-z0-9_-])/', $rawTree) !== 1) {
+                    continue;
+                }
+            }
+            $foundSelectors[$needle] = true;
+            unset($remainingSelectors[$needle]);
+        }
+
+        foreach (array_keys($remainingVariables) as $needle) {
+            $cssVar = str_starts_with($needle, '--') ? $needle : '--' . $needle;
+            $matched = str_contains($rawTree, '{var-' . $needle . '}');
+            if (!$matched && str_contains($rawTree, $cssVar)) {
+                $matched = preg_match('/' . preg_quote($cssVar, '/') . '(?![A-Za-z0-9_-])/', $rawTree) === 1;
+            }
+            if (!$matched && str_contains($rawTree, '"' . $needle . '"')) {
+                $matched = true;
+            }
+            if ($matched) {
+                $foundVariables[$needle] = true;
+                unset($remainingVariables[$needle]);
+            }
+        }
+    }
+
     private function hasAbilityEntryPoint(): bool
     {
         if (!function_exists('wp_get_ability')) {
