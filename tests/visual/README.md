@@ -24,13 +24,17 @@ node tests/visual/compare.cjs \
   [--threshold 0.02] \
   [--only <name-substring>] \
   [--offline] \
-  [--concurrency 4]
+  [--concurrency 4] \
+  [--compiled-root "main#oxy-main"] \
+  [--hide ".oxygen-built-with-badge,.oxy-skip-link"]
 ```
 
-Each sub-directory under `--pairs` must contain `source.html` and `compiled.html`.
+Each sub-directory under `--pairs` must contain `source.html` and either `compiled.html` or `compiled.url` (a text file containing a live URL to render with JavaScript disabled and HTTPS errors ignored).
 
 - **Source page**: JavaScript enabled (`javaScriptEnabled: true`), network allowed by default (so `cdn.tailwindcss.com` and external assets run).
-- **Compiled page**: JavaScript disabled (`javaScriptEnabled: false`) because compiled output must not rely on scripts.
+- **Compiled page**: JavaScript disabled (`javaScriptEnabled: false`) because compiled output must not rely on scripts. When `compiled.url` is present, self-signed TLS errors are ignored and the harness waits for network idle and fonts.
+- **`--compiled-root <selector>`**: Scopes live-page comparison by hiding fixed-position elements outside the root, skipping unmatched wrapper elements (`main#oxy-main` and `div[data-ohc-import]`) so layout diff compares descendants of source `<body>` against descendants of the compiled content root, and using tag-name LCS alignment when element counts differ (e.g. Oxygen's `.oxy-svg-icon2` wrapper).
+- **`--hide <selectors>`**: Comma-separated CSS selectors hidden on the compiled page (defaults to `.oxygen-built-with-badge,.oxy-skip-link` when `--compiled-root` is set).
 - **`--offline`**: blocks all non-`file:`/`data:`/`about:` requests in both pages identically for deterministic offline runs.
 - **Pass criteria**: `mismatchRatio <= threshold` (default `0.02`) **and** page height diff `<= 2%`.
 - **Outputs**: `<out>/<case>/<width>-source.png`, `<width>-compiled.png`, `<width>-diff.png` (magenta mismatches over dimmed source), and `<out>/summary.json`. Exits non-zero on failure.

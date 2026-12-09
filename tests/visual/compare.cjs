@@ -27,14 +27,16 @@ function printUsage() {
       '  node tests/visual/compare.cjs --pairs <dir> [options]',
       '',
       'Options:',
-      '  --pairs <dir>          Directory of case subdirs containing source.html and compiled.html (required)',
-      '  --widths <list>        Comma-separated viewport widths (default: 1440,1024,768,390)',
-      '  --out <dir>            Output directory for PNGs and summary.json (default: <tmpdir>/ohc-visual-out)',
-      '  --threshold <float>    Max pixel mismatch ratio 0..1 to pass (default: 0.02)',
-      '  --only <substring>     Run only cases whose name contains substring',
-      '  --offline              Block all non-file: network requests in both pages',
-      '  --concurrency <n>      Max concurrent render jobs (default: 4)',
-      '  -h, --help             Show help',
+      '  --pairs <dir>            Directory of case subdirs containing source.html and compiled.html or compiled.url (required)',
+      '  --widths <list>          Comma-separated viewport widths (default: 1440,1024,768,390)',
+      '  --out <dir>              Output directory for PNGs and summary.json (default: <tmpdir>/ohc-visual-out)',
+      '  --threshold <float>      Max pixel mismatch ratio 0..1 to pass (default: 0.02)',
+      '  --only <substring>       Run only cases whose name contains substring',
+      '  --offline                Block all non-file: network requests in both pages',
+      '  --concurrency <n>        Max concurrent render jobs (default: 4)',
+      '  --compiled-root <sel>    CSS selector for live compiled content root (hides chrome, aligns descendants)',
+      '  --hide <selectors>       Comma-separated CSS selectors to hide on compiled page',
+      '  -h, --help               Show help',
       '',
       'Environment:',
       '  OHC_CHROMIUM           Path to Chromium binary (default: /usr/bin/chromium)',
@@ -51,6 +53,8 @@ function parseArgs(argv) {
     only: null,
     offline: false,
     concurrency: 4,
+    compiledRoot: null,
+    hide: null,
     help: false,
   };
 
@@ -117,6 +121,15 @@ function parseArgs(argv) {
         opts.concurrency = num;
         break;
       }
+      case '--compiled-root':
+        opts.compiledRoot = val.trim() || null;
+        break;
+      case '--hide':
+        opts.hide = val
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        break;
       default:
         throw new Error(`Unknown option: ${key}`);
     }
@@ -137,14 +150,30 @@ function discoverCases(pairsDir, only) {
     if (!entry.isDirectory()) continue;
     const caseDir = path.join(pairsDir, entry.name);
     const sourcePath = path.join(caseDir, 'source.html');
+    const compiledUrlPath = path.join(caseDir, 'compiled.url');
     const compiledPath = path.join(caseDir, 'compiled.html');
-    if (!fs.existsSync(sourcePath) || !fs.existsSync(compiledPath)) continue;
+    if (!fs.existsSync(sourcePath)) continue;
+    const hasUrl = fs.existsSync(compiledUrlPath);
+    const hasHtml = fs.existsSync(compiledPath);
+    if (!hasUrl && !hasHtml) continue;
     if (only && !entry.name.toLowerCase().includes(only.toLowerCase())) continue;
-    cases.push({
-      name: entry.name,
-      sourcePath,
-      compiledPath,
-    });
+    if (hasUrl) {
+      const compiledUrl = fs.readFileSync(compiledUrlPath, 'utf8').trim();
+      if (!compiledUrl) continue;
+      cases.push({
+        name: entry.name,
+        sourcePath,
+        compiledPath: compiledUrl,
+        compiledIsUrl: true,
+      });
+    } else {
+      cases.push({
+        name: entry.name,
+        sourcePath,
+        compiledPath,
+        compiledIsUrl: false,
+      });
+    }
   }
 
   cases.sort((a, b) => a.name.localeCompare(b.name));
@@ -165,12 +194,25 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function renderPage(browser, htmlPath, width, { javaScriptEnabled, offline }) {
+const DEFAULT_HIDE_SELECTORS = ['.oxygen-built-with-badge', '.oxy-skip-link'];
+const MAX_LCS_CELLS = 25_000_000;
+
+async function renderPage(browser, target, width, options) {
+  const {
+    javaScriptEnabled,
+    offline,
+    isUrl = false,
+    compiledRoot = null,
+    hideSelectors = null,
+    isCompiled = false,
+  } = options;
+
   const context = await browser.newContext({
     viewport: { width, height: VIEWPORT_HEIGHT },
     deviceScaleFactor: 1,
     reducedMotion: 'reduce',
     javaScriptEnabled,
+    ignoreHTTPSErrors: Boolean(isUrl),
   });
 
   try {
@@ -185,23 +227,57 @@ async function renderPage(browser, htmlPath, width, { javaScriptEnabled, offline
     }
 
     const page = await context.newPage();
-    const fileUrl = pathToFileURL(htmlPath).href;
+    const pageUrl = isUrl ? target : pathToFileURL(target).href;
 
-    await page.goto(fileUrl, { waitUntil: 'load', timeout: 25000 });
+    await page.goto(pageUrl, { waitUntil: 'load', timeout: 30000 });
+
+    const effectiveHide = isCompiled
+      ? hideSelectors !== null
+        ? hideSelectors
+        : compiledRoot
+          ? DEFAULT_HIDE_SELECTORS
+          : []
+      : [];
+
+    const extraHideCss =
+      effectiveHide.length > 0
+        ? `\n${effectiveHide.join(',')}{display:none!important;visibility:hidden!important}`
+        : '';
 
     // Inject stabilization CSS via evaluate (page.addStyleTag hangs when javaScriptEnabled: false).
-    // Also force eager loading on any lazy images so full-page screenshots are deterministic.
-    await page.evaluate((css) => {
-      const style = document.createElement('style');
-      style.setAttribute('data-ohc-harness', '1');
-      style.textContent = css;
-      (document.head || document.documentElement).appendChild(style);
+    // Also force eager loading on any lazy images so full-page screenshots are deterministic,
+    // and hide fixed-position chrome outside compiledRoot when requested.
+    await page.evaluate(
+      ({ css, rootSel, shouldHideFixed }) => {
+        const style = document.createElement('style');
+        style.setAttribute('data-ohc-harness', '1');
+        style.textContent = css;
+        (document.head || document.documentElement).appendChild(style);
 
-      const imgs = document.querySelectorAll('img[loading="lazy"]');
-      for (const img of imgs) {
-        img.loading = 'eager';
+        if (shouldHideFixed && rootSel && document.body) {
+          const rootEl = document.querySelector(rootSel);
+          if (rootEl) {
+            for (const el of Array.from(document.body.querySelectorAll('*'))) {
+              if (rootEl.contains(el) || el.contains(rootEl)) continue;
+              if (window.getComputedStyle(el).position === 'fixed') {
+                el.style.setProperty('display', 'none', 'important');
+                el.style.setProperty('visibility', 'hidden', 'important');
+              }
+            }
+          }
+        }
+
+        const imgs = document.querySelectorAll('img[loading="lazy"]');
+        for (const img of imgs) {
+          img.loading = 'eager';
+        }
+      },
+      {
+        css: STABILIZE_CSS + extraHideCss,
+        rootSel: compiledRoot,
+        shouldHideFixed: Boolean(isCompiled && compiledRoot),
       }
-    }, STABILIZE_CSS);
+    );
 
     // Wait for network idle (short timeout in offline mode, generous online for fonts/CDN/images).
     await page.waitForLoadState('networkidle', { timeout: offline ? 1000 : 8000 }).catch(() => {});
@@ -213,18 +289,29 @@ async function renderPage(browser, htmlPath, width, { javaScriptEnabled, offline
       false
     );
 
-    // Wait for loaded images to decode (only when not broken).
+    // Wait for loaded images (including newly eager-loaded lazy images) to finish & decode.
     await raceTimeout(
       page.evaluate(() => {
         const pending = [];
         for (const img of Array.from(document.images)) {
-          if (img.complete && img.naturalWidth > 0 && typeof img.decode === 'function') {
+          if (!img.complete) {
+            pending.push(
+              new Promise((resolve) => {
+                img.addEventListener('load', () => resolve(), { once: true });
+                img.addEventListener('error', () => resolve(), { once: true });
+              }).then(() => {
+                if (img.naturalWidth > 0 && typeof img.decode === 'function') {
+                  return img.decode().catch(() => {});
+                }
+              })
+            );
+          } else if (img.naturalWidth > 0 && typeof img.decode === 'function') {
             pending.push(img.decode().catch(() => {}));
           }
         }
         return Promise.all(pending).then(() => true);
       }),
-      3000,
+      4000,
       false
     );
 
@@ -241,61 +328,79 @@ async function renderPage(browser, htmlPath, width, { javaScriptEnabled, offline
     await delay(50);
 
     // Collect page dimensions and layout signature in document order.
-    const captured = await page.evaluate((styleProps) => {
-      const docEl = document.documentElement;
-      const body = document.body;
+    const captured = await page.evaluate(
+      ({ styleProps, rootSel, compiledSide }) => {
+        const docEl = document.documentElement;
+        const body = document.body;
 
-      const pageHeight = Math.max(
-        docEl ? docEl.scrollHeight : 0,
-        body ? body.scrollHeight : 0,
-        docEl ? docEl.offsetHeight : 0,
-        body ? body.offsetHeight : 0
-      );
-      const contentHeight = Math.max(
-        docEl ? docEl.offsetHeight : 0,
-        body ? body.offsetHeight : 0
-      );
+        const pageHeight = Math.max(
+          docEl ? docEl.scrollHeight : 0,
+          body ? body.scrollHeight : 0,
+          docEl ? docEl.offsetHeight : 0,
+          body ? body.offsetHeight : 0
+        );
+        const contentHeight = Math.max(
+          docEl ? docEl.offsetHeight : 0,
+          body ? body.offsetHeight : 0
+        );
 
-      const elements = [];
-      if (body) {
-        const nodes = [body, ...Array.from(body.querySelectorAll('*'))];
-        for (const el of nodes) {
-          if (el.namespaceURI === 'http://www.w3.org/2000/svg') continue;
-          if (typeof el.closest === 'function' && el.closest('svg')) continue;
-
-          const rect = el.getBoundingClientRect();
-          if (rect.width <= 0 || rect.height <= 0) continue;
-
-          const tag = el.tagName.toLowerCase();
-          const classes = el.classList ? Array.from(el.classList) : [];
-          let classPart = '';
-          if (classes.length > 0) {
-            const shown = classes.slice(0, 3).map((c) => '.' + c).join('');
-            classPart = classes.length > 3 ? `${shown}(+${classes.length - 3})` : shown;
-          }
-          const idPart = el.id ? '#' + el.id : '';
-          const descriptor = `${tag}${classPart}${idPart}`;
-
-          const cs = window.getComputedStyle(el);
-          const styles = {};
-          for (const prop of styleProps) {
-            styles[prop] = cs.getPropertyValue(prop);
+        const elements = [];
+        if (body) {
+          let nodes;
+          if (rootSel) {
+            if (compiledSide) {
+              let contentRoot = document.querySelector(rootSel) || body;
+              if (contentRoot && !contentRoot.hasAttribute('data-ohc-import')) {
+                const importWrapper = contentRoot.querySelector(':scope > [data-ohc-import]');
+                if (importWrapper) contentRoot = importWrapper;
+              }
+              nodes = Array.from(contentRoot.querySelectorAll('*'));
+            } else {
+              nodes = Array.from(body.querySelectorAll('*'));
+            }
+          } else {
+            nodes = [body, ...Array.from(body.querySelectorAll('*'))];
           }
 
-          elements.push({
-            tag,
-            descriptor,
-            x: Math.round(rect.left + window.scrollX),
-            y: Math.round(rect.top + window.scrollY),
-            width: Math.round(rect.width),
-            height: Math.round(rect.height),
-            styles,
-          });
+          for (const el of nodes) {
+            if (el.namespaceURI === 'http://www.w3.org/2000/svg') continue;
+            if (typeof el.closest === 'function' && el.closest('svg')) continue;
+
+            const rect = el.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+
+            const tag = el.tagName.toLowerCase();
+            const classes = el.classList ? Array.from(el.classList) : [];
+            let classPart = '';
+            if (classes.length > 0) {
+              const shown = classes.slice(0, 3).map((c) => '.' + c).join('');
+              classPart = classes.length > 3 ? `${shown}(+${classes.length - 3})` : shown;
+            }
+            const idPart = el.id ? '#' + el.id : '';
+            const descriptor = `${tag}${classPart}${idPart}`;
+
+            const cs = window.getComputedStyle(el);
+            const styles = {};
+            for (const prop of styleProps) {
+              styles[prop] = cs.getPropertyValue(prop);
+            }
+
+            elements.push({
+              tag,
+              descriptor,
+              x: Math.round(rect.left + window.scrollX),
+              y: Math.round(rect.top + window.scrollY),
+              width: Math.round(rect.width),
+              height: Math.round(rect.height),
+              styles,
+            });
+          }
         }
-      }
 
-      return { pageHeight, contentHeight, elements };
-    }, STYLE_PROPS);
+        return { pageHeight, contentHeight, elements };
+      },
+      { styleProps: STYLE_PROPS, rootSel: compiledRoot, compiledSide: isCompiled }
+    );
 
     const capped = captured.pageHeight > MAX_SCREENSHOT_HEIGHT;
     const screenshotOpts = capped
@@ -324,20 +429,75 @@ function formatBox(el) {
   return `(${el.x},${el.y} ${el.width}x${el.height})`;
 }
 
-function diffLayout(sourceElements, compiledElements) {
+function alignTagLcs(sourceElements, compiledElements) {
+  const m = sourceElements.length;
+  const n = compiledElements.length;
+  if (m === 0 || n === 0) return [];
+  if ((m + 1) * (n + 1) > MAX_LCS_CELLS) {
+    const len = Math.min(m, n);
+    const fallback = [];
+    for (let i = 0; i < len; i++) fallback.push([i, i]);
+    return fallback;
+  }
+
+  const cols = n + 1;
+  const dp = new Int32Array((m + 1) * cols);
+
+  for (let i = m - 1; i >= 0; i--) {
+    const sTag = sourceElements[i].tag;
+    const rowOff = i * cols;
+    const nextRowOff = (i + 1) * cols;
+    for (let j = n - 1; j >= 0; j--) {
+      if (sTag === compiledElements[j].tag) {
+        dp[rowOff + j] = dp[nextRowOff + j + 1] + 1;
+      } else {
+        const down = dp[nextRowOff + j];
+        const right = dp[rowOff + j + 1];
+        dp[rowOff + j] = down >= right ? down : right;
+      }
+    }
+  }
+
+  const pairs = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (sourceElements[i].tag === compiledElements[j].tag) {
+      pairs.push([i, j]);
+      i++;
+      j++;
+    } else if (dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return pairs;
+}
+
+function diffLayout(sourceElements, compiledElements, options = {}) {
   const sourceCount = sourceElements.length;
   const compiledCount = compiledElements.length;
   const countMismatch = sourceCount !== compiledCount;
-  const compareLen = Math.min(sourceCount, compiledCount);
+  const useLcs = Boolean(options.alignByLcs) && countMismatch;
+
+  let pairs;
+  if (useLcs) {
+    pairs = alignTagLcs(sourceElements, compiledElements);
+  } else {
+    const compareLen = Math.min(sourceCount, compiledCount);
+    pairs = [];
+    for (let i = 0; i < compareLen; i++) pairs.push([i, i]);
+  }
 
   let boxDiffCount = 0;
   let styleDiffCount = 0;
   let totalOffenders = 0;
   const offenders = [];
 
-  for (let i = 0; i < compareLen; i++) {
-    const s = sourceElements[i];
-    const c = compiledElements[i];
+  for (const [si, ci] of pairs) {
+    const s = sourceElements[si];
+    const c = compiledElements[ci];
 
     const dx = c.x - s.x;
     const dy = c.y - s.y;
@@ -390,8 +550,10 @@ function diffLayout(sourceElements, compiledElements) {
           parts.push(`tag ${s.tag} -> ${c.tag}`);
         }
 
+        const idxLabel = si === ci ? `#${si}` : `#${si}->${ci}`;
         offenders.push({
-          index: i,
+          index: si,
+          ...(useLcs ? { compiledIndex: ci } : {}),
           selector: label,
           sourceDescriptor: s.descriptor,
           compiledDescriptor: c.descriptor,
@@ -399,7 +561,7 @@ function diffLayout(sourceElements, compiledElements) {
           compiledBox: { x: c.x, y: c.y, width: c.width, height: c.height },
           boxDelta: { dx, dy, dw, dh },
           styleDiffs,
-          description: `#${i} ${label}: ${parts.join('; ')}`,
+          description: `${idxLabel} ${label}: ${parts.join('; ')}`,
         });
       }
     }
@@ -410,6 +572,14 @@ function diffLayout(sourceElements, compiledElements) {
     compiledCount,
     countMismatch,
     countDelta: compiledCount - sourceCount,
+    ...(useLcs
+      ? {
+          alignment: 'lcs',
+          alignedCount: pairs.length,
+          unmatchedSource: sourceCount - pairs.length,
+          unmatchedCompiled: compiledCount - pairs.length,
+        }
+      : {}),
     boxDiffCount,
     styleDiffCount,
     totalOffenders,
@@ -535,7 +705,7 @@ async function runCompare(opts) {
   const cases = discoverCases(opts.pairsDir, opts.only);
   if (cases.length === 0) {
     throw new Error(
-      `No valid pairs (source.html + compiled.html) found in ${opts.pairsDir}` +
+      `No valid pairs (source.html + compiled.html or compiled.url) found in ${opts.pairsDir}` +
         (opts.only ? ` matching --only "${opts.only}"` : '')
     );
   }
@@ -564,10 +734,18 @@ async function runCompare(opts) {
       const sourceRender = await renderPage(browser, caseInfo.sourcePath, width, {
         javaScriptEnabled: true,
         offline: opts.offline,
+        isUrl: false,
+        compiledRoot: opts.compiledRoot,
+        hideSelectors: null,
+        isCompiled: false,
       });
       const compiledRender = await renderPage(browser, caseInfo.compiledPath, width, {
         javaScriptEnabled: false,
         offline: opts.offline,
+        isUrl: Boolean(caseInfo.compiledIsUrl),
+        compiledRoot: opts.compiledRoot,
+        hideSelectors: opts.hide,
+        isCompiled: true,
       });
 
       const srcDecoded = decodePng(sourceRender.pngBuffer);
@@ -591,7 +769,9 @@ async function runCompare(opts) {
             ? 100
             : 0;
 
-      const layoutDiff = diffLayout(sourceRender.elements, compiledRender.elements);
+      const layoutDiff = diffLayout(sourceRender.elements, compiledRender.elements, {
+        alignByLcs: Boolean(opts.compiledRoot),
+      });
       const passed =
         pixelDiff.mismatchRatio <= opts.threshold && heightDiffPct <= HEIGHT_DIFF_THRESHOLD_PCT;
 
@@ -662,6 +842,8 @@ async function runCompare(opts) {
     channelTolerance: CHANNEL_TOLERANCE,
     maxScreenshotHeight: MAX_SCREENSHOT_HEIGHT,
     offline: opts.offline,
+    compiledRoot: opts.compiledRoot || null,
+    hide: opts.hide || null,
     passed: failedChecks === 0,
     totals: {
       cases: caseSummaries.length,
@@ -715,6 +897,7 @@ if (require.main === module) {
 module.exports = {
   parseArgs,
   discoverCases,
+  alignTagLcs,
   diffLayout,
   runCompare,
 };
