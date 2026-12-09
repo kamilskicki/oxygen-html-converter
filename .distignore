@@ -16,10 +16,7 @@ vendor
 node_modules
 tests
 docs
-release-audit.md
-scaffolds
 scripts
-skill
 *.zip
 composer.lock
 package.json

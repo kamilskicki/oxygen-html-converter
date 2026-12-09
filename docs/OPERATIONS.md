@@ -9,7 +9,7 @@ Oxygen cache regeneration writes generated files below `wp-content/uploads/oxyge
 - Files commonly use `644` or `664`, matching the ownership model.
 - World-writable `777` permissions are not required and should not be used as the fix.
 
-In the maintained Docker environment, the WordPress runtime user is `www-data`. Verify the actual PHP-FPM, Apache, or container user before changing ownership on another host.
+On typical Debian/Ubuntu WordPress hosts (including the staging target), the runtime user is `www-data`. Verify the actual PHP-FPM or Apache user before changing ownership on your host.
 
 ## Failure and recovery
 
@@ -21,7 +21,7 @@ When converter-triggered Oxygen cache regeneration throws an error, Oxygen HTML 
 4. Reload the imported page and confirm the frontend CSS is present.
 5. Check the PHP error log for any new cache-write failure.
 
-For Docker, make ownership changes inside the WordPress container so the container path and runtime UID/GID are used. Avoid applying recursive ownership changes outside the scoped uploads directory.
+Avoid applying recursive ownership changes outside the scoped uploads directory.
 
 ## Deactivation and uninstall
 

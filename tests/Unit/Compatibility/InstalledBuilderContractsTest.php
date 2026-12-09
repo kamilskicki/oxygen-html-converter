@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
  */
 class InstalledBuilderContractsTest extends TestCase
 {
-    private const CONTRACT_FIXTURE_DIR = 'tests/fixtures/oxygen6-contracts';
+    private const CONTRACT_FIXTURE_DIR = 'src/Contracts/oxygen6-contracts';
 
     private const OXYGEN_CONTRACT_VERSION = '6.1.0';
 

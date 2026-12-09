@@ -424,9 +424,9 @@ HTML;
     {
         return dirname(__DIR__, 3)
             . DIRECTORY_SEPARATOR
-            . 'tests'
+            . 'src'
             . DIRECTORY_SEPARATOR
-            . 'fixtures'
+            . 'Contracts'
             . DIRECTORY_SEPARATOR
             . 'oxygen6-contracts';
     }

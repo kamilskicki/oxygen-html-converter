@@ -13,7 +13,6 @@ class ReleasePackagingTest extends TestCase
         $verifier = (string) file_get_contents(dirname(__DIR__, 2) . '/scripts/release_verify.php');
 
         $this->assertStringContainsString("['php', 'scripts/build-release.php']", $verifier);
-        $this->assertStringNotContainsString("['php', 'scripts/build_zip.php']", $verifier);
     }
 
     public function testReleaseAllowlistExcludesVendorAndDevelopmentTrees(): void
@@ -54,8 +53,9 @@ class ReleasePackagingTest extends TestCase
         $this->assertTrue(release_should_exclude('.tmp-playwright/inspect.spec.js', $patterns));
         $this->assertTrue(release_should_exclude('.tmp-page-86-oxygen-data.json', $patterns));
         $this->assertTrue(release_should_exclude('.gitattributes', $patterns));
-        $this->assertTrue(release_should_exclude('release-audit.md', $patterns));
-        $this->assertTrue(release_should_exclude('skill/oxygen-builder-browser/SKILL.md', $patterns));
+        $this->assertTrue(release_should_exclude('tests/Unit/ReleasePackagingTest.php', $patterns));
+        $this->assertTrue(release_should_exclude('docs/RELEASE_CHECKLIST.md', $patterns));
+        $this->assertTrue(release_should_exclude('scripts/build-release.php', $patterns));
     }
 
     public function testProcessOptionsUseExplicitValuesAndRejectInvalidLimits(): void

@@ -203,8 +203,6 @@ function verify_package_contents(array $relativeFiles, array $allowlist): void
         '#(^|/)tests(/|$)#',
         '#(^|/)scripts(/|$)#',
         '#(^|/)docs(/|$)#',
-        '#(^|/)scaffolds(/|$)#',
-        '#(^|/)skill(-docs)?(/|$)#',
         '#(^|/)\.git(/|$)#',
         '#(^|/)\.github(/|$)#',
         '#(^|/)\.tmp(?:-|/|$)#',

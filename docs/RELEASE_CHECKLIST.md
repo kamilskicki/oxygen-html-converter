@@ -2,11 +2,7 @@
 
 Use this checklist before merging or tagging the Core remediation line.
 
-Core path:
-
-```powershell
-cd "D:\WordPress\Html to Oxygen\oxygen-html-converter-dev\plugins\core"
-```
+Run all commands from the Core repository root (`oxygen-html-converter-dev/plugins/core`).
 
 ## Scope And Docs Gate
 
@@ -17,7 +13,7 @@ cd "D:\WordPress\Html to Oxygen\oxygen-html-converter-dev\plugins\core"
    - `docs/SUPPORTED_SCOPE.md`
    - `docs/RELEASE_NOTES_0.9.1_BETA.md`
    - `docs/DOD-0.9.1-BETA.md`
-   - `..\..\knowledge\KBAI\2026-09-06-upgrade-quality-gate.md`
+   - `../../knowledge/KBAI/2026-09-06-upgrade-quality-gate.md`
 2. Confirm every open GAP has a Core, Pro, future, or unsupported disposition in KBAI or fixture metadata.
 3. Confirm release docs describe Safe Mode/no-code behavior, unsupported form and dynamic-data boundaries, component/template/site-kit scope, and live smoke requirements.
 4. Validate the WordPress.org readme before publication:
@@ -29,11 +25,11 @@ cd "D:\WordPress\Html to Oxygen\oxygen-html-converter-dev\plugins\core"
 
 Run:
 
-```powershell
+```bash
 composer install
-vendor\bin\phpunit
-vendor\bin\phpstan analyse --configuration=phpstan.neon.dist
-vendor\bin\phpcs --runtime-set ignore_warnings_on_exit 1 --standard=phpcs.xml.dist
+vendor/bin/phpunit
+vendor/bin/phpstan analyse --configuration=phpstan.neon.dist
+vendor/bin/phpcs --runtime-set ignore_warnings_on_exit 1 --standard=phpcs.xml.dist
 npm run test:js
 npm run test:fixtures:local
 npm run check
@@ -44,7 +40,7 @@ repository. A release gate must not depend on a sibling workspace directory.
 
 Expected:
 
-- Composer exits 0 without PSR-4 discovery warnings; Legacy/bootstrap files are excluded from class discovery.
+- Composer exits 0 without PSR-4 discovery warnings; `tests/bootstrap.php` is excluded from classmap discovery.
 - Stable PHPUnit, PHPStan, PHPCS, JS tests, fixture audit, and aggregate check pass.
 
 ## Live Smoke Gate
@@ -58,9 +54,6 @@ SSH alias: oxyconvo.lab
 WordPress root: /var/www/wordpress
 ```
 
-The `*.localhost` Docker target is retained only for isolated legacy debugging.
-It is not the canonical artifact or browser E2E target.
-
 Confirm the run covers:
 
 - exact release ZIP installation on the maintained SSH staging target
@@ -68,7 +61,7 @@ Confirm the run covers:
 - frontend nonblank render and visual smoke
 - Builder open, import/save, reopen, and editability smoke
 - selectors/classes/variables/templates/components/site-kit checks where relevant
-- failure artifacts under `artifacts/live-gate`, `artifacts/visual-review`, or `artifacts/visual-review/capture-failures`
+- staging evidence and failure artifacts under `artifacts/fixture-baseline` and `artifacts/staging-browser-e2e`
 
 For the maintained staging target, first run `tests/live/run-import-service-audit.php`
 inside WordPress against a copy of the canonical `fixtures/html` directory. This
@@ -102,9 +95,9 @@ The older parity runner below is supplemental: it directly builds render probes
 and cannot substitute for the production import-service gate. Run the focused P0
 fixture baseline and browser round-trip against the same installed ZIP:
 
-```powershell
-$env:OXY_HTML_CONVERTER_SSH_HOST = 'oxyconvo.lab'
-$env:OXY_HTML_CONVERTER_WORDPRESS_ROOT = '/var/www/wordpress'
+```bash
+OXY_HTML_CONVERTER_SSH_HOST=oxyconvo.lab \
+OXY_HTML_CONVERTER_WORDPRESS_ROOT=/var/www/wordpress \
 node tests/live/run-fixture-baseline.cjs --fixture=regressions/css-cascade-component-semantics.html --slug-prefix=codex-e2e-
 npm run test:staging:browser -- --base-url=https://oxyconvo.lab --page-id=<reported-fixture-page-id>
 ```
@@ -113,31 +106,30 @@ npm run test:staging:browser -- --base-url=https://oxyconvo.lab --page-id=<repor
 
 Run:
 
-```powershell
+```bash
 php scripts/release_verify.php
-php scripts/release_verify.php --with-live
 ```
 
 Expected:
 
 - deterministic local checks pass
-- live checks pass or any intentionally excluded check has written approval and an explicit release risk
+- staging live checks pass or any intentionally excluded check has written approval and an explicit release risk
 - generated evidence records command, date, exit code, and artifact paths
 
 ## Artifact Gate
 
 Run before publishing a ZIP:
 
-```powershell
+```bash
 npm run build:zip
-$zip = Resolve-Path artifacts/release/oxygen-html-converter-0.9.0-beta.zip
-$sha = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-scp $zip oxyconvo.lab:/tmp/oxygen-html-converter-$sha.zip
-ssh oxyconvo.lab "cd /var/www/wordpress && wp plugin install /tmp/oxygen-html-converter-$sha.zip --force --activate --allow-root"
-$env:OXY_HTML_CONVERTER_SSH_HOST = 'oxyconvo.lab'
-$env:OXY_HTML_CONVERTER_WORDPRESS_ROOT = '/var/www/wordpress'
+ZIP="artifacts/release/oxygen-html-converter-0.9.1-beta.zip"
+SHA="$(sha256sum "$ZIP" | awk '{print $1}')"
+scp "$ZIP" "oxyconvo.lab:/tmp/oxygen-html-converter-${SHA}.zip"
+ssh oxyconvo.lab "cd /var/www/wordpress && wp plugin install /tmp/oxygen-html-converter-${SHA}.zip --force --activate --allow-root"
+OXY_HTML_CONVERTER_SSH_HOST=oxyconvo.lab \
+OXY_HTML_CONVERTER_WORDPRESS_ROOT=/var/www/wordpress \
 node tests/live/run-fixture-baseline.cjs --fixture=regressions/css-cascade-component-semantics.html --slug-prefix=codex-e2e-
-npm run test:staging:browser -- --base-url=https://oxyconvo.lab --page-id=<fixture-page-id> --artifact-sha256=$sha --commit=(git rev-parse HEAD)
+npm run test:staging:browser -- --base-url=https://oxyconvo.lab --page-id=<fixture-page-id> --artifact-sha256="$SHA" --commit="$(git rev-parse HEAD)"
 ```
 
 Always pass the explicit, SHA-named ZIP to staging. An unqualified "latest ZIP"
@@ -173,7 +165,7 @@ Before merge:
 
 Build the distributable ZIP from an allowlisted staging directory:
 
-```powershell
+```bash
 npm run build:zip
 ```
 

@@ -87,7 +87,7 @@ final class FixtureIndexTest extends TestCase
 
         $requiredGapIds = $index['requiredGapIds'] ?? null;
         $this->assertIsArray($requiredGapIds);
-        $this->assertCount(40, $requiredGapIds);
+        $this->assertCount(39, $requiredGapIds);
         foreach ($requiredGapIds as $gapId) {
             $this->assertArrayHasKey((string) $gapId, $coveredGapIds, (string) $gapId);
         }

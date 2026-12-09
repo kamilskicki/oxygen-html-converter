@@ -872,6 +872,6 @@ class OxygenSchemaValidatorTest extends TestCase
 
     private function fixtureDir(): string
     {
-        return dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'fixtures' . DIRECTORY_SEPARATOR . 'oxygen6-contracts';
+        return dirname(__DIR__, 3) . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Contracts' . DIRECTORY_SEPARATOR . 'oxygen6-contracts';
     }
 }

@@ -1,6 +1,6 @@
 # Oxygen HTML Converter Core Agent Notes
 
-The workspace-level instructions from `D:\WordPress\Html to Oxygen\AGENTS.md`
+The workspace-level instructions from the parent workspace `AGENTS.md`
 remain authoritative for this public Core repository.
 
 ## Canonical boundaries
@@ -13,7 +13,7 @@ remain authoritative for this public Core repository.
 
 ## Stable gate
 
-```powershell
+```bash
 composer install
 npm run check
 ```

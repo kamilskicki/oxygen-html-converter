@@ -237,7 +237,7 @@ final class OxygenStorageBughuntRegressionTest extends TestCase
 
     private function fixture(string $name): array
     {
-        $path = dirname(__DIR__, 2) . '/fixtures/oxygen6-contracts/' . $name . '.json';
+        $path = dirname(__DIR__, 3) . '/src/Contracts/oxygen6-contracts/' . $name . '.json';
         return json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR)['payload'];
     }
 }

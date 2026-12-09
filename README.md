@@ -98,8 +98,6 @@ artifact, which is built and verified by the repository release tooling.
   commands in `docs/RELEASE_CHECKLIST.md`
 - Focused staging fixture gate: `npm run test:fixtures -- --ssh-host=oxyconvo.lab --wordpress-root=/var/www/wordpress`
 - Staging browser round-trip: `npm run test:staging:browser -- --base-url=https://oxyconvo.lab --page-id=<id>`
-- Docker-only legacy live helpers remain available for isolated local debugging;
-  they are not the canonical release target
 - Release verification: `npm run release:verify`
 - Build release ZIP: `npm run build:zip`
 
