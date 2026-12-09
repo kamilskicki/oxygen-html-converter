@@ -46,6 +46,7 @@ final class OxygenRuntimeTest extends TestCase
     {
         $this->assertSame([1119, 1023, 767, 479], $this->runtime->breakpointMaxWidths());
         $this->assertNull($this->runtime->cssPrefix());
+        $this->assertSame('classic', $this->runtime->hostResetKind());
         $this->assertSame('http://example.test/?oxygen=builder&id=42', $this->runtime->builderEditUrl(42));
         $this->assertSame('', $this->runtime->builderEditUrl(0));
     }
@@ -97,6 +98,10 @@ final class OxygenRuntimeTest extends TestCase
         $this->assertNull($runtime->unsupportedReason());
         $this->assertSame([1119, 1023, 767, 479], $runtime->breakpointMaxWidths());
         $this->assertSame('oxy-site-', $runtime->cssPrefix());
+        $this->assertSame('classic', $runtime->hostResetKind());
+        $GLOBALS['__vendor_modern_normalize'] = true;
+        $this->assertSame('modern', $runtime->hostResetKind());
+        $GLOBALS['__vendor_modern_normalize'] = false;
         $this->assertSame('https://site.test/?oxygen=builder&id=42&via=vendor', $runtime->builderEditUrl(42));
 
         // MCP disabled gate reports clear reason.

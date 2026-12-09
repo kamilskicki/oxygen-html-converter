@@ -26,6 +26,7 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public array $breakpoints = [1119, 1023, 767, 479];
 
     public ?string $prefix = 'ohc-';
+    public string $hostReset = 'modern';
 
     /** @var array<int, array<string, mixed>> */
     public array $trees = [];
@@ -70,6 +71,9 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
 
     /** @var callable(array<string, mixed>, int, int): void|null */
     public $onSaveTree = null;
+
+    /** @var callable(list<array<string, mixed>>, list<string>, int): void|null */
+    public $onSaveVariables = null;
 
     /** @var callable(self): void|null */
     public $onBeforeLockRelease = null;
@@ -120,6 +124,11 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public function cssPrefix(): ?string
     {
         return $this->prefix;
+    }
+
+    public function hostResetKind(): string
+    {
+        return $this->hostReset;
     }
 
     public function withDesignLock(callable $callback): mixed
@@ -339,6 +348,9 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public function saveVariables(array $variables, array $collections): void
     {
         $this->saveVariablesCallCount++;
+        if (is_callable($this->onSaveVariables)) {
+            ($this->onSaveVariables)($variables, $collections, $this->saveVariablesCallCount);
+        }
         $this->withDesignLock(function () use ($variables, $collections): void {
             /** @var list<array<string, mixed>> $v */
             $v = json_decode((string) json_encode(array_values($variables)), true);

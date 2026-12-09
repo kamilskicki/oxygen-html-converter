@@ -43,6 +43,11 @@ interface OxygenRuntimeInterface
     public function cssPrefix(): ?string;
 
     /**
+     * Which host reset stylesheet the site loads ('modern' or 'classic').
+     */
+    public function hostResetKind(): string;
+
+    /**
      * Execute `$callback` while holding Oxygen's re-entrant site-wide design lock.
      *
      * @template T

@@ -273,6 +273,13 @@ final class ImportService
 
         $vendorWarnings = [];
         $removedPreviousSubtree = false;
+        /** @var array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $prunedDuringReplace */
+        $prunedDuringReplace = [
+            'selectors' => [],
+            'selectorCollections' => [],
+            'variables' => [],
+            'variableCollections' => [],
+        ];
 
         try {
             $removedPreviousCount = 0;
@@ -345,8 +352,34 @@ final class ImportService
 
             $afterStore = $this->runtime->readDesignStore();
             $diff = $this->computeDesignStoreDiff($beforeStore, $afterStore);
+            $prunedPreviousSelectors = 0;
+            $prunedPreviousVariables = 0;
+            $newlyOverwrittenIds = [];
+            foreach ($diff['overwrittenSelectors'] as $ov) {
+                $newlyOverwrittenIds[$ov['id']] = true;
+            }
+
+            if (!empty($options['replace']) && $previousCompleted !== null) {
+                $reconciled = $this->reconcileReplacedOwnership(
+                    $postId,
+                    $previousCompleted,
+                    $diff,
+                    $beforeStore,
+                    $afterStore,
+                    $sanitized,
+                    $markedLoc,
+                    $notices,
+                    $prunedDuringReplace
+                );
+                $diff = $reconciled['diff'];
+                $prunedPreviousSelectors = $reconciled['prunedSelectors'];
+                $prunedPreviousVariables = $reconciled['prunedVariables'];
+            }
+
             foreach ($diff['overwrittenSelectors'] as $overwritten) {
-                $notices[] = sprintf('overwritten existing selector %s', $overwritten['name']);
+                if (isset($newlyOverwrittenIds[$overwritten['id']])) {
+                    $notices[] = sprintf('overwritten existing selector %s', $overwritten['name']);
+                }
             }
 
             $this->journal->saveCompleted($postId, array_merge([
@@ -371,6 +404,8 @@ final class ImportService
                     'createdBlocks' => is_array($response['created_blocks'] ?? null) ? count($response['created_blocks']) : 0,
                     'overwrittenSelectors' => count($diff['overwrittenSelectors']),
                     'removedPreviousElements' => $removedPreviousCount,
+                    'prunedPreviousSelectors' => $prunedPreviousSelectors,
+                    'prunedPreviousVariables' => $prunedPreviousVariables,
                     'recoveredPendingImports' => $recoveredPending,
                     'leftoverCssBytes' => strlen($sanitized->leftoverCss),
                     'hasCssCodeElement' => $cssCodeElementId !== null ? 1 : 0,
@@ -391,6 +426,7 @@ final class ImportService
                 $beforeStore,
                 $removedPreviousSubtree ? $replacedSubtreeInfo : null,
                 $previousCompleted,
+                $prunedDuringReplace,
                 $notices,
                 $rollbackError
             );
@@ -585,6 +621,12 @@ final class ImportService
      * } $beforeStore
      * @param array{node: array<string, mixed>, parentId: int, index: int}|null $restorableSubtree
      * @param array<string, mixed>|null                                         $previousCompleted
+     * @param array{
+     *     selectors: list<array<string, mixed>>,
+     *     selectorCollections: list<string>,
+     *     variables: list<array<string, mixed>>,
+     *     variableCollections: list<string>
+     * } $prunedDuringReplace
      * @param list<string>                                                      $notices
      */
     private function rollbackAfterFailureLocked(
@@ -595,6 +637,7 @@ final class ImportService
         array $beforeStore,
         ?array $restorableSubtree,
         ?array $previousCompleted,
+        array $prunedDuringReplace,
         array &$notices,
         ?string &$rollbackError
     ): bool {
@@ -604,6 +647,7 @@ final class ImportService
         try {
             $failedDiff = $this->computeDesignStoreDiff($beforeStore, $this->runtime->readDesignStore());
             $this->revertDesignStoreDiff($failedDiff, $notices);
+            $this->restorePrunedDesignRecords($prunedDuringReplace);
         } catch (Throwable $e) {
             $errors[] = $e->getMessage();
         }
@@ -654,6 +698,477 @@ final class ImportService
             return false;
         }
         return true;
+    }
+
+    /**
+     * Reconcile selector/variable ownership across a replace import:
+     * - Carry forward previously created records that remain referenced (updating hashes).
+     * - Remove previously created records no longer referenced when still unmodified.
+     * - Preserve original `previous` snapshots for repeatedly overwritten site records
+     *   and restore unreferenced unmodified overwritten records.
+     *
+     * @param array<string, mixed> $previousCompleted
+     * @param array{
+     *     createdSelectors: list<array{id: string, name: string, hash: string}>,
+     *     overwrittenSelectors: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
+     *     createdSelectorCollections: list<string>,
+     *     createdVariables: list<array{id: string, name: string, hash: string}>,
+     *     overwrittenVariables: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
+     *     createdVariableCollections: list<string>
+     * } $diff
+     * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $beforeStore
+     * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $afterStore
+     * @param array{node: array<string, mixed>, parentId: int, index: int}|null $markedLoc
+     * @param list<string> $notices
+     * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $prunedDuringReplace
+     * @return array{
+     *     diff: array{
+     *         createdSelectors: list<array{id: string, name: string, hash: string}>,
+     *         overwrittenSelectors: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
+     *         createdSelectorCollections: list<string>,
+     *         createdVariables: list<array{id: string, name: string, hash: string}>,
+     *         overwrittenVariables: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
+     *         createdVariableCollections: list<string>
+     *     },
+     *     prunedSelectors: int,
+     *     prunedVariables: int
+     * }
+     */
+    private function reconcileReplacedOwnership(
+        int $postId,
+        array $previousCompleted,
+        array $diff,
+        array $beforeStore,
+        array $afterStore,
+        SanitizerResult $sanitized,
+        ?array $markedLoc,
+        array &$notices,
+        array &$prunedDuringReplace
+    ): array {
+        $htmlClasses = $this->extractHtmlClassNames($sanitized->html);
+        $treeRefs = $markedLoc !== null
+            ? $this->extractTreeSelectorAndVariableRefs($markedLoc['node'])
+            : ['selectors' => [], 'variables' => []];
+        $combinedCss = $sanitized->css . "\n" . $sanitized->leftoverCss;
+
+        // Reconcile selectors first so kept selectors are known when checking variable references.
+        [$nextSelectors, $nextSelCols, $selChanged, $carriedCreatedSel, $carriedOverwrittenSel, $carriedSelCols, $prunedSelCount]
+            = $this->reconcileRecordKind(
+                'selector',
+                'name',
+                $beforeStore['selectors'],
+                $afterStore['selectors'],
+                $afterStore['selectorCollections'],
+                is_array($previousCompleted['createdSelectors'] ?? null) ? $previousCompleted['createdSelectors'] : [],
+                is_array($previousCompleted['overwrittenSelectors'] ?? null) ? $previousCompleted['overwrittenSelectors'] : [],
+                is_array($previousCompleted['createdSelectorCollections'] ?? null) ? $previousCompleted['createdSelectorCollections'] : [],
+                $diff['createdSelectors'],
+                $diff['overwrittenSelectors'],
+                $diff['createdSelectorCollections'],
+                fn (string $id, string $name, bool $overwrittenNow): bool => $overwrittenNow
+                    || isset($treeRefs['selectors'][$id])
+                    || ($name !== '' && isset($treeRefs['selectors'][$name]))
+                    || ($name !== '' && isset($htmlClasses[$name]))
+                    || ($name !== '' && $this->cssReferencesSelector($combinedCss, $name)),
+                $notices,
+                $prunedDuringReplace['selectors'],
+                $prunedDuringReplace['selectorCollections']
+            );
+
+        if ($selChanged) {
+            $this->runtime->saveSelectors($nextSelectors, $nextSelCols);
+        }
+
+        $keptSelectorText = wp_json_encode($nextSelectors);
+        $varSearchText = $combinedCss . "\n" . $sanitized->html . "\n" . (is_string($keptSelectorText) ? $keptSelectorText : '');
+
+        [$nextVariables, $nextVarCols, $varChanged, $carriedCreatedVar, $carriedOverwrittenVar, $carriedVarCols, $prunedVarCount]
+            = $this->reconcileRecordKind(
+                'variable',
+                'cssVariableName',
+                $beforeStore['variables'],
+                $afterStore['variables'],
+                $afterStore['variableCollections'],
+                is_array($previousCompleted['createdVariables'] ?? null) ? $previousCompleted['createdVariables'] : [],
+                is_array($previousCompleted['overwrittenVariables'] ?? null) ? $previousCompleted['overwrittenVariables'] : [],
+                is_array($previousCompleted['createdVariableCollections'] ?? null) ? $previousCompleted['createdVariableCollections'] : [],
+                $diff['createdVariables'],
+                $diff['overwrittenVariables'],
+                $diff['createdVariableCollections'],
+                fn (string $id, string $name, bool $overwrittenNow): bool => $overwrittenNow
+                    || isset($treeRefs['variables'][$id])
+                    || str_contains($varSearchText, '{var-' . $id . '}')
+                    || ($name !== '' && $this->textReferencesCssVariable($varSearchText, $name)),
+                $notices,
+                $prunedDuringReplace['variables'],
+                $prunedDuringReplace['variableCollections']
+            );
+
+        if ($varChanged) {
+            $this->runtime->saveVariables($nextVariables, $nextVarCols);
+        }
+
+        if ($selChanged || $varChanged) {
+            $this->runtime->regenerateCss($postId);
+        }
+
+        return [
+            'diff' => [
+                'createdSelectors' => $carriedCreatedSel,
+                'overwrittenSelectors' => $carriedOverwrittenSel,
+                'createdSelectorCollections' => $carriedSelCols,
+                'createdVariables' => $carriedCreatedVar,
+                'overwrittenVariables' => $carriedOverwrittenVar,
+                'createdVariableCollections' => $carriedVarCols,
+            ],
+            'prunedSelectors' => $prunedSelCount,
+            'prunedVariables' => $prunedVarCount,
+        ];
+    }
+
+    /**
+     * @param list<array<string, mixed>>                                                                 $beforeRecords
+     * @param list<array<string, mixed>>                                                                 $afterRecords
+     * @param list<string>                                                                               $afterCollections
+     * @param list<mixed>                                                                                $prevCreated
+     * @param list<mixed>                                                                                $prevOverwritten
+     * @param list<mixed>                                                                                $prevCreatedCols
+     * @param list<array{id: string, name: string, hash: string}>                                        $newCreated
+     * @param list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>   $newOverwritten
+     * @param list<string>                                                                               $newCreatedCols
+     * @param callable(string, string, bool): bool                                                       $isReferenced
+     * @param list<string>                                                                               $notices
+     * @param list<array<string, mixed>>                                                                 $prunedRecordsOut
+     * @param list<string>                                                                               $prunedColsOut
+     * @return array{
+     *     0: list<array<string, mixed>>,
+     *     1: list<string>,
+     *     2: bool,
+     *     3: list<array{id: string, name: string, hash: string}>,
+     *     4: list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>,
+     *     5: list<string>,
+     *     6: int
+     * }
+     */
+    private function reconcileRecordKind(
+        string $kind,
+        string $nameField,
+        array $beforeRecords,
+        array $afterRecords,
+        array $afterCollections,
+        array $prevCreated,
+        array $prevOverwritten,
+        array $prevCreatedCols,
+        array $newCreated,
+        array $newOverwritten,
+        array $newCreatedCols,
+        callable $isReferenced,
+        array &$notices,
+        array &$prunedRecordsOut,
+        array &$prunedColsOut
+    ): array {
+        $beforeById = [];
+        foreach ($beforeRecords as $rec) {
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            if ($id !== '') {
+                $beforeById[$id] = $rec;
+            }
+        }
+        $afterById = [];
+        foreach ($afterRecords as $rec) {
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            if ($id !== '') {
+                $afterById[$id] = $rec;
+            }
+        }
+
+        /** @var array<string, array{id: string, name: string, hash: string}> $carriedCreated */
+        $carriedCreated = [];
+        foreach ($newCreated as $entry) {
+            $carriedCreated[$entry['id']] = $entry;
+        }
+        /** @var array<string, array{id: string, name: string, previous: array<string, mixed>, afterHash: string}> $carriedOverwritten */
+        $carriedOverwritten = [];
+        foreach ($newOverwritten as $entry) {
+            $carriedOverwritten[$entry['id']] = $entry;
+        }
+
+        $removeIds = [];
+        /** @var array<string, array<string, mixed>> $restoreMap */
+        $restoreMap = [];
+
+        foreach ($prevCreated as $prev) {
+            if (!is_array($prev) || !is_string($prev['id'] ?? null) || $prev['id'] === '' || !is_string($prev['hash'] ?? null)) {
+                continue;
+            }
+            $id = $prev['id'];
+            $prevHash = $prev['hash'];
+            $prevName = is_string($prev['name'] ?? null) ? $prev['name'] : '';
+
+            if (!isset($afterById[$id])) {
+                continue;
+            }
+
+            $liveRec = $afterById[$id];
+            $liveName = is_string($liveRec[$nameField] ?? null) && $liveRec[$nameField] !== '' ? $liveRec[$nameField] : $prevName;
+            $liveHash = ImportJournal::hashValue($liveRec);
+            $overwrittenNow = isset($carriedOverwritten[$id]);
+
+            if ($isReferenced($id, $liveName, $overwrittenNow)) {
+                unset($carriedOverwritten[$id]);
+                $unmodifiedBefore = isset($beforeById[$id]) && ImportJournal::hashValue($beforeById[$id]) === $prevHash;
+                $recordedHash = ($overwrittenNow || $unmodifiedBefore) ? $liveHash : $prevHash;
+                $carriedCreated[$id] = ['id' => $id, 'name' => $liveName, 'hash' => $recordedHash];
+                continue;
+            }
+
+            if ($liveHash === $prevHash) {
+                $removeIds[$id] = true;
+                $prunedRecordsOut[] = $liveRec;
+            } else {
+                $notices[] = sprintf('kept edited %s %s', $kind, $liveName !== '' ? $liveName : $id);
+            }
+        }
+
+        foreach ($prevOverwritten as $prev) {
+            if (
+                !is_array($prev)
+                || !is_string($prev['id'] ?? null) || $prev['id'] === ''
+                || !is_array($prev['previous'] ?? null)
+                || !is_string($prev['afterHash'] ?? null)
+            ) {
+                continue;
+            }
+            $id = $prev['id'];
+            $prevName = is_string($prev['name'] ?? null) ? $prev['name'] : '';
+            $prevAfterHash = $prev['afterHash'];
+            /** @var array<string, mixed> $originalPrevious */
+            $originalPrevious = $prev['previous'];
+
+            if (!isset($afterById[$id])) {
+                continue;
+            }
+
+            $liveRec = $afterById[$id];
+            $liveName = is_string($liveRec[$nameField] ?? null) && $liveRec[$nameField] !== '' ? $liveRec[$nameField] : $prevName;
+            $liveHash = ImportJournal::hashValue($liveRec);
+            $overwrittenNow = isset($carriedOverwritten[$id]);
+
+            if ($overwrittenNow) {
+                $carriedOverwritten[$id]['previous'] = $originalPrevious;
+                continue;
+            }
+
+            if ($isReferenced($id, $liveName, false)) {
+                $carriedOverwritten[$id] = [
+                    'id' => $id,
+                    'name' => $liveName,
+                    'previous' => $originalPrevious,
+                    'afterHash' => $prevAfterHash,
+                ];
+                continue;
+            }
+
+            if ($liveHash === $prevAfterHash) {
+                $restoreMap[$id] = $originalPrevious;
+            } else {
+                $notices[] = sprintf('kept edited %s %s', $kind, $liveName !== '' ? $liveName : $id);
+            }
+        }
+
+        $nextRecords = [];
+        $recordsChanged = false;
+        foreach ($afterRecords as $rec) {
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            if ($id !== '' && isset($removeIds[$id])) {
+                $recordsChanged = true;
+                continue;
+            }
+            if ($id !== '' && isset($restoreMap[$id])) {
+                $recordsChanged = true;
+                $nextRecords[] = $restoreMap[$id];
+                continue;
+            }
+            $nextRecords[] = $rec;
+        }
+
+        $prevCols = array_values(array_filter($prevCreatedCols, static fn (mixed $c): bool => is_string($c) && $c !== ''));
+        $unionCreatedCols = array_values(array_unique(array_merge($prevCols, $newCreatedCols)));
+        $nextCollections = $afterCollections;
+        $colsChanged = false;
+
+        if ($recordsChanged && $unionCreatedCols !== []) {
+            [$nextCollections, $colsChanged] = $this->pruneUnusedCollections($afterCollections, $unionCreatedCols, $nextRecords);
+            if ($colsChanged) {
+                $prunedCols = array_values(array_diff($afterCollections, $nextCollections));
+                foreach ($prunedCols as $col) {
+                    $prunedColsOut[] = $col;
+                }
+                $unionCreatedCols = array_values(array_diff($unionCreatedCols, $prunedCols));
+            }
+        }
+
+        return [
+            $nextRecords,
+            $nextCollections,
+            $recordsChanged || $colsChanged,
+            array_values($carriedCreated),
+            array_values($carriedOverwritten),
+            $unionCreatedCols,
+            count($removeIds),
+        ];
+    }
+
+    /**
+     * @param array{
+     *     selectors: list<array<string, mixed>>,
+     *     selectorCollections: list<string>,
+     *     variables: list<array<string, mixed>>,
+     *     variableCollections: list<string>
+     * } $prunedDuringReplace
+     */
+    private function restorePrunedDesignRecords(array $prunedDuringReplace): void
+    {
+        $hasSel = $prunedDuringReplace['selectors'] !== [] || $prunedDuringReplace['selectorCollections'] !== [];
+        $hasVar = $prunedDuringReplace['variables'] !== [] || $prunedDuringReplace['variableCollections'] !== [];
+        if (!$hasSel && !$hasVar) {
+            return;
+        }
+
+        $liveStore = $this->runtime->readDesignStore();
+
+        if ($hasSel) {
+            $existingIds = [];
+            foreach ($liveStore['selectors'] as $rec) {
+                if (is_string($rec['id'] ?? null) && $rec['id'] !== '') {
+                    $existingIds[$rec['id']] = true;
+                }
+            }
+            $nextSel = $liveStore['selectors'];
+            $changed = false;
+            foreach ($prunedDuringReplace['selectors'] as $rec) {
+                $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+                if ($id !== '' && !isset($existingIds[$id])) {
+                    $nextSel[] = $rec;
+                    $existingIds[$id] = true;
+                    $changed = true;
+                }
+            }
+            $nextCols = array_values(array_unique(array_merge($liveStore['selectorCollections'], $prunedDuringReplace['selectorCollections'])));
+            if ($changed || count($nextCols) !== count($liveStore['selectorCollections'])) {
+                $this->runtime->saveSelectors($nextSel, $nextCols);
+            }
+        }
+
+        if ($hasVar) {
+            $existingIds = [];
+            foreach ($liveStore['variables'] as $rec) {
+                if (is_string($rec['id'] ?? null) && $rec['id'] !== '') {
+                    $existingIds[$rec['id']] = true;
+                }
+            }
+            $nextVar = $liveStore['variables'];
+            $changed = false;
+            foreach ($prunedDuringReplace['variables'] as $rec) {
+                $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+                if ($id !== '' && !isset($existingIds[$id])) {
+                    $nextVar[] = $rec;
+                    $existingIds[$id] = true;
+                    $changed = true;
+                }
+            }
+            $nextCols = array_values(array_unique(array_merge($liveStore['variableCollections'], $prunedDuringReplace['variableCollections'])));
+            if ($changed || count($nextCols) !== count($liveStore['variableCollections'])) {
+                $this->runtime->saveVariables($nextVar, $nextCols);
+            }
+        }
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    private function extractHtmlClassNames(string $html): array
+    {
+        $classes = [];
+        if (preg_match_all('/\bclass\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $html, $matches, PREG_SET_ORDER)) {
+            foreach ($matches as $m) {
+                $raw = ($m[1] !== '') ? $m[1] : ($m[2] ?? '');
+                foreach (preg_split('/\s+/', trim($raw)) ?: [] as $token) {
+                    if ($token !== '') {
+                        $classes[$token] = true;
+                    }
+                }
+            }
+        }
+        return $classes;
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @return array{selectors: array<string, true>, variables: array<string, true>}
+     */
+    private function extractTreeSelectorAndVariableRefs(array $node): array
+    {
+        $refs = ['selectors' => [], 'variables' => []];
+        $this->collectTreeRefsRecursive($node, $refs);
+        return $refs;
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @param array{selectors: array<string, true>, variables: array<string, true>} $refs
+     */
+    private function collectTreeRefsRecursive(array $node, array &$refs): void
+    {
+        $props = $node['data']['properties'] ?? null;
+        if (is_array($props)) {
+            $metaClasses = $props['meta']['classes'] ?? null;
+            if (is_array($metaClasses)) {
+                foreach ($metaClasses as $cls) {
+                    if (is_string($cls) && $cls !== '') {
+                        $refs['selectors'][$cls] = true;
+                    }
+                }
+            }
+            $json = wp_json_encode($props);
+            if (is_string($json) && preg_match_all('/\{var-([^}]+)\}/', $json, $varMatches)) {
+                foreach ($varMatches[1] as $varId) {
+                    $refs['variables'][$varId] = true;
+                }
+            }
+        }
+        foreach (is_array($node['children'] ?? null) ? $node['children'] : [] as $child) {
+            if (is_array($child)) {
+                $this->collectTreeRefsRecursive($child, $refs);
+            }
+        }
+    }
+
+    private function cssReferencesSelector(string $css, string $name): bool
+    {
+        if ($css === '' || $name === '') {
+            return false;
+        }
+        if (str_starts_with($name, '@keyframes ')) {
+            $kfName = trim(substr($name, strlen('@keyframes ')));
+            if ($kfName === '') {
+                return false;
+            }
+            return preg_match('/@keyframes\s+' . preg_quote($kfName, '/') . '(?![A-Za-z0-9_-])/', $css) === 1;
+        }
+        if (preg_match('/^[A-Za-z_-][A-Za-z0-9_-]*$/', $name) === 1) {
+            return preg_match('/(?:\.|@keyframes\s+)' . preg_quote($name, '/') . '(?![A-Za-z0-9_-])/', $css) === 1;
+        }
+        return str_contains($css, $name);
+    }
+
+    private function textReferencesCssVariable(string $text, string $name): bool
+    {
+        if ($text === '' || $name === '') {
+            return false;
+        }
+        $cssVar = str_starts_with($name, '--') ? $name : '--' . $name;
+        return preg_match('/' . preg_quote($cssVar, '/') . '(?![A-Za-z0-9_-])/', $text) === 1;
     }
 
     /**

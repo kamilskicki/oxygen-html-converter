@@ -14,6 +14,13 @@ namespace Breakdance\Admin\SettingsPage\AgentsAndMcpTab {
     }
 }
 
+namespace Breakdance\Themeless {
+    function modernNormalizeEnabled(): bool
+    {
+        return (bool) ($GLOBALS['__vendor_modern_normalize'] ?? false);
+    }
+}
+
 namespace Breakdance\Config\Breakpoints {
     /** @return list<array<string, mixed>> */
     function get_breakpoints(): array

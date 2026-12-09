@@ -142,6 +142,17 @@ final class OxygenRuntime implements OxygenRuntimeInterface
         return is_string($prefix) && trim($prefix) !== '' ? trim($prefix) : null;
     }
 
+    public function hostResetKind(): string
+    {
+        if (function_exists('\Breakdance\Themeless\modernNormalizeEnabled')) {
+            return \Breakdance\Themeless\modernNormalizeEnabled() ? 'modern' : 'classic';
+        }
+        if (function_exists('\Breakdance\Settings\get_bool_setting')) {
+            return \Breakdance\Settings\get_bool_setting('modern_normalize_enabled') ? 'modern' : 'classic';
+        }
+        return 'classic';
+    }
+
     /**
      * Acquire Oxygen's re-entrant design lock (`breakdance_mcp_with_design_lock`,
      * verified re-entrant via static `$depth` in `plugin/mcp/design/design-lock.php:49-73`).

@@ -710,6 +710,182 @@ final class ImportServiceTest extends TestCase
         }
     }
 
+    public function testReplaceCarriesForwardOwnedRecordsPrunesUnreferencedUnmodifiedAndUndoCleansUpAll(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+        $this->runtime->designStore = [
+            'selectors' => [
+                ['id' => 'site-pre', 'name' => 'site-nav', 'type' => 'class', 'collection' => 'Default', 'properties' => ['breakpoint_base' => ['typography' => ['color' => '#111']]]],
+            ],
+            'selectorCollections' => ['Default'],
+            'variables' => [
+                ['id' => 'site-var', 'cssVariableName' => 'site-accent', 'type' => 'color', 'value' => '#222', 'collection' => 'Default'],
+            ],
+            'variableCollections' => ['Default'],
+        ];
+
+        $callNum = 0;
+        $this->runtime->htmlToPageHandler = function (int $pid, string $html, array $args, FakeOxygenRuntime $rt) use (&$callNum): array {
+            $callNum++;
+            $marker = preg_match('/\bdata-ohc-import="([^"]+)"/', $html, $m) === 1 ? $m[1] : '';
+            $nodeId = 100 + ($callNum * 10);
+            $tree = $rt->trees[$pid];
+            $children = $tree['root']['children'];
+            $pos = isset($args['position']) ? (int) $args['position'] : count($children);
+            array_splice($children, max(0, min($pos, count($children))), 0, [[
+                'id' => $nodeId,
+                'data' => [
+                    'type' => 'OxygenElements\\Container',
+                    'properties' => [
+                        'settings' => ['advanced' => ['attributes' => [['name' => 'data-ohc-import', 'value' => $marker]]]],
+                    ],
+                ],
+                'children' => [],
+            ]]);
+            $tree['root']['children'] = $children;
+            $rt->trees[$pid] = $tree;
+
+            $col = (string) ($args['collection'] ?? 'Imported HTML');
+            if (!in_array($col, $rt->designStore['selectorCollections'], true)) {
+                $rt->designStore['selectorCollections'][] = $col;
+            }
+            if (!in_array($col, $rt->designStore['variableCollections'], true)) {
+                $rt->designStore['variableCollections'][] = $col;
+            }
+
+            if ($callNum === 1) {
+                // Import 1 creates shared, updated, unused-clean, unused-edited selectors + shared, unused-clean, unused-edited vars.
+                $rt->designStore['selectors'][] = ['id' => 'sel-shared', 'name' => 'ohc-shared', 'type' => 'class', 'collection' => $col, 'properties' => ['breakpoint_base' => ['layout' => ['display' => 'flex']]]];
+                $rt->designStore['selectors'][] = ['id' => 'sel-updated', 'name' => 'ohc-updated', 'type' => 'class', 'collection' => $col, 'properties' => ['breakpoint_base' => ['typography' => ['color' => '#111']]]];
+                $rt->designStore['selectors'][] = ['id' => 'sel-drop', 'name' => 'ohc-drop', 'type' => 'class', 'collection' => $col, 'properties' => ['breakpoint_base' => ['layout' => ['display' => 'block']]]];
+                $rt->designStore['selectors'][] = ['id' => 'sel-edited-drop', 'name' => 'ohc-edited-drop', 'type' => 'class', 'collection' => $col, 'properties' => ['breakpoint_base' => ['layout' => ['display' => 'grid']]]];
+                $rt->designStore['variables'][] = ['id' => 'var-shared', 'cssVariableName' => 'ohc-brand', 'type' => 'color', 'value' => '#333', 'collection' => $col];
+                $rt->designStore['variables'][] = ['id' => 'var-drop', 'cssVariableName' => 'ohc-old-var', 'type' => 'color', 'value' => '#444', 'collection' => $col];
+                $rt->designStore['variables'][] = ['id' => 'var-edited-drop', 'cssVariableName' => 'ohc-edited-var', 'type' => 'color', 'value' => '#555', 'collection' => $col];
+                return ['success' => true, 'inserted_element_ids' => [$nodeId], 'created_selectors' => 4, 'created_variables' => 3, 'created_blocks' => [], 'warnings' => []];
+            }
+
+            // Import 2 (replace): reuses sel-shared unchanged, updates sel-updated in-place, creates sel-v2; reuses var-shared, creates var-v2.
+            foreach ($rt->designStore['selectors'] as $idx => $s) {
+                if (($s['id'] ?? '') === 'sel-updated') {
+                    $rt->designStore['selectors'][$idx]['properties']['breakpoint_base']['typography']['color'] = '#999';
+                }
+            }
+            $rt->designStore['selectors'][] = ['id' => 'sel-v2', 'name' => 'ohc-v2', 'type' => 'class', 'collection' => $col, 'properties' => ['breakpoint_base' => ['layout' => ['display' => 'inline-flex']]]];
+            $rt->designStore['variables'][] = ['id' => 'var-v2', 'cssVariableName' => 'ohc-v2-var', 'type' => 'color', 'value' => '#666', 'collection' => $col];
+
+            return ['success' => true, 'inserted_element_ids' => [$nodeId], 'created_selectors' => 1, 'created_variables' => 1, 'created_blocks' => [], 'warnings' => []];
+        };
+
+        $first = $this->service->import(
+            new DialectPayload(
+                '<div class="ohc-shared ohc-updated ohc-drop ohc-edited-drop">V1</div>',
+                '.ohc-shared { display: flex; color: var(--ohc-brand); } .ohc-updated { color: #111; } .ohc-drop { display: block; color: var(--ohc-old-var); } .ohc-edited-drop { color: var(--ohc-edited-var); }'
+            ),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($first->success);
+
+        // User edits one selector and one variable that will NOT be referenced by Import 2.
+        foreach ($this->runtime->designStore['selectors'] as $idx => $s) {
+            if (($s['id'] ?? '') === 'sel-edited-drop') {
+                $this->runtime->designStore['selectors'][$idx]['properties']['breakpoint_base']['layout']['gap'] = '20px';
+            }
+        }
+        foreach ($this->runtime->designStore['variables'] as $idx => $v) {
+            if (($v['id'] ?? '') === 'var-edited-drop') {
+                $this->runtime->designStore['variables'][$idx]['value'] = '#user-custom';
+            }
+        }
+
+        // Import 2 with replace=true drops ohc-drop/ohc-edited-drop and ohc-old-var/ohc-edited-var.
+        $second = $this->service->import(
+            new DialectPayload(
+                '<div class="ohc-shared ohc-updated ohc-v2">V2</div>',
+                '.ohc-shared { display: flex; color: var(--ohc-brand); } .ohc-updated { color: #999; } .ohc-v2 { color: var(--ohc-v2-var); }'
+            ),
+            ImportTarget::existingPost($postId),
+            ['replace' => true]
+        );
+        $this->assertTrue($second->success);
+        $this->assertSame(1, $second->counts['prunedPreviousSelectors']);
+        $this->assertSame(1, $second->counts['prunedPreviousVariables']);
+        $this->assertContains('kept edited selector ohc-edited-drop', $second->notices);
+        $this->assertContains('kept edited variable ohc-edited-var', $second->notices);
+        // sel-updated was originally created by Import 1, so it must NOT emit an "overwritten existing selector" notice.
+        $this->assertNotContains('overwritten existing selector ohc-updated', $second->notices);
+
+        $selIdsAfterReplace = array_column($this->runtime->designStore['selectors'], 'id');
+        $varIdsAfterReplace = array_column($this->runtime->designStore['variables'], 'id');
+
+        // Unreferenced unmodified records were pruned at replace time; edited ones & referenced ones stayed.
+        $this->assertNotContains('sel-drop', $selIdsAfterReplace);
+        $this->assertContains('sel-edited-drop', $selIdsAfterReplace);
+        $this->assertContains('sel-shared', $selIdsAfterReplace);
+        $this->assertContains('sel-updated', $selIdsAfterReplace);
+        $this->assertContains('sel-v2', $selIdsAfterReplace);
+
+        $this->assertNotContains('var-drop', $varIdsAfterReplace);
+        $this->assertContains('var-edited-drop', $varIdsAfterReplace);
+        $this->assertContains('var-shared', $varIdsAfterReplace);
+        $this->assertContains('var-v2', $varIdsAfterReplace);
+
+        // Journal owns the union of carried-forward (with updated hash) + new records.
+        $record = $this->journal->read($postId);
+        $this->assertNotNull($record);
+        $ownedSelIds = array_column($record['createdSelectors'], 'id');
+        sort($ownedSelIds);
+        $this->assertSame(['sel-shared', 'sel-updated', 'sel-v2'], $ownedSelIds);
+        $this->assertSame([], $record['overwrittenSelectors']);
+        $ownedVarIds = array_column($record['createdVariables'], 'id');
+        sort($ownedVarIds);
+        $this->assertSame(['var-shared', 'var-v2'], $ownedVarIds);
+
+        // Undo after replace MUST remove ALL owned selectors & variables (including those from Import 1)!
+        $undo = $this->service->undo($postId);
+        $this->assertTrue($undo->success);
+        $this->assertSame(3, $undo->counts['removedSelectors']);
+        $this->assertSame(2, $undo->counts['removedVariables']);
+
+        $selIdsAfterUndo = array_column($this->runtime->designStore['selectors'], 'id');
+        $varIdsAfterUndo = array_column($this->runtime->designStore['variables'], 'id');
+        $this->assertSame(['site-pre', 'sel-edited-drop'], $selIdsAfterUndo);
+        $this->assertSame(['site-var', 'var-edited-drop'], $varIdsAfterUndo);
+    }
+
+    public function testReplaceRestoresPrunedRecordsIfPostPruneStepFails(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+        $this->runtime->nextVariablesToCreate = [
+            ['id' => 'var-drop-1', 'cssVariableName' => 'ohc-drop-var', 'type' => 'color', 'value' => '#123'],
+        ];
+        $first = $this->service->import(
+            new DialectPayload('<div class="ohc-a">A</div>', '.ohc-a { color: var(--ohc-drop-var); }'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($first->success);
+        $firstSelId = $this->runtime->designStore['selectors'][0]['id'];
+
+        // During replace, saveSelectors prunes $firstSelId, then saveVariables throws on first call
+        // (simulating a store write error mid-reconciliation). Rollback must restore $firstSelId!
+        $this->runtime->onSaveVariables = static function (array $vars, array $cols, int $callCount): void {
+            unset($vars, $cols);
+            if ($callCount === 1) {
+                throw new RuntimeException('Simulated variable store write failure after selector prune.');
+            }
+        };
+
+        $failed = $this->service->import(
+            new DialectPayload('<div class="ohc-b">B</div>', '.ohc-b { color: blue; }'),
+            ImportTarget::existingPost($postId),
+            ['replace' => true]
+        );
+        $this->assertFalse($failed->success);
+        $this->assertTrue($failed->rolledBack);
+        $this->assertContains($firstSelId, array_column($this->runtime->designStore['selectors'], 'id'));
+        $this->assertContains('var-drop-1', array_column($this->runtime->designStore['variables'], 'id'));
+    }
+
     private function createExistingPostWithUserSections(): int
     {
         $postId = (int) wp_insert_post([
