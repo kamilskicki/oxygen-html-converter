@@ -38,18 +38,69 @@ const UA_EM_DEFAULTS = {
   textarea: { 'line-height': 'normal', 'letter-spacing': 'normal' }
 };
 
+function rewriteRootTagsForShadow(cssText) {
+  if (!cssText) return '';
+  return String(cssText)
+    .replace(/(^|[},\s])html(?=\s*[{,:])/gi, '$1.ohc-probe-html')
+    .replace(/(^|[},\s])body(?=\s*[{,:])/gi, '$1.ohc-probe-body');
+}
+
+function createShadowProbe(cssText) {
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  host.style.cssText = 'all:initial!important;position:fixed!important;left:0!important;top:0!important;width:1024px!important;height:600px!important;opacity:0!important;pointer-events:none!important;z-index:-1!important;';
+  document.documentElement.appendChild(host);
+  const shadow = host.attachShadow({ mode: 'open' });
+  const styleEl = document.createElement('style');
+  styleEl.textContent = ':host{all:initial;display:block;font-size:16px;line-height:normal;letter-spacing:normal;color:#000;}\n' + rewriteRootTagsForShadow(cssText || '');
+  shadow.appendChild(styleEl);
+
+  const htmlEl = document.createElement('div');
+  htmlEl.className = 'ohc-probe-html';
+  const bodyEl = document.createElement('div');
+  bodyEl.className = 'ohc-probe-body';
+  const mainEl = document.createElement('main');
+  mainEl.id = 'oxy-main';
+  const inhEl = document.createElement('div');
+  inhEl.id = 'oxy-inh';
+  inhEl.style.cssText = 'line-height:2.345;letter-spacing:3px';
+  bodyEl.appendChild(mainEl);
+  bodyEl.appendChild(inhEl);
+  htmlEl.appendChild(bodyEl);
+  shadow.appendChild(htmlEl);
+
+  return {
+    node: host,
+    doc: document,
+    docEl: htmlEl,
+    win: window,
+    root: mainEl,
+    inhRoot: inhEl
+  };
+}
+
 function createProbeIframe(cssText) {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('aria-hidden', 'true');
   iframe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1024px;height:600px;visibility:hidden;pointer-events:none;border:0;';
   document.documentElement.appendChild(iframe);
-  const doc = iframe.contentDocument;
+  let doc = null;
+  try {
+    doc = iframe.contentDocument;
+  } catch (e) {
+    doc = null;
+  }
+  if (!doc) {
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    return createShadowProbe(cssText);
+  }
   doc.open();
   doc.write('<!doctype html><html><head><meta charset="utf-8"><style>' + (cssText || '') + '</style></head><body><main id="oxy-main"></main><div id="oxy-inh" style="line-height:2.345;letter-spacing:3px"></div></body></html>');
   doc.close();
   return {
-    iframe,
+    node: iframe,
     doc,
+    docEl: doc.documentElement,
     win: iframe.contentWindow,
     root: doc.getElementById('oxy-main'),
     inhRoot: doc.getElementById('oxy-inh')
@@ -227,8 +278,8 @@ function createHostDefaultInspector(hostResetCss) {
   }
 
   function getRootLineHeightDiff() {
-    const hHtml = hostFrame.win.getComputedStyle(hostFrame.doc.documentElement).getPropertyValue('line-height');
-    const uHtml = uaFrame.win.getComputedStyle(uaFrame.doc.documentElement).getPropertyValue('line-height');
+    const hHtml = hostFrame.win.getComputedStyle(hostFrame.docEl).getPropertyValue('line-height');
+    const uHtml = uaFrame.win.getComputedStyle(uaFrame.docEl).getPropertyValue('line-height');
     if (hHtml !== uHtml) {
       return { uaVal: 'normal', hostComputed: hHtml, uaComputed: uHtml };
     }
@@ -236,8 +287,8 @@ function createHostDefaultInspector(hostResetCss) {
   }
 
   function destroy() {
-    if (hostFrame.iframe.parentNode) hostFrame.iframe.parentNode.removeChild(hostFrame.iframe);
-    if (uaFrame.iframe.parentNode) uaFrame.iframe.parentNode.removeChild(uaFrame.iframe);
+    if (hostFrame.node && hostFrame.node.parentNode) hostFrame.node.parentNode.removeChild(hostFrame.node);
+    if (uaFrame.node && uaFrame.node.parentNode) uaFrame.node.parentNode.removeChild(uaFrame.node);
   }
 
   return {
