@@ -132,6 +132,11 @@ final class ToolPageTest extends TestCase
 
         $config = $page->buildClientConfig('http://example.test/wp-content/plugins/oxygen-html-converter/');
         $this->assertFalse($config['siteInfo']['canImport']);
+
+        // When site explicitly relaxes unfiltered_html via filter, canImport becomes true.
+        add_filter('oxy_html_converter_import_requires_unfiltered_html', static fn (): bool => false);
+        $relaxedConfig = $page->buildClientConfig('http://example.test/wp-content/plugins/oxygen-html-converter/');
+        $this->assertTrue($relaxedConfig['siteInfo']['canImport']);
     }
 
     public function testRedirectsLegacy09xAdminSlugForAuthorizedUsers(): void

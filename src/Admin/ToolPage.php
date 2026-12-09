@@ -133,7 +133,7 @@ final class ToolPage
 
         $supported = $this->runtime->isSupported();
         $unsupportedReason = $this->runtime->unsupportedReason();
-        $canImport = current_user_can('unfiltered_html');
+        $canImport = $this->currentUserCanImport();
         $defaultPrefix = $this->runtime->cssPrefix() ?? 'ohc-';
         $legacyPageCount = $this->legacyEmitter->countLegacyPages();
         $hasLegacyGlobal = $this->legacyEmitter->hasGlobalStyles();
@@ -370,7 +370,7 @@ final class ToolPage
             ],
             'siteInfo' => [
                 'supported' => $this->runtime->isSupported(),
-                'canImport' => current_user_can('unfiltered_html'),
+                'canImport' => $this->currentUserCanImport(),
                 'reason' => $this->runtime->unsupportedReason(),
                 'oxygenVersion' => $this->runtime->version(),
                 'breakpoints' => $this->runtime->breakpointMaxWidths(),
@@ -525,6 +525,12 @@ final class ToolPage
             return $preferred;
         }
         return $legacy;
+    }
+
+    private function currentUserCanImport(): bool
+    {
+        $requiresUnfiltered = (bool) apply_filters('oxy_html_converter_import_requires_unfiltered_html', true);
+        return !$requiresUnfiltered || current_user_can('unfiltered_html');
     }
 
     private function requiredCapability(): string
