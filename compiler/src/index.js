@@ -1,6 +1,6 @@
 // OHC Compiler - Top-Level Entrypoint (window.OHCCompiler)
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 
 function captureSvgBoxes() {
   const boxes = new Map();
@@ -71,11 +71,14 @@ async function compile(userOptions) {
     timings
   };
 
-  // Capture SVG rendered dimensions at widest viewport before probing narrower viewports
+  // Capture SVG rendered dimensions and root html font-size at widest viewport
   if (typeof options.setViewportWidth === 'function') {
     await options.setViewportWidth(1440);
   }
   const svgBoxes = captureSvgBoxes();
+  options.sourceHtmlFontSizePx = document.documentElement
+    ? (parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16)
+    : 16;
 
   // Step 1: Collect rules
   const tCollect = performance.now();
@@ -136,6 +139,8 @@ async function compile(userOptions) {
       svgBoxes,
       collected.keyframes,
       collected.propertyRules,
+      mediaEvalMap,
+      options,
       reportData
     );
   } finally {
@@ -163,6 +168,10 @@ async function compile(userOptions) {
     cascadeData.rootSentinel,
     options
   );
+  // Output quality Pass (f): conservative component + modifier split (strictly disjoint property families)
+  splitComponentModifiers(synth, bands, options, reportData);
+  // Output quality Pass (c): extract page-scoped design tokens (fonts, colors, spacing, radii) onto root class
+  extractDesignTokens(resolved.rootFin, synth, bands, options, reportData);
   timings.synthesizeMs = Math.round(performance.now() - tSynth);
 
   // Step 12 & 14: Emit CSS and HTML (both dialect and preview variants)

@@ -52,13 +52,88 @@ function compactPair(pMap, propA, propB, shorthandName) {
   pMap.set(shorthandName, { value: val, important: ea.important, isVarShorthand: false, afterShorthand: false });
 }
 
+function compactInset(pMap) {
+  if (pMap.has('inset') || pMap.has('inset-block') || pMap.has('inset-inline')) return;
+  const props = ['top', 'right', 'bottom', 'left'];
+  for (let i = 0; i < 4; i++) {
+    if (!pMap.has(props[i])) return;
+  }
+  const e = props.map(p => pMap.get(p));
+  if (e[0].important !== e[1].important || e[0].important !== e[2].important || e[0].important !== e[3].important) return;
+  if (e.some(x => x.afterShorthand || x.isVarShorthand)) return;
+  const [vt, vr, vb, vl] = e.map(x => x.value);
+  let val;
+  if (vt === vr && vr === vb && vb === vl) val = vt;
+  else if (vt === vb && vr === vl) val = vt + ' ' + vr;
+  else if (vr === vl) val = vt + ' ' + vr + ' ' + vb;
+  else val = vt + ' ' + vr + ' ' + vb + ' ' + vl;
+  for (let i = 0; i < 4; i++) pMap.delete(props[i]);
+  pMap.set('inset', { value: val, important: e[0].important, isVarShorthand: false, afterShorthand: false });
+}
+
+function compactBorders(pMap) {
+  if (pMap.has('border') || pMap.has('border-width') || pMap.has('border-style') || pMap.has('border-color')) return;
+  for (const k of pMap.keys()) {
+    if (k.startsWith('border-image')) return;
+  }
+  const sides = ['top', 'right', 'bottom', 'left'];
+  const sideEntries = {};
+  for (let i = 0; i < sides.length; i++) {
+    const s = sides[i];
+    if (pMap.has('border-' + s)) continue;
+    const wp = 'border-' + s + '-width';
+    const sp = 'border-' + s + '-style';
+    const cp = 'border-' + s + '-color';
+    if (!pMap.has(wp) || !pMap.has(sp) || !pMap.has(cp)) continue;
+    const ew = pMap.get(wp), es = pMap.get(sp), ec = pMap.get(cp);
+    if (ew.important !== es.important || ew.important !== ec.important) continue;
+    if (ew.afterShorthand || es.afterShorthand || ec.afterShorthand) continue;
+    if (ew.isVarShorthand || es.isVarShorthand || ec.isVarShorthand) continue;
+    // Skip if any single part has spaces (unlikely for single-side longhand)
+    if (/\s/.test(ew.value) || /\s/.test(es.value)) continue;
+    const colorPart = ec.value.toLowerCase() === 'currentcolor' ? '' : (' ' + ec.value);
+    const val = ew.value + ' ' + es.value + colorPart;
+    sideEntries[s] = { wp, sp, cp, val, important: ew.important };
+  }
+
+  // If all 4 sides folded identically and no other border-{side}-* exists, fold into single `border`
+  if (sideEntries.top && sideEntries.right && sideEntries.bottom && sideEntries.left) {
+    const t = sideEntries.top;
+    if (
+      sideEntries.right.val === t.val && sideEntries.bottom.val === t.val && sideEntries.left.val === t.val &&
+      sideEntries.right.important === t.important && sideEntries.bottom.important === t.important && sideEntries.left.important === t.important
+    ) {
+      for (let i = 0; i < sides.length; i++) {
+        const se = sideEntries[sides[i]];
+        pMap.delete(se.wp); pMap.delete(se.sp); pMap.delete(se.cp);
+      }
+      pMap.set('border', { value: t.val, important: t.important, isVarShorthand: false, afterShorthand: false });
+      return;
+    }
+  }
+
+  // Otherwise fold individual complete sides into `border-{side}`
+  for (let i = 0; i < sides.length; i++) {
+    const s = sides[i];
+    const se = sideEntries[s];
+    if (!se) continue;
+    pMap.delete(se.wp); pMap.delete(se.sp); pMap.delete(se.cp);
+    pMap.set('border-' + s, { value: se.val, important: se.important, isVarShorthand: false, afterShorthand: false });
+  }
+}
+
 function formatDeclList(rawMap) {
   const pMap = new Map(rawMap);
   if (!pMap.has('padding')) compactFourSides(pMap, 'padding-', '', 'padding');
   if (!pMap.has('margin')) compactFourSides(pMap, 'margin-', '', 'margin');
   if (!pMap.has('border-radius')) compactBorderRadius(pMap);
+  compactInset(pMap);
+  compactBorders(pMap);
   if (!pMap.has('gap')) compactPair(pMap, 'row-gap', 'column-gap', 'gap');
-  if (!pMap.has('overflow')) compactPair(pMap, 'overflow-x', 'overflow-y', 'overflow');
+  if (!pMap.has('overflow') && pMap.has('overflow-x') && pMap.has('overflow-y') &&
+      pMap.get('overflow-x').value === pMap.get('overflow-y').value) {
+    compactPair(pMap, 'overflow-x', 'overflow-y', 'overflow');
+  }
 
   // Order: custom props first, then varShorthands, then normal props, then afterShorthand overrides
   const entries = Array.from(pMap.entries());
@@ -97,14 +172,9 @@ function buildSelectorForTarget(className, tKey, fin, elToClass) {
 
 function emitTargetRulesForContext(className, tMap, fin, elToClass, seenSet, outRules) {
   if (!tMap || tMap.size === 0) return;
-  // Order: self first, then self:state / self::pe, then ctx rules (alphabetical within each group)
+  // Order: self first, then self:state / self::pe in LVHFA baseline order (single states before combined), then ctx rules
   const keys = Array.from(tMap.keys());
-  keys.sort((a, b) => {
-    const ra = a === 'self' ? 0 : (a.startsWith('self') ? 1 : 2);
-    const rb = b === 'self' ? 0 : (b.startsWith('self') ? 1 : 2);
-    if (ra !== rb) return ra - rb;
-    return a < b ? -1 : (a > b ? 1 : 0);
-  });
+  keys.sort(compareTargetKeysForEmit);
 
   // Merge declarations if two ctx keys happen to produce the identical selector (e.g. shared ancestor class!)
   const bySelector = new Map();
@@ -215,48 +285,88 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
     leftoverLines.push(propertyRules[i].cssText);
   }
 
-  // Group verbatim rules by mediaKey while preserving order
-  const verbatimByMedia = new Map();
-  function collectVerbatimFor(className, fin) {
-    if (!fin.compressedVerbatim || fin.compressedVerbatim.size === 0) return;
-    for (const [mKey, tMap] of fin.compressedVerbatim.entries()) {
-      let bucket = verbatimByMedia.get(mKey);
-      if (!bucket) {
-        bucket = { seen: new Set(), rules: [] };
-        verbatimByMedia.set(mKey, bucket);
+  // Emit leftover rules preserving exact per-class priority order (C2 inexact-property rule + @container)
+  const verbatimReportCounts = new Map(); // mediaKey -> rule count
+
+  function wrapAtRuleStack(ruleText, mKey) {
+    if (!mKey) return ruleText;
+    const mInfo = mediaEvalMap.get(mKey);
+    const stack = mInfo && mInfo.rawStack ? mInfo.rawStack : [{ type: 'media', cond: mKey }];
+    let wrapped = ruleText;
+    for (let s = stack.length - 1; s >= 0; s--) {
+      const f = stack[s];
+      if (typeof f === 'string') {
+        wrapped = '@media ' + f + '{' + wrapped + '}';
+      } else if (f.type === 'media') {
+        wrapped = '@media ' + f.cond + '{' + wrapped + '}';
+      } else if (f.type === 'container') {
+        wrapped = '@container ' + f.cond + '{' + wrapped + '}';
+      } else if (f.type === 'starting-style') {
+        wrapped = '@starting-style{' + wrapped + '}';
       }
-      emitTargetRulesForContext(className, tMap, fin, synth.elToClass, bucket.seen, bucket.rules);
+    }
+    return wrapped;
+  }
+
+  function emitLeftoverFor(className, fin) {
+    if (!fin.compressedLeftover || fin.compressedLeftover.length === 0) return;
+    // Coalesce consecutive entries sharing the exact same (mediaKey, selector) without reordering across priorities
+    const runs = [];
+    for (let i = 0; i < fin.compressedLeftover.length; i++) {
+      const it = fin.compressedLeftover[i];
+      const sel = buildSelectorForTarget(className, it.targetKey, fin, synth.elToClass);
+      if (!sel) continue;
+      const last = runs.length > 0 ? runs[runs.length - 1] : null;
+      if (last && last.mediaKey === it.mediaKey && last.sel === sel && !last.props.has(it.prop)) {
+        last.props.set(it.prop, {
+          value: it.value,
+          important: it.important,
+          isVarShorthand: it.isVarShorthand,
+          afterShorthand: it.afterShorthand
+        });
+      } else {
+        const pMap = new Map();
+        pMap.set(it.prop, {
+          value: it.value,
+          important: it.important,
+          isVarShorthand: it.isVarShorthand,
+          afterShorthand: it.afterShorthand
+        });
+        runs.push({ mediaKey: it.mediaKey, sel, props: pMap });
+      }
+    }
+    for (let i = 0; i < runs.length; i++) {
+      const r = runs[i];
+      const declText = formatDeclList(r.props);
+      if (!declText) continue;
+      const ruleText = r.sel + '{' + declText + '}';
+      leftoverLines.push(wrapAtRuleStack(ruleText, r.mediaKey));
+      if (r.mediaKey) {
+        verbatimReportCounts.set(r.mediaKey, (verbatimReportCounts.get(r.mediaKey) || 0) + 1);
+      }
     }
   }
 
-  collectVerbatimFor(synth.tempRootClass, rootFin);
+  emitLeftoverFor(synth.tempRootClass, rootFin);
   for (let i = 0; i < synth.orderedClasses.length; i++) {
     const entry = synth.orderedClasses[i];
-    collectVerbatimFor(entry.className, entry.fin);
+    emitLeftoverFor(entry.className, entry.fin);
   }
   for (let i = 0; i < synth.svgDescClasses.length; i++) {
     const item = synth.svgDescClasses[i];
-    collectVerbatimFor(item.svgClass + ' .' + item.className, item.fin);
+    emitLeftoverFor(item.svgClass + ' .' + item.className, item.fin);
   }
 
   const verbatimReport = [];
-  for (const [mKey, bucket] of verbatimByMedia.entries()) {
-    if (bucket.rules.length === 0) continue;
-    const mInfo = mediaEvalMap.get(mKey);
-    const stack = mInfo && mInfo.rawStack ? mInfo.rawStack : [mKey];
-    let wrapped = bucket.rules.join('');
-    for (let s = stack.length - 1; s >= 0; s--) {
-      wrapped = '@media ' + stack[s] + '{' + wrapped + '}';
-    }
-    leftoverLines.push(wrapped);
-    verbatimReport.push({ media: stack.join(' && '), rules: bucket.rules.length });
+  for (const [mKey, ruleCount] of verbatimReportCounts.entries()) {
+    verbatimReport.push({ media: mKey, rules: ruleCount });
   }
 
   const finalLeftoverCss = leftoverLines.join('\n').split(synth.tempRootClass).join(finalRootClass);
 
   // Update report metrics
   reportData.breakpoints.verbatim = verbatimReport;
-  reportData.output.classes = synth.orderedClasses.length + (rootFin.compressedBands.some(m => m.size > 0) || rootFin.compressedVerbatim.size > 0 ? 1 : 0);
+  reportData.output.classes = synth.orderedClasses.length + (rootFin.compressedBands.some(m => m.size > 0) || (rootFin.compressedLeftover && rootFin.compressedLeftover.length > 0) ? 1 : 0);
   reportData.output.rules = seenByBand.reduce((acc, s) => acc + s.size, 0);
 
   return {

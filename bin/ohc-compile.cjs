@@ -7,19 +7,217 @@ const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
 const COMPILER_BUNDLE = path.join(ROOT, 'compiler', 'ohc-compiler.js');
-const HOST_MODERN_PATH = path.join(ROOT, 'compiler', 'host-modern.css');
-const HOST_CLASSIC_PATH = path.join(ROOT, 'compiler', 'host-normalize.css');
+const HOST_MODERN_PATH = path.join(ROOT, 'compiler', 'host', 'modern.css');
+const HOST_CLASSIC_PATH = path.join(ROOT, 'compiler', 'host', 'classic.css');
 const SVG_HOST_RULE = '\n.ohc-svg{display:inline-flex;width:1em;height:1em}.ohc-svg>svg{width:100%;height:100%}\n';
 
 const IO_STUB_SCRIPT = `<script data-ohc-io-stub>(function(){if(typeof window==='undefined')return;var FakeIO=function(cb){this._cb=cb;};FakeIO.prototype.observe=function(el){var self=this;if(!el||typeof self._cb!=='function')return;Promise.resolve().then(function(){try{var r=el.getBoundingClientRect();self._cb([{target:el,isIntersecting:true,intersectionRatio:1,boundingClientRect:r,intersectionRect:r,rootBounds:null,time:performance.now()}],self);}catch(e){}});};FakeIO.prototype.unobserve=function(){};FakeIO.prototype.disconnect=function(){};FakeIO.prototype.takeRecords=function(){return[];};window.IntersectionObserver=FakeIO;})();</script>`;
+
+const FINAL_STATE_STUB_SCRIPT = `<script data-ohc-final-stub>(function(){
+  if (typeof window === 'undefined') return;
+  var realST = window.setTimeout.bind(window);
+  var realCT = window.clearTimeout.bind(window);
+  var realSI = window.setInterval.bind(window);
+  var realCI = window.clearInterval.bind(window);
+  var realRAF = window.requestAnimationFrame.bind(window);
+  var realCAF = window.cancelAnimationFrame.bind(window);
+  var realPerfNow = performance.now.bind(performance);
+  var realDateNow = Date.now.bind(Date);
+
+  var virtualOffset = 0;
+  var stepping = false;
+  var frozen = false;
+  var nextId = 1;
+  var timers = new Map();
+  var rafs = new Map();
+
+  function vNow() { return realPerfNow() + virtualOffset; }
+  performance.now = function () { return vNow(); };
+  Date.now = function () { return Math.floor(realDateNow() + virtualOffset); };
+
+  var FakeIO = function (cb) { this._cb = cb; };
+  FakeIO.prototype.observe = function (el) {
+    var self = this;
+    if (!el || typeof self._cb !== 'function') return;
+    Promise.resolve().then(function () {
+      try {
+        var r = el.getBoundingClientRect();
+        self._cb([{ target: el, isIntersecting: true, intersectionRatio: 1, boundingClientRect: r, intersectionRect: r, rootBounds: null, time: vNow() }], self);
+      } catch (e) {}
+    });
+  };
+  FakeIO.prototype.unobserve = function () {};
+  FakeIO.prototype.disconnect = function () {};
+  FakeIO.prototype.takeRecords = function () { return []; };
+  window.IntersectionObserver = FakeIO;
+
+  window.setTimeout = function (fn, delay) {
+    if (frozen) return 0;
+    var args = Array.prototype.slice.call(arguments, 2);
+    var d = Math.max(0, Number(delay) || 0);
+    var id = nextId++;
+    var entry = { id: id, fn: fn, args: args, dueAt: vNow() + d, interval: null, hits: 0, realId: null };
+    timers.set(id, entry);
+    if (!stepping) {
+      entry.realId = realST(function () {
+        if (!timers.has(id) || frozen || stepping) return;
+        timers.delete(id);
+        try { if (typeof fn === 'function') fn.apply(window, args); } catch (e) {}
+      }, d);
+    }
+    return id;
+  };
+  window.clearTimeout = function (id) {
+    var e = timers.get(id);
+    if (e) {
+      if (e.realId !== null) realCT(e.realId);
+      timers.delete(id);
+    }
+  };
+  window.setInterval = function (fn, delay) {
+    if (frozen) return 0;
+    var args = Array.prototype.slice.call(arguments, 2);
+    var d = Math.max(16, Number(delay) || 16);
+    var id = nextId++;
+    var entry = { id: id, fn: fn, args: args, dueAt: vNow() + d, interval: d, hits: 0, realId: null };
+    timers.set(id, entry);
+    if (!stepping) {
+      entry.realId = realSI(function () {
+        if (!timers.has(id) || frozen || stepping) return;
+        entry.hits++;
+        entry.dueAt = vNow() + d;
+        try { if (typeof fn === 'function') fn.apply(window, args); } catch (e) {}
+      }, d);
+    }
+    return id;
+  };
+  window.clearInterval = function (id) {
+    var e = timers.get(id);
+    if (e) {
+      if (e.realId !== null) realCI(e.realId);
+      timers.delete(id);
+    }
+  };
+  window.requestAnimationFrame = function (fn) {
+    if (frozen) return 0;
+    var id = nextId++;
+    var entry = { id: id, fn: fn, realId: null };
+    rafs.set(id, entry);
+    if (!stepping) {
+      entry.realId = realRAF(function () {
+        if (!rafs.has(id) || frozen || stepping) return;
+        rafs.delete(id);
+        try { if (typeof fn === 'function') fn(vNow()); } catch (e) {}
+      });
+    }
+    return id;
+  };
+  window.cancelAnimationFrame = function (id) {
+    var e = rafs.get(id);
+    if (e) {
+      if (e.realId !== null) realCAF(e.realId);
+      rafs.delete(id);
+    }
+  };
+
+  window.__ohcRealRAF = realRAF;
+  window.__ohcRealSetTimeout = realST;
+  window.__ohcFastForwardAndFreeze = function (maxVirtualMs, maxSteps) {
+    var maxMs = maxVirtualMs || 8000;
+    var limitSteps = maxSteps || 300;
+    var maxHitsPerInterval = 150;
+    // Cancel real handles so virtual clock drives all pending callbacks deterministically
+    timers.forEach(function (e) {
+      if (e.realId !== null) {
+        if (e.interval !== null) realCI(e.realId);
+        else realCT(e.realId);
+        e.realId = null;
+      }
+    });
+    rafs.forEach(function (e) {
+      if (e.realId !== null) {
+        realCAF(e.realId);
+        e.realId = null;
+      }
+    });
+
+    stepping = true;
+    var startVirtual = vNow();
+    var endVirtual = startVirtual + maxMs;
+    var steps = 0;
+
+    while (steps < limitSteps) {
+      var earliestTimer = Infinity;
+      timers.forEach(function (e) {
+        if (e.interval !== null && e.hits >= maxHitsPerInterval) return;
+        if (e.dueAt < earliestTimer) earliestTimer = e.dueAt;
+      });
+      var hasRaf = rafs.size > 0;
+      var nextRaf = hasRaf ? (vNow() + 50) : Infinity;
+      var nextTime = Math.min(earliestTimer, nextRaf);
+      if (!Number.isFinite(nextTime) || nextTime > endVirtual) break;
+
+      if (nextTime > vNow()) {
+        virtualOffset += (nextTime - vNow());
+      }
+      var curNow = vNow();
+
+      var due = [];
+      timers.forEach(function (e) {
+        if (e.interval !== null && e.hits >= maxHitsPerInterval) return;
+        if (e.dueAt <= curNow + 0.001) due.push(e);
+      });
+      due.sort(function (a, b) { return a.dueAt - b.dueAt || a.id - b.id; });
+      for (var i = 0; i < due.length; i++) {
+        var te = due[i];
+        if (!timers.has(te.id)) continue;
+        if (te.interval === null) {
+          timers.delete(te.id);
+        } else {
+          te.hits++;
+          te.dueAt = curNow + te.interval;
+        }
+        try { if (typeof te.fn === 'function') te.fn.apply(window, te.args); } catch (err) {}
+      }
+
+      if (rafs.size > 0) {
+        var rafBatch = Array.from(rafs.values());
+        rafs.clear();
+        for (var j = 0; j < rafBatch.length; j++) {
+          try { if (typeof rafBatch[j].fn === 'function') rafBatch[j].fn(vNow()); } catch (err) {}
+        }
+      }
+      steps++;
+    }
+
+    stepping = false;
+    frozen = true;
+    var remTimers = timers.size;
+    var remRafs = rafs.size;
+    timers.clear();
+    rafs.clear();
+
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      try { window.lucide.createIcons(); } catch (e) {}
+    }
+    if (window.feather && typeof window.feather.replace === 'function') {
+      try { window.feather.replace(); } catch (e) {}
+    }
+    return {
+      steps: steps,
+      advancedMs: Math.round(vNow() - startVirtual),
+      remainingTimers: remTimers,
+      remainingRafs: remRafs
+    };
+  };
+})();</script>`;
 
 const fetchCache = new Map();
 
 function loadHostResetCss(mode) {
   if (mode === 'none') return '';
   if (mode === 'classic') {
-    const raw = fs.readFileSync(HOST_CLASSIC_PATH, 'utf8');
-    return raw + '\nbody{margin:0}\n';
+    return fs.readFileSync(HOST_CLASSIC_PATH, 'utf8');
   }
   return fs.readFileSync(HOST_MODERN_PATH, 'utf8');
 }
@@ -27,6 +225,23 @@ function loadHostResetCss(mode) {
 function isTailwindLoaderSrc(src) {
   if (!src) return false;
   return /cdn\.tailwindcss\.com|@tailwindcss\/browser|tailwindcss/i.test(src);
+}
+
+function isIconHydrationLoaderSrc(src) {
+  if (!src) return false;
+  return (
+    /(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)\/[^"'\s]*\blucide\b|(?:^|\/)lucide(?:\.min)?\.js(?:[?#]|$)/i.test(src) ||
+    /(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)\/[^"'\s]*\bfeather-icons\b|(?:^|\/)feather(?:\.min)?\.js(?:[?#]|$)/i.test(src) ||
+    /code\.iconify\.design|\biconify-icon\b/i.test(src) ||
+    /kit\.fontawesome\.com/i.test(src)
+  );
+}
+
+function isIconInitInlineScript(body) {
+  if (!body || !body.trim()) return false;
+  const trimmed = body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').trim();
+  if (!trimmed) return false;
+  return /^(?:(?:window\.)?lucide\.createIcons\([^()]*\)|(?:window\.)?feather\.replace\([^()]*\))\s*;?$/.test(trimmed);
 }
 
 function isTailwindConfigInlineScript(body) {
@@ -47,7 +262,7 @@ function preprocessHtmlScripts(html, scriptMode) {
     const scriptMatches = html.match(/<script\b/gi);
     kept = scriptMatches ? scriptMatches.length : 0;
     return {
-      html: injectHeadScript(html, IO_STUB_SCRIPT),
+      html: injectHeadScript(html, FINAL_STATE_STUB_SCRIPT),
       scriptsRemoved: 0,
       scriptsKept: kept,
       dependsOnScripts: false
@@ -121,7 +336,10 @@ function preprocessHtmlScripts(html, scriptMode) {
 
       let keep = false;
       if (scriptMode === 'tailwind' && (!typeVal || typeVal === 'text/javascript' || typeVal === 'application/javascript' || typeVal === 'module')) {
-        if ((srcVal && isTailwindLoaderSrc(srcVal)) || (!srcVal && isTailwindConfigInlineScript(body))) {
+        if (
+          (srcVal && (isTailwindLoaderSrc(srcVal) || isIconHydrationLoaderSrc(srcVal))) ||
+          (!srcVal && (isTailwindConfigInlineScript(body) || isIconInitInlineScript(body)))
+        ) {
           keep = true;
         }
       }
@@ -239,7 +457,9 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
   const keepAuthoredClasses = Boolean(opts.keepAuthoredClasses);
   const breakpoints = opts.breakpoints || [1119, 1023, 767, 479];
 
-  const hostResetCss = loadHostResetCss(hostResetMode);
+  const hostResetCss = typeof opts.hostResetCss === 'string'
+    ? opts.hostResetCss
+    : loadHostResetCss(hostResetMode);
   const compilerSource = fs.readFileSync(COMPILER_BUNDLE, 'utf8');
   const lang = extractLangAttr(rawHtml);
   const pre = preprocessHtmlScripts(rawHtml, scriptMode);
@@ -270,9 +490,35 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
     });
 
     await page.setContent(pre.html, { waitUntil: 'load', timeout: 25000 });
-    if (scriptMode !== 'none') {
+    let finalStateCapture = null;
+    if (scriptMode === 'all') {
       await page.waitForLoadState('networkidle', { timeout: offline ? 1000 : 10000 }).catch(() => {});
-      // Give Tailwind CDN JIT a couple frames to inject its generated <style>
+      // Allow initial IO microtasks and boot timers to fire, then fast-forward virtual clock & freeze
+      await page.evaluate(() => new Promise((r) => (window.__ohcRealSetTimeout || setTimeout)(r, 50))).catch(() => {});
+      finalStateCapture = await page.evaluate(() => {
+        if (typeof window.__ohcFastForwardAndFreeze === 'function') {
+          return window.__ohcFastForwardAndFreeze(8000, 300);
+        }
+        return null;
+      }).catch(() => null);
+      // Let Tailwind CDN / layout settle after final-state DOM mutations using real rAF/timer
+      await page.evaluate(() => new Promise((r) => {
+        const raf = window.__ohcRealRAF || requestAnimationFrame;
+        const st = window.__ohcRealSetTimeout || setTimeout;
+        raf(() => raf(() => st(r, 80)));
+      })).catch(() => {});
+    } else if (scriptMode === 'tailwind') {
+      await page.waitForLoadState('networkidle', { timeout: offline ? 1000 : 10000 }).catch(() => {});
+      // Safely hydrate allowlisted icon libraries (lucide / feather) if loaded
+      await page.evaluate(() => {
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          try { window.lucide.createIcons(); } catch (e) {}
+        }
+        if (window.feather && typeof window.feather.replace === 'function') {
+          try { window.feather.replace(); } catch (e) {}
+        }
+      }).catch(() => {});
+      // Give Tailwind CDN JIT a couple frames to inject CSS for any hydrated SVG icons
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
       await new Promise((r) => setTimeout(r, 120));
     }
@@ -309,6 +555,10 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
       hostResetCss
     });
 
+    if (finalStateCapture && result && result.report && result.report.scripts) {
+      result.report.scripts.finalStateCapture = finalStateCapture;
+    }
+
     const compiledHtml = buildPreviewDocument({
       lang,
       hostResetCss,
@@ -331,6 +581,483 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
   }
 }
 
+const COMPUTED_GATE_PROPS = [
+  'display', 'position', 'top', 'right', 'bottom', 'left',
+  'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
+  'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
+  'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
+  'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+  'border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius',
+  'font-family', 'font-size', 'font-weight', 'font-style',
+  'line-height', 'letter-spacing', 'text-align', 'text-transform',
+  'text-decoration-line', 'text-decoration-style', 'text-decoration-color',
+  'color', 'background-color', 'background-image', 'opacity',
+  'flex-direction', 'flex-wrap', 'justify-content', 'align-items', 'align-content',
+  'align-self', 'flex-grow', 'flex-shrink', 'flex-basis', 'order',
+  'grid-template-columns', 'grid-template-rows', 'grid-auto-flow',
+  'grid-column-start', 'grid-column-end', 'grid-row-start', 'grid-row-end',
+  'justify-items', 'justify-self',
+  'row-gap', 'column-gap',
+  'overflow-x', 'overflow-y', 'z-index', 'transform', 'box-shadow',
+  'list-style-type', 'white-space', 'visibility', 'object-fit'
+];
+
+const VERIFY_STABILIZE_CSS =
+  '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}';
+
+const VERIFY_SKIP_TAGS = [
+  'script', 'style', 'link', 'meta', 'base', 'title', 'noscript', 'template',
+  'iframe', 'foreignobject', 'applet', 'frame', 'frameset', 'object', 'embed'
+];
+
+function normalizeBoxShadowForCompare(val) {
+  if (!val || val === 'none') return 'none';
+  // Drop transparent zero-offset zero-blur zero-spread shadow layers (e.g. Tailwind 0 0 #0000)
+  const layers = [];
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < val.length; i++) {
+    const ch = val[i];
+    if (ch === '(') depth++;
+    else if (ch === ')' && depth > 0) depth--;
+    else if (ch === ',' && depth === 0) {
+      layers.push(val.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  layers.push(val.slice(start).trim());
+  const kept = layers.filter(l => !/^rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)\s+0px\s+0px\s+0px\s+0px(?:\s+inset)?$/i.test(l));
+  return kept.length === 0 ? 'none' : kept.join(', ');
+}
+
+function normalizeFontFamilyForCompare(val) {
+  if (!val) return '';
+  return val
+    .split(',')
+    .map(p => {
+      const t = p.trim();
+      const m = /^["']([a-zA-Z0-9_-]+)["']$/.exec(t);
+      return m ? m[1] : t;
+    })
+    .join(', ');
+}
+
+function pxListsApproximatelyEqual(a, b, tolPx) {
+  const pa = a.trim().split(/\s+/);
+  const pb = b.trim().split(/\s+/);
+  if (pa.length !== pb.length) return false;
+  for (let i = 0; i < pa.length; i++) {
+    if (pa[i] === pb[i]) continue;
+    const ma = /^(-?\d+(?:\.\d+)?)px$/.exec(pa[i]);
+    const mb = /^(-?\d+(?:\.\d+)?)px$/.exec(pb[i]);
+    if (!ma || !mb) return false;
+    if (Math.abs(parseFloat(ma[1]) - parseFloat(mb[1])) > tolPx) return false;
+  }
+  return true;
+}
+
+function isComputedPropEqual(prop, sv, cv, srcStyles, cmpStyles, isSvgWrapper) {
+  if (sv === cv) return true;
+  if (isSvgWrapper) {
+    if (prop === 'display' && sv === 'inline' && cv === 'inline-flex') return true;
+    if (prop === 'overflow-x' || prop === 'overflow-y') return true;
+  }
+  // Zero-width borders are invisible no-ops: style & color only matter when width > 0 on either side
+  const borderMatch = /^border-(top|right|bottom|left)-(style|color)$/.exec(prop);
+  if (borderMatch) {
+    const wProp = 'border-' + borderMatch[1] + '-width';
+    if (srcStyles[wProp] === '0px' && cmpStyles[wProp] === '0px') return true;
+  }
+  // Text-decoration style/color only matter when text-decoration-line is not none on either side
+  if (prop === 'text-decoration-style' || prop === 'text-decoration-color') {
+    if (srcStyles['text-decoration-line'] === 'none' && cmpStyles['text-decoration-line'] === 'none') return true;
+  }
+  if (prop === 'box-shadow') {
+    if (normalizeBoxShadowForCompare(sv) === normalizeBoxShadowForCompare(cv)) return true;
+  }
+  if (prop === 'font-family') {
+    if (normalizeFontFamilyForCompare(sv) === normalizeFontFamilyForCompare(cv)) return true;
+  }
+  if (prop === 'transform') {
+    const normT = (t) => (t === 'matrix(1, 0, 0, 1, 0, 0)' ? 'none' : t);
+    if (normT(sv) === normT(cv)) return true;
+  }
+  // Sub-pixel float tolerance (<= 0.15px) for numeric px values/lists
+  if (sv && cv && sv.includes('px') && cv.includes('px') && pxListsApproximatelyEqual(sv, cv, 0.15)) {
+    return true;
+  }
+  return false;
+}
+
+function swapCompiledHostReset(compiledHtml, hostResetCss) {
+  const hostBlock = (hostResetCss || '') + SVG_HOST_RULE;
+  return compiledHtml.replace(
+    /(<style\s+data-ohc-host\b[^>]*>)([\s\S]*?)(<\/style>)/i,
+    (_, open, _inner, close) => open + hostBlock + close
+  );
+}
+
+async function captureDocumentStylesAtWidths(browser, htmlOrPath, widths, opts = {}) {
+  const { javaScriptEnabled, offline, isCompiled, isFilePath, hostResetOverrideCss } = opts;
+  const ctx = await browser.newContext({
+    viewport: { width: widths[0] || 1440, height: 900 },
+    deviceScaleFactor: 1,
+    javaScriptEnabled: Boolean(javaScriptEnabled)
+  });
+  try {
+    if (offline) {
+      await ctx.route('**/*', (route) => {
+        const reqUrl = route.request().url();
+        if (reqUrl.startsWith('file:') || reqUrl.startsWith('data:') || reqUrl.startsWith('about:')) {
+          return route.continue();
+        }
+        return route.abort('blockedbyclient');
+      });
+    }
+    const page = await ctx.newPage();
+    if (isFilePath && !hostResetOverrideCss) {
+      const { pathToFileURL } = require('url');
+      await page.goto(pathToFileURL(htmlOrPath).href, { waitUntil: 'load', timeout: 25000 });
+    } else {
+      let html = isFilePath ? fs.readFileSync(htmlOrPath, 'utf8') : htmlOrPath;
+      if (isCompiled && typeof hostResetOverrideCss === 'string') {
+        html = swapCompiledHostReset(html, hostResetOverrideCss);
+      }
+      await page.setContent(html, { waitUntil: 'load', timeout: 25000 });
+    }
+
+    await page.evaluate((css) => {
+      const st = document.createElement('style');
+      st.setAttribute('data-ohc-harness', '1');
+      st.textContent = css;
+      (document.head || document.documentElement).appendChild(st);
+    }, VERIFY_STABILIZE_CSS);
+
+    await page.waitForLoadState('networkidle', { timeout: offline ? 800 : 8000 }).catch(() => {});
+    await page.evaluate(() => (document.fonts ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]) : true)).catch(() => {});
+    if (javaScriptEnabled) {
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
+      await new Promise(r => setTimeout(r, 80));
+    }
+
+    const byWidth = {};
+    for (const w of widths) {
+      await page.setViewportSize({ width: w, height: 900 });
+      await page.evaluate(() => { void document.documentElement.offsetHeight; }).catch(() => {});
+      const snap = await page.evaluate(({ props, skipTags, compiledMode }) => {
+        const skip = new Set(skipTags);
+        const out = [];
+        if (compiledMode) {
+          const nodes = document.querySelectorAll('[data-ohc-src]');
+          for (let i = 0; i < nodes.length; i++) {
+            const el = nodes[i];
+            const idx = parseInt(el.getAttribute('data-ohc-src'), 10);
+            if (!Number.isInteger(idx)) continue;
+            const cs = window.getComputedStyle(el);
+            const styles = {};
+            for (let p = 0; p < props.length; p++) {
+              styles[props[p]] = cs.getPropertyValue(props[p]);
+            }
+            out.push({
+              idx,
+              tag: (el.tagName || '').toLowerCase(),
+              id: el.id || '',
+              kids: el.children ? el.children.length : 0,
+              txt: (el.textContent || '').trim().slice(0, 16),
+              cls: el.getAttribute('class') || '',
+              isSvgWrap: el.classList && el.classList.contains('ohc-svg'),
+              styles
+            });
+          }
+        } else {
+          let docOrder = 0;
+          function walk(node, insideSvg) {
+            const kids = node.children;
+            if (!kids) return;
+            for (let i = 0; i < kids.length; i++) {
+              const el = kids[i];
+              const tag = (el.tagName || '').toLowerCase();
+              if (skip.has(tag)) continue;
+              if (el.hasAttribute && (el.hasAttribute('data-ohc-host') || el.hasAttribute('data-ohc-harness'))) continue;
+              const idx = docOrder++;
+              if (!insideSvg) {
+                const cs = window.getComputedStyle(el);
+                const styles = {};
+                for (let p = 0; p < props.length; p++) {
+                  styles[props[p]] = cs.getPropertyValue(props[p]);
+                }
+                out.push({
+                  idx,
+                  tag,
+                  id: el.id || '',
+                  kids: el.children ? el.children.length : 0,
+                  txt: (el.textContent || '').trim().slice(0, 16),
+                  cls: el.getAttribute('class') || '',
+                  styles
+                });
+              }
+              walk(el, insideSvg || tag === 'svg');
+            }
+          }
+          if (document.body) walk(document.body, false);
+        }
+        return out;
+      }, { props: COMPUTED_GATE_PROPS, skipTags: VERIFY_SKIP_TAGS, compiledMode: Boolean(isCompiled) });
+      byWidth[w] = snap;
+    }
+    return byWidth;
+  } finally {
+    await ctx.close();
+  }
+}
+
+function alignVerifyElements(srcList, cmpList) {
+  // Primary path: exact data-ohc-src index alignment when element counts & tags match
+  if (srcList.length === cmpList.length) {
+    const srcByIdx = new Map();
+    for (let i = 0; i < srcList.length; i++) srcByIdx.set(srcList[i].idx, srcList[i]);
+    const pairs = [];
+    let allExact = true;
+    for (let i = 0; i < cmpList.length; i++) {
+      const cEl = cmpList[i];
+      const sEl = srcByIdx.get(cEl.idx);
+      const ok = sEl && (cEl.tag === sEl.tag || (sEl.tag === 'svg' && cEl.isSvgWrap));
+      if (!ok) { allExact = false; break; }
+      pairs.push([sEl, cEl]);
+    }
+    if (allExact) {
+      return { pairs, unmatchedSrc: [], unmatchedCmp: [] };
+    }
+  }
+
+  // Fallback when runtime JS inserted/removed elements in source.html (e.g. particle generators):
+  // align matching elements by (tag, id) LCS while still reporting every missing/extra element as unmatched!
+  const m = srcList.length;
+  const n = cmpList.length;
+  const keyOf = (el, isCmp) => {
+    const t = (isCmp && el.isSvgWrap) ? 'svg' : el.tag;
+    if (el.id) return t + '#' + el.id;
+    return t + '|' + (el.txt || '') + '|' + (el.kids > 0 ? 'c' : '0');
+  };
+  const sKeys = srcList.map(e => keyOf(e, false));
+  const cKeys = cmpList.map(e => keyOf(e, true));
+  const cols = n + 1;
+  const dp = new Int32Array((m + 1) * cols);
+  for (let i = m - 1; i >= 0; i--) {
+    const rowOff = i * cols;
+    const nextOff = (i + 1) * cols;
+    for (let j = n - 1; j >= 0; j--) {
+      if (sKeys[i] === cKeys[j]) {
+        dp[rowOff + j] = dp[nextOff + j + 1] + 1;
+      } else {
+        const d = dp[nextOff + j];
+        const r = dp[rowOff + j + 1];
+        dp[rowOff + j] = d >= r ? d : r;
+      }
+    }
+  }
+  const pairs = [];
+  const unmatchedSrc = [];
+  const unmatchedCmp = [];
+  let i = 0, j = 0;
+  while (i < m && j < n) {
+    if (sKeys[i] === cKeys[j]) {
+      pairs.push([srcList[i], cmpList[j]]);
+      i++; j++;
+    } else if (dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
+      unmatchedSrc.push(srcList[i++]);
+    } else {
+      unmatchedCmp.push(cmpList[j++]);
+    }
+  }
+  while (i < m) unmatchedSrc.push(srcList[i++]);
+  while (j < n) unmatchedCmp.push(cmpList[j++]);
+  return { pairs, unmatchedSrc, unmatchedCmp };
+}
+
+async function verifyPairWithBrowser(browser, sourceHtmlOrPath, compiledHtmlOrPath, opts = {}) {
+  const widths = opts.widths || [1440, 1100, 900, 600, 390];
+  const offline = Boolean(opts.offline);
+  const isFilePath = Boolean(opts.isFilePath);
+  const hostResetOverrideCss = typeof opts.hostResetOverrideCss === 'string' ? opts.hostResetOverrideCss : null;
+  const maxOffenders = opts.maxOffenders || 25;
+  const sourceJsEnabled = opts.sourceJavaScriptEnabled !== false;
+
+  const srcByWidth = await captureDocumentStylesAtWidths(browser, sourceHtmlOrPath, widths, {
+    javaScriptEnabled: sourceJsEnabled,
+    offline,
+    isCompiled: false,
+    isFilePath
+  });
+  const cmpByWidth = await captureDocumentStylesAtWidths(browser, compiledHtmlOrPath, widths, {
+    javaScriptEnabled: false,
+    offline,
+    isCompiled: true,
+    isFilePath,
+    hostResetOverrideCss
+  });
+
+  let totalElPropsChecked = 0;
+  let totalDiffs = 0;
+  let unmatchedElements = 0;
+  const diffElementSet = new Set();
+  const offenders = [];
+  const diffCountsByProp = {};
+  const perWidth = {};
+
+  for (const w of widths) {
+    const srcList = srcByWidth[w] || [];
+    const cmpList = cmpByWidth[w] || [];
+    const { pairs, unmatchedSrc, unmatchedCmp } = alignVerifyElements(srcList, cmpList);
+
+    let wDiffs = 0;
+    const wUnmatched = unmatchedSrc.length + unmatchedCmp.length;
+
+    for (let u = 0; u < unmatchedSrc.length && offenders.length < maxOffenders; u++) {
+      const sEl = unmatchedSrc[u];
+      offenders.push({
+        width: w,
+        idx: sEl.idx,
+        tag: sEl.tag,
+        cls: sEl.cls || '(missing)',
+        prop: '__element__',
+        source: sEl.tag,
+        compiled: '(missing)'
+      });
+    }
+    for (let u = 0; u < unmatchedCmp.length && offenders.length < maxOffenders; u++) {
+      const cEl = unmatchedCmp[u];
+      offenders.push({
+        width: w,
+        idx: cEl.idx,
+        tag: cEl.tag,
+        cls: cEl.cls,
+        prop: '__element__',
+        source: '(extra)',
+        compiled: cEl.tag
+      });
+    }
+
+    for (let k = 0; k < pairs.length; k++) {
+      const sEl = pairs[k][0];
+      const cEl = pairs[k][1];
+      const isSvgWrapper = sEl.tag === 'svg' && cEl.isSvgWrap;
+      for (let p = 0; p < COMPUTED_GATE_PROPS.length; p++) {
+        const prop = COMPUTED_GATE_PROPS[p];
+        totalElPropsChecked++;
+        const sv = sEl.styles[prop];
+        const cv = cEl.styles[prop];
+        if (!isComputedPropEqual(prop, sv, cv, sEl.styles, cEl.styles, isSvgWrapper)) {
+          wDiffs++;
+          diffElementSet.add(w + ':' + sEl.idx);
+          diffCountsByProp[prop] = (diffCountsByProp[prop] || 0) + 1;
+          if (offenders.length < maxOffenders) {
+            offenders.push({
+              width: w,
+              idx: sEl.idx,
+              tag: sEl.tag,
+              cls: cEl.cls,
+              prop,
+              source: sv,
+              compiled: cv
+            });
+          }
+        }
+      }
+    }
+
+    totalDiffs += wDiffs;
+    unmatchedElements += wUnmatched;
+    perWidth[w] = {
+      sourceElements: srcList.length,
+      compiledElements: cmpList.length,
+      diffs: wDiffs,
+      unmatched: wUnmatched
+    };
+  }
+
+  return {
+    passed: totalDiffs === 0 && unmatchedElements === 0,
+    widths,
+    elements: (srcByWidth[widths[0]] || []).length,
+    totalElPropsChecked,
+    totalDiffs,
+    diffElements: diffElementSet.size,
+    unmatchedElements,
+    perWidth,
+    diffCountsByProp,
+    offenders
+  };
+}
+
+async function verifyPairsDir(browser, pairsDir, opts = {}) {
+  const widths = opts.widths || [1440, 1100, 900, 600, 390];
+  const entries = fs.readdirSync(pairsDir, { withFileTypes: true })
+    .filter(e => e.isDirectory())
+    .map(e => e.name)
+    .sort();
+
+  const cases = [];
+  for (const name of entries) {
+    if (opts.only && !name.toLowerCase().includes(opts.only.toLowerCase())) continue;
+    const caseDir = path.join(pairsDir, name);
+    const srcPath = path.join(caseDir, 'source.html');
+    const cmpPath = path.join(caseDir, 'compiled.html');
+    if (!fs.existsSync(srcPath) || !fs.existsSync(cmpPath)) continue;
+    cases.push({ name, srcPath, cmpPath });
+  }
+
+  const hostResetOverrideCss = opts.hostResetExplicit
+    ? loadHostResetCss(opts.hostReset)
+    : null;
+
+  const results = [];
+  const t0 = Date.now();
+  for (let i = 0; i < cases.length; i++) {
+    const c = cases[i];
+    const tCase = Date.now();
+    const res = await verifyPairWithBrowser(browser, c.srcPath, c.cmpPath, {
+      widths,
+      offline: opts.offline,
+      isFilePath: true,
+      hostResetOverrideCss,
+      maxOffenders: 20
+    });
+    const elapsedMs = Date.now() - tCase;
+    const row = { caseName: c.name, elapsedMs, ...res };
+    results.push(row);
+    const status = res.passed ? 'PASS' : 'FAIL';
+    const topStr = res.offenders.slice(0, 3)
+      .map(o => `${o.tag}.${(o.cls || '').split(/\s+/)[0] || ''}[${o.prop}@${o.width}: ${o.source} -> ${o.compiled}]`)
+      .join('; ');
+    console.log(`[${i + 1}/${cases.length}] ${status} ${c.name} (${res.elements} els, ${res.totalDiffs} diffs, ${res.unmatchedElements} unmatched, ${elapsedMs}ms)${topStr ? ' :: ' + topStr : ''}`);
+  }
+
+  const passedCount = results.filter(r => r.passed).length;
+  const totalDiffsAll = results.reduce((s, r) => s + r.totalDiffs, 0);
+  const totalUnmatchedAll = results.reduce((s, r) => s + r.unmatchedElements, 0);
+  const summary = {
+    pairsDir,
+    widths,
+    hostResetOverride: opts.hostResetExplicit ? opts.hostReset : null,
+    casesCount: results.length,
+    passedCount,
+    totalDiffs: totalDiffsAll,
+    totalUnmatched: totalUnmatchedAll,
+    wallTimeMs: Date.now() - t0,
+    cases: results
+  };
+  const outPath = opts.outDir ? path.resolve(opts.outDir) : path.join(pairsDir, 'verify-summary.json');
+  const jsonFile = outPath.endsWith('.json') ? outPath : path.join(outPath, 'verify-summary.json');
+  fs.mkdirSync(path.dirname(jsonFile), { recursive: true });
+  fs.writeFileSync(jsonFile, JSON.stringify(summary, null, 2), 'utf8');
+  console.log(`\nVerify complete: ${passedCount}/${results.length} cases at 0 diffs (${totalDiffsAll} total el×prop diffs, ${totalUnmatchedAll} unmatched, ${(summary.wallTimeMs / 1000).toFixed(1)}s)`);
+  console.log(`Report: ${jsonFile}`);
+  return summary;
+}
+
 function fixtureToCaseName(fixtureRel) {
   return fixtureRel
     .replace(/\.html?$/i, '')
@@ -345,11 +1072,14 @@ function parseCliArgs(argv) {
     outDir: null,
     batchDir: null,
     pairsDir: null,
+    verifyDir: null,
+    widths: [1440, 1100, 900, 600, 390],
     prefix: 'ohc-',
     scripts: 'tailwind',
     strictBreakpoints: false,
     offline: false,
     hostReset: 'modern',
+    hostResetExplicit: false,
     keepAuthoredClasses: false,
     only: null,
     help: false
@@ -381,9 +1111,16 @@ function parseCliArgs(argv) {
       case '--out': opts.outDir = path.resolve(val); break;
       case '--batch': opts.batchDir = path.resolve(val); break;
       case '--pairs': opts.pairsDir = path.resolve(val); break;
+      case '--verify': opts.verifyDir = path.resolve(val); break;
+      case '--widths': {
+        const ws = val.split(',').map(s => parseInt(s.trim(), 10)).filter(n => Number.isFinite(n) && n > 0);
+        if (ws.length === 0) throw new Error('Invalid --widths: ' + val);
+        opts.widths = ws;
+        break;
+      }
       case '--prefix': opts.prefix = val; break;
       case '--scripts': opts.scripts = val; break;
-      case '--host-reset': opts.hostReset = val; break;
+      case '--host-reset': opts.hostReset = val; opts.hostResetExplicit = true; break;
       case '--only': opts.only = val; break;
       default: throw new Error('Unknown option: ' + key);
     }
@@ -396,6 +1133,7 @@ function printUsage() {
     'Usage:',
     '  node bin/ohc-compile.cjs <input.html> --out <dir> [options]',
     '  node bin/ohc-compile.cjs --batch <fixturesDir> --pairs <outDir> [options]',
+    '  node bin/ohc-compile.cjs --verify <pairsDir> [--widths 1440,1100,900,600,390] [--host-reset modern|classic|none]',
     '',
     'Options:',
     '  --prefix <str>               Generated class prefix (default: ohc-)',
@@ -405,17 +1143,18 @@ function printUsage() {
     '  --strict-breakpoints         Use exact band edges (no 1px snapping)',
     '  --offline                    Block external network requests',
     '  --keep-authored-classes      Preserve non-utility authored classes',
-    '  --only <substr>              Filter fixtures in --batch mode'
+    '  --widths <list>              Viewport widths for --verify (default: 1440,1100,900,600,390)',
+    '  --only <substr>              Filter fixtures in --batch/--verify mode'
   ].join('\n'));
 }
 
 async function runCli() {
   const opts = parseCliArgs(process.argv.slice(2));
-  if (opts.help || (!opts.input && !opts.batchDir)) {
+  if (opts.help || (!opts.input && !opts.batchDir && !opts.verifyDir)) {
     printUsage();
     process.exit(opts.help ? 0 : 1);
   }
-  if (!fs.existsSync(COMPILER_BUNDLE)) {
+  if (!opts.verifyDir && !fs.existsSync(COMPILER_BUNDLE)) {
     throw new Error('Missing compiler/ohc-compiler.js. Run: node bin/build-compiler.cjs');
   }
 
@@ -425,7 +1164,10 @@ async function runCli() {
   });
 
   try {
-    if (opts.batchDir) {
+    if (opts.verifyDir) {
+      const summary = await verifyPairsDir(browser, opts.verifyDir, opts);
+      if (summary.passedCount < summary.casesCount) process.exitCode = 1;
+    } else if (opts.batchDir) {
       if (!opts.pairsDir) throw new Error('--pairs <outDir> is required with --batch');
       const indexPath = path.join(opts.batchDir, 'fixture-index.json');
       if (!fs.existsSync(indexPath)) throw new Error('Missing fixture-index.json in ' + opts.batchDir);
@@ -511,12 +1253,17 @@ if (require.main === module) {
 
 module.exports = {
   compileHtmlWithBrowser,
+  verifyPairWithBrowser,
+  verifyPairsDir,
   loadHostResetCss,
   preprocessHtmlScripts,
   injectHeadScript,
   buildPreviewDocument,
   buildDialectDocument,
   fixtureToCaseName,
+  COMPUTED_GATE_PROPS,
+  isComputedPropEqual,
   IO_STUB_SCRIPT,
+  FINAL_STATE_STUB_SCRIPT,
   SVG_HOST_RULE
 };

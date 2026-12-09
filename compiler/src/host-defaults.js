@@ -1,42 +1,54 @@
 // OHC Compiler - Blank UA vs Host-Reset Default Inspector (Step 7 & UA Delta Seeding)
 
-const HOST_RESET_SENSITIVE_PROPS = [
-  'box-sizing', 'display',
+const CURRENT_COLOR_PROPS = new Set([
+  'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
+  'outline-color', 'text-decoration-color', 'column-rule-color'
+]);
+
+const EM_SCALABLE_LENGTH_PROPS = new Set([
   'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
   'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
-  'font-size', 'font-weight', 'font-family', 'line-height', 'letter-spacing',
-  'color', 'text-decoration-line', 'text-transform', 'text-align',
+  'top', 'right', 'bottom', 'left'
+]);
+
+const HOST_RESET_SENSITIVE_PROPS = [
+  'box-sizing', 'display', 'position',
+  'top', 'right', 'bottom', 'left',
+  'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
+  'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+  'font-size', 'font-weight', 'font-family', 'font-style', 'line-height', 'letter-spacing',
+  'color', 'text-decoration-line', 'text-transform', 'text-align', 'white-space',
   'list-style-type', 'list-style-position',
   'background-color', 'background-image',
   'border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width',
   'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
   'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
-  'max-width', 'cursor', 'border-collapse', 'vertical-align'
+  'max-width', 'overflow-x', 'overflow-y', 'border-collapse', 'vertical-align',
+  'cursor', 'visibility', 'direction', 'word-spacing', 'tab-size'
 ];
 
-// Explicit UA relative values for tags where host-modern.css resets font-size/margin/etc.
-const UA_EM_DEFAULTS = {
-  h1: { 'font-size': '2em', 'font-weight': '700', 'margin-top': '0.67em', 'margin-bottom': '0.67em' },
-  h2: { 'font-size': '1.5em', 'font-weight': '700', 'margin-top': '0.83em', 'margin-bottom': '0.83em' },
-  h3: { 'font-size': '1.17em', 'font-weight': '700', 'margin-top': '1em', 'margin-bottom': '1em' },
-  h4: { 'font-weight': '700', 'margin-top': '1.33em', 'margin-bottom': '1.33em' },
-  h5: { 'font-size': '0.83em', 'font-weight': '700', 'margin-top': '1.67em', 'margin-bottom': '1.67em' },
-  h6: { 'font-size': '0.67em', 'font-weight': '700', 'margin-top': '2.33em', 'margin-bottom': '2.33em' },
-  p: { 'margin-top': '1em', 'margin-bottom': '1em' },
-  blockquote: { 'margin-top': '1em', 'margin-bottom': '1em', 'margin-left': '40px', 'margin-right': '40px' },
-  figure: { 'margin-top': '1em', 'margin-bottom': '1em', 'margin-left': '40px', 'margin-right': '40px' },
-  ul: { 'list-style-type': 'disc', 'margin-top': '1em', 'margin-bottom': '1em', 'padding-left': '40px' },
-  ol: { 'list-style-type': 'decimal', 'margin-top': '1em', 'margin-bottom': '1em', 'padding-left': '40px' },
-  dl: { 'margin-top': '1em', 'margin-bottom': '1em' },
-  dd: { 'margin-left': '40px' },
-  pre: { 'margin-top': '1em', 'margin-bottom': '1em' },
-  hr: { 'margin-top': '0.5em', 'margin-bottom': '0.5em' },
-  a: { 'text-decoration-line': 'underline' },
-  button: { 'line-height': 'normal', 'letter-spacing': 'normal' },
-  input: { 'line-height': 'normal', 'letter-spacing': 'normal' },
-  select: { 'line-height': 'normal', 'letter-spacing': 'normal' },
-  textarea: { 'line-height': 'normal', 'letter-spacing': 'normal' }
-};
+const INH_PROBE_STYLE = [
+  'font-size:20px',
+  'line-height:2.345',
+  'letter-spacing:3px',
+  'word-spacing:5px',
+  'color:rgb(11,22,33)',
+  'font-family:fantasy',
+  'font-weight:300',
+  'font-style:italic',
+  'text-align:right',
+  'text-transform:uppercase',
+  'white-space:pre',
+  'visibility:hidden',
+  'direction:rtl',
+  'list-style-type:square',
+  'list-style-position:inside',
+  'cursor:crosshair',
+  'border-collapse:collapse',
+  'tab-size:12'
+].join(';');
+
+const COLOR_PROBE_RGB = 'rgb(123, 45, 67)';
 
 function createProbeIframe(cssText) {
   const iframe = document.createElement('iframe');
@@ -45,15 +57,28 @@ function createProbeIframe(cssText) {
   document.documentElement.appendChild(iframe);
   const doc = iframe.contentDocument;
   doc.open();
-  doc.write('<!doctype html><html><head><meta charset="utf-8"><style>' + (cssText || '') + '</style></head><body><main id="oxy-main"></main><div id="oxy-inh" style="line-height:2.345;letter-spacing:3px"></div></body></html>');
+  doc.write(
+    '<!doctype html><html><head><meta charset="utf-8"><style>' +
+    (cssText || '') +
+    '</style></head><body>' +
+    '<main id="oxy-main"></main>' +
+    '<div id="oxy-fs32" style="font-size:32px"></div>' +
+    '<div id="oxy-inh" style="' + INH_PROBE_STYLE + '"></div>' +
+    '</body></html>'
+  );
   doc.close();
   return {
     iframe,
     doc,
     win: iframe.contentWindow,
     root: doc.getElementById('oxy-main'),
+    fs32Root: doc.getElementById('oxy-fs32'),
     inhRoot: doc.getElementById('oxy-inh')
   };
+}
+
+function formatNum(n) {
+  return String(parseFloat(n.toFixed(4)));
 }
 
 function createHostDefaultInspector(hostResetCss) {
@@ -63,126 +88,316 @@ function createHostDefaultInspector(hostResetCss) {
   const uaCache = new Map();
   const diffCache = new Map();
 
-  function makeProbeEl(doc, tag, inputType) {
+  const hostBodyCs = hostFrame.win.getComputedStyle(hostFrame.doc.body);
+  const uaBodyCs = uaFrame.win.getComputedStyle(uaFrame.doc.body);
+  const hostRootCs = hostFrame.win.getComputedStyle(hostFrame.root);
+  const hostInhParentCs = hostFrame.win.getComputedStyle(hostFrame.inhRoot);
+  const uaInhParentCs = uaFrame.win.getComputedStyle(uaFrame.inhRoot);
+
+  function makeProbeEl(doc, tag, variant) {
     let el;
     if (tag === 'svg') {
       el = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
     } else {
       el = doc.createElement(tag);
     }
-    if (tag === 'a') el.setAttribute('href', '#');
-    if (tag === 'input' && inputType) el.setAttribute('type', inputType);
+    if (tag === 'a' && variant !== 'nohref') el.setAttribute('href', '#');
+    if (tag === 'input' && variant) el.setAttribute('type', variant);
     if (tag === 'img') el.setAttribute('alt', '');
     return el;
   }
 
-  function getKey(tag, inputType) {
-    return inputType ? tag + ':' + inputType : tag;
+  function getKey(tag, variant) {
+    return variant ? tag + ':' + variant : tag;
   }
 
-  function ensureTag(tag, inputType) {
-    const key = getKey(tag, inputType);
+  function wrapInContainer(doc, parent, tag, el) {
+    if (tag === 'li') {
+      const u = doc.createElement('ul');
+      u.appendChild(el);
+      parent.appendChild(u);
+      return { wrapper: u, parentEl: u };
+    }
+    if (tag === 'tr' || tag === 'td' || tag === 'th' || tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+      const t = doc.createElement('table');
+      t.appendChild(el);
+      parent.appendChild(t);
+      return { wrapper: t, parentEl: t };
+    }
+    parent.appendChild(el);
+    return { wrapper: el, parentEl: parent };
+  }
+
+  function testInherits(prop, elCs, parentCs, elFs32Cs) {
+    if (prop === 'line-height') {
+      const fs = parseFloat(elCs.getPropertyValue('font-size')) || 16;
+      const lh = parseFloat(elCs.getPropertyValue('line-height'));
+      return Number.isFinite(lh) && Math.abs((lh / fs) - 2.345) < 0.05;
+    }
+    if (prop === 'font-size') {
+      const fs20 = parseFloat(elCs.getPropertyValue('font-size'));
+      const fs32 = parseFloat(elFs32Cs.getPropertyValue('font-size'));
+      return Number.isFinite(fs20) && Number.isFinite(fs32) &&
+        Math.abs(fs20 - 20) < 0.15 && Math.abs(fs32 - 32) < 0.15;
+    }
+    if (prop === 'font-weight') {
+      return elCs.getPropertyValue('font-weight') === parentCs.getPropertyValue('font-weight');
+    }
+    return elCs.getPropertyValue(prop) === parentCs.getPropertyValue(prop);
+  }
+
+  function ensureTag(tag, variant) {
+    const key = getKey(tag, variant);
     if (hostCache.has(key)) return;
 
-    const hostEl = makeProbeEl(hostFrame.doc, tag, inputType);
-    const uaEl = makeProbeEl(uaFrame.doc, tag, inputType);
+    const hostEl = makeProbeEl(hostFrame.doc, tag, variant);
+    const uaEl = makeProbeEl(uaFrame.doc, tag, variant);
+    const hWrap = wrapInContainer(hostFrame.doc, hostFrame.root, tag, hostEl);
+    const uWrap = wrapInContainer(uaFrame.doc, uaFrame.root, tag, uaEl);
 
-    // Ensure proper parent for table/list elements so computed display is realistic
-    let hostContainer = hostFrame.root;
-    let uaContainer = uaFrame.root;
-    if (tag === 'li') {
-      const u1 = hostFrame.doc.createElement('ul'); hostFrame.root.appendChild(u1); hostContainer = u1;
-      const u2 = uaFrame.doc.createElement('ul'); uaFrame.root.appendChild(u2); uaContainer = u2;
-    } else if (tag === 'tr' || tag === 'td' || tag === 'th' || tag === 'thead' || tag === 'tbody') {
-      const t1 = hostFrame.doc.createElement('table'); hostFrame.root.appendChild(t1); hostContainer = t1;
-      const t2 = uaFrame.doc.createElement('table'); uaFrame.root.appendChild(t2); uaContainer = t2;
-    }
+    const hFs32El = makeProbeEl(hostFrame.doc, tag, variant);
+    const uFs32El = makeProbeEl(uaFrame.doc, tag, variant);
+    const hFs32Wrap = wrapInContainer(hostFrame.doc, hostFrame.fs32Root, tag, hFs32El);
+    const uFs32Wrap = wrapInContainer(uaFrame.doc, uaFrame.fs32Root, tag, uFs32El);
 
-    hostContainer.appendChild(hostEl);
-    uaContainer.appendChild(uaEl);
+    const hInhEl = makeProbeEl(hostFrame.doc, tag, variant);
+    const uInhEl = makeProbeEl(uaFrame.doc, tag, variant);
+    const hInhWrap = wrapInContainer(hostFrame.doc, hostFrame.inhRoot, tag, hInhEl);
+    const uInhWrap = wrapInContainer(uaFrame.doc, uaFrame.inhRoot, tag, uInhEl);
+
+    const hColorEl = makeProbeEl(hostFrame.doc, tag, variant);
+    const uColorEl = makeProbeEl(uaFrame.doc, tag, variant);
+    hColorEl.style.color = COLOR_PROBE_RGB;
+    uColorEl.style.color = COLOR_PROBE_RGB;
+    const hColWrap = wrapInContainer(hostFrame.doc, hostFrame.root, tag, hColorEl);
+    const uColWrap = wrapInContainer(uaFrame.doc, uaFrame.root, tag, uColorEl);
 
     const hcs = hostFrame.win.getComputedStyle(hostEl);
     const ucs = uaFrame.win.getComputedStyle(uaEl);
-    const hParentCs = hostFrame.win.getComputedStyle(hostContainer);
-    const uParentCs = uaFrame.win.getComputedStyle(uaContainer);
-
-    // Also test inheritance breaking for line-height & letter-spacing (e.g. button/input UA resets)
-    const hInhEl = makeProbeEl(hostFrame.doc, tag, inputType);
-    const uInhEl = makeProbeEl(uaFrame.doc, tag, inputType);
-    hostFrame.inhRoot.appendChild(hInhEl);
-    uaFrame.inhRoot.appendChild(uInhEl);
+    const hFs32Cs = hostFrame.win.getComputedStyle(hFs32El);
+    const uFs32Cs = uaFrame.win.getComputedStyle(uFs32El);
     const hInhCs = hostFrame.win.getComputedStyle(hInhEl);
     const uInhCs = uaFrame.win.getComputedStyle(uInhEl);
-    const hInhParentCs = hostFrame.win.getComputedStyle(hostFrame.inhRoot);
-    const uInhParentCs = uaFrame.win.getComputedStyle(uaFrame.inhRoot);
+    const hInhParCs = hInhWrap.parentEl === hostFrame.inhRoot
+      ? hostInhParentCs
+      : hostFrame.win.getComputedStyle(hInhWrap.parentEl);
+    const uInhParCs = uInhWrap.parentEl === uaFrame.inhRoot
+      ? uaInhParentCs
+      : uaFrame.win.getComputedStyle(uInhWrap.parentEl);
+    const hColCs = hostFrame.win.getComputedStyle(hColorEl);
+    const uColCs = uaFrame.win.getComputedStyle(uColorEl);
 
-    hostCache.set(key, { el: hostEl, cs: hcs });
-    uaCache.set(key, { el: uaEl, cs: ucs });
-
+    const hostInheritsSet = new Set();
+    const hostTracksCurrentColor = new Set();
+    const hostScalesWithEm = new Set();
     const diffs = new Map();
-    const emMap = UA_EM_DEFAULTS[tag] || null;
+
+    // Snapshot computed values on hostEl & uaEl so removing temp probes never affects reads
+    const hSnap = {};
+    const uSnap = {};
+    const uaFs1 = parseFloat(ucs.getPropertyValue('font-size')) || 16;
+    const uaFs2 = parseFloat(uFs32Cs.getPropertyValue('font-size')) || 32;
+    const hostFs1 = parseFloat(hcs.getPropertyValue('font-size')) || 16;
+    const hostFs2 = parseFloat(hFs32Cs.getPropertyValue('font-size')) || 32;
+
     for (let i = 0; i < HOST_RESET_SENSITIVE_PROPS.length; i++) {
       const prop = HOST_RESET_SENSITIVE_PROPS[i];
       const hv = hcs.getPropertyValue(prop);
       const uv = ucs.getPropertyValue(prop);
-      if (isInheritedProp(prop)) {
-        const hostDiffersFromParent = hv !== hParentCs.getPropertyValue(prop);
-        const uaDiffersFromParent = uv !== uParentCs.getPropertyValue(prop);
-        // Check sentinel inheritance container for line-height (using unitless ratio so
-        // tags with UA em font-size like h1..h6 are not mistaken for breaking inheritance)
-        // and letter-spacing (e.g. button/input UA resets).
-        let inhBreakDiff = false;
-        if (prop === 'line-height') {
-          const hFs = parseFloat(hInhCs.getPropertyValue('font-size')) || 16;
-          const uFs = parseFloat(uInhCs.getPropertyValue('font-size')) || 16;
-          const hLh = parseFloat(hInhCs.getPropertyValue('line-height'));
-          const uLh = parseFloat(uInhCs.getPropertyValue('line-height'));
-          const hInherits = Number.isFinite(hLh) && Math.abs((hLh / hFs) - 2.345) < 0.05;
-          const uInherits = Number.isFinite(uLh) && Math.abs((uLh / uFs) - 2.345) < 0.05;
-          if (hInherits !== uInherits) inhBreakDiff = true;
-        } else if (prop === 'letter-spacing') {
-          const hInherits = hInhCs.getPropertyValue(prop) === hInhParentCs.getPropertyValue(prop);
-          const uInherits = uInhCs.getPropertyValue(prop) === uInhParentCs.getPropertyValue(prop);
-          if (hInherits !== uInherits) inhBreakDiff = true;
+      hSnap[prop] = hv;
+      uSnap[prop] = uv;
+
+      if (CURRENT_COLOR_PROPS.has(prop)) {
+        const hTracks = hColCs.getPropertyValue(prop) === COLOR_PROBE_RGB;
+        const uTracks = uColCs.getPropertyValue(prop) === COLOR_PROBE_RGB;
+        if (hTracks) hostTracksCurrentColor.add(prop);
+        if (hTracks && uTracks) continue;
+        if (!hTracks && uTracks) {
+          diffs.set(prop, { uaVal: 'currentcolor', uaComputed: uv, hostComputed: hv });
+        } else if (hTracks && !uTracks) {
+          // Only seed non-currentColor UA border/outline color if non-trivial
+          diffs.set(prop, { uaVal: uv, uaComputed: uv, hostComputed: hv });
+        } else if (hv !== uv) {
+          diffs.set(prop, { uaVal: uv, uaComputed: uv, hostComputed: hv });
         }
-        if (hv === uv && !inhBreakDiff) continue;
-        if (!hostDiffersFromParent && !uaDiffersFromParent && !inhBreakDiff) continue;
-        // For line-height on headings/elements that DO inherit, never treat scaled px as a tag-level diff
-        if (prop === 'line-height' && !inhBreakDiff) continue;
-      } else if (hv === uv) {
         continue;
       }
-      const seedVal = (emMap && emMap[prop]) ? emMap[prop] : uv;
+
+      if (isInheritedProp(prop)) {
+        const hInh = testInherits(prop, hInhCs, hInhParCs, hFs32Cs);
+        const uInh = testInherits(prop, uInhCs, uInhParCs, uFs32Cs);
+        if (hInh) hostInheritsSet.add(prop);
+
+        if (uInh && hInh) {
+          // Both inherit from parent — root wrapper handles document-level defaults once.
+          continue;
+        }
+        if (uInh && !hInh) {
+          // Host reset broke inheritance (e.g. h1..h6 { line-height: 1.2 } or button { text-transform: none })
+          diffs.set(prop, { uaVal: 'inherit', uaComputed: uv, hostComputed: hv });
+          continue;
+        }
+        if (prop === 'font-size') {
+          const uR1 = uaFs1 / 16;
+          const uR2 = uaFs2 / 32;
+          const hR1 = hostFs1 / 16;
+          const hR2 = hostFs2 / 32;
+          const sameRatios = Math.abs(uR1 - hR1) < 0.01 && Math.abs(uR2 - hR2) < 0.01;
+          if (!sameRatios) {
+            let seedVal = uv;
+            if (Math.abs(uR1 - uR2) < 0.02 && uR1 > 0) {
+              seedVal = formatNum(uR1) + 'em';
+            }
+            diffs.set(prop, { uaVal: seedVal, uaComputed: uv, hostComputed: hv });
+          }
+          continue;
+        }
+        if (prop === 'line-height') {
+          // Both do not inherit or UA does not inherit while host inherits (e.g. button/input)
+          const hLh = parseFloat(hv);
+          const uLh = parseFloat(uv);
+          const hNorm = hv === 'normal';
+          const uNorm = uv === 'normal';
+          if (hNorm && uNorm && !hInh && !uInh) continue;
+          if (!hNorm && !uNorm && Math.abs((hLh / hostFs1) - (uLh / uaFs1)) < 0.01 && !hInh) continue;
+          const seedVal = uNorm ? 'normal' : (Number.isFinite(uLh) ? formatNum(uLh / uaFs1) : uv);
+          diffs.set(prop, { uaVal: seedVal, uaComputed: uv, hostComputed: hv });
+          continue;
+        }
+        // Other inherited props where !uInh (e.g., button font-family/text-align, code font-family, b font-weight)
+        if (!hInh && hv === uv) continue;
+        diffs.set(prop, { uaVal: uv, uaComputed: uv, hostComputed: hv });
+        continue;
+      }
+
+      // Non-inherited properties
+      if (EM_SCALABLE_LENGTH_PROPS.has(prop)) {
+        const hv1 = parseFloat(hv);
+        const hv2 = parseFloat(hFs32Cs.getPropertyValue(prop));
+        if (Number.isFinite(hv1) && Number.isFinite(hv2) && hv1 !== 0 && hostFs1 > 0 && hostFs2 > hostFs1 * 1.1) {
+          const hr1 = hv1 / hostFs1;
+          const hr2 = hv2 / hostFs2;
+          if (Math.abs(hr1 - hr2) < 0.02) {
+            hostScalesWithEm.add(prop);
+          }
+        }
+      }
+      if (hv === uv) continue;
+      let seedVal = uv;
+      if (EM_SCALABLE_LENGTH_PROPS.has(prop)) {
+        const v1 = parseFloat(uv);
+        const v2 = parseFloat(uFs32Cs.getPropertyValue(prop));
+        if (Number.isFinite(v1) && Number.isFinite(v2) && v1 !== 0 && uaFs1 > 0 && uaFs2 > uaFs1 * 1.1) {
+          const r1 = v1 / uaFs1;
+          const r2 = v2 / uaFs2;
+          if (Math.abs(r1 - r2) < 0.02) {
+            seedVal = formatNum(r1) + 'em';
+          }
+        }
+      }
       diffs.set(prop, { uaVal: seedVal, uaComputed: uv, hostComputed: hv });
     }
-    hInhEl.remove();
-    uInhEl.remove();
+
+    // Check extra currentColor props that may not be in HOST_RESET_SENSITIVE_PROPS
+    for (const ccProp of CURRENT_COLOR_PROPS) {
+      if (hColCs.getPropertyValue(ccProp) === COLOR_PROBE_RGB) {
+        hostTracksCurrentColor.add(ccProp);
+      }
+    }
+
+    // Clean up temporary probes (keep hostEl/uaEl attached for live getHostComputed on rare props)
+    hFs32Wrap.wrapper.remove();
+    uFs32Wrap.wrapper.remove();
+    hInhWrap.wrapper.remove();
+    uInhWrap.wrapper.remove();
+    hColWrap.wrapper.remove();
+    uColWrap.wrapper.remove();
+
+    hostCache.set(key, {
+      el: hostEl,
+      cs: hcs,
+      snap: hSnap,
+      inherits: hostInheritsSet,
+      tracksCurrentColor: hostTracksCurrentColor,
+      scalesWithEm: hostScalesWithEm
+    });
+    uaCache.set(key, { el: uaEl, cs: ucs, snap: uSnap });
     diffCache.set(key, diffs);
   }
 
-  function getHostComputed(tag, inputType, prop) {
-    const key = getKey(tag, inputType);
-    ensureTag(tag, inputType);
-    return hostCache.get(key).cs.getPropertyValue(prop);
+  function getHostComputed(tag, variant, prop) {
+    const key = getKey(tag, variant);
+    ensureTag(tag, variant);
+    const entry = hostCache.get(key);
+    if (Object.prototype.hasOwnProperty.call(entry.snap, prop)) {
+      return entry.snap[prop];
+    }
+    return entry.cs.getPropertyValue(prop);
   }
 
-  function getHostVsUaDiffs(tag, inputType) {
-    const key = getKey(tag, inputType);
-    ensureTag(tag, inputType);
+  function getUaComputed(tag, variant, prop) {
+    const key = getKey(tag, variant);
+    ensureTag(tag, variant);
+    const entry = uaCache.get(key);
+    if (Object.prototype.hasOwnProperty.call(entry.snap, prop)) {
+      return entry.snap[prop];
+    }
+    return entry.cs.getPropertyValue(prop);
+  }
+
+  function doesHostInherit(tag, variant, prop) {
+    const key = getKey(tag, variant);
+    ensureTag(tag, variant);
+    const entry = hostCache.get(key);
+    if (entry.inherits.has(prop)) return true;
+    // For inherited props not in HOST_RESET_SENSITIVE_PROPS, assume normal elements inherit
+    if (HOST_RESET_SENSITIVE_PROPS.indexOf(prop) === -1 && isInheritedProp(prop)) {
+      return tag !== 'button' && tag !== 'input' && tag !== 'select' && tag !== 'textarea';
+    }
+    return false;
+  }
+
+  function hostPropTracksCurrentColor(tag, variant, prop) {
+    if (!CURRENT_COLOR_PROPS.has(prop)) return false;
+    const key = getKey(tag, variant);
+    ensureTag(tag, variant);
+    return hostCache.get(key).tracksCurrentColor.has(prop);
+  }
+
+  function getHostVsUaDiffs(tag, variant) {
+    const key = getKey(tag, variant);
+    ensureTag(tag, variant);
     return diffCache.get(key);
   }
 
-  function normalizePropValueForCompare(tag, inputType, prop, rawVal) {
-    // Evaluate rawVal on a scratch element in hostFrame to compare computed values reliably
+  function getHostRootComputed(prop) {
+    return hostRootCs.getPropertyValue(prop);
+  }
+
+  function getRootUaDiffs() {
+    const diffs = new Map();
+    const rootProps = ['font-family', 'line-height', 'font-size', 'color', 'tab-size'];
+    for (let i = 0; i < rootProps.length; i++) {
+      const prop = rootProps[i];
+      const hv = hostBodyCs.getPropertyValue(prop);
+      const uv = uaBodyCs.getPropertyValue(prop);
+      if (hv !== uv) {
+        const seedVal = prop === 'line-height' && uv === 'normal' ? 'normal' : uv;
+        diffs.set(prop, { uaVal: seedVal, uaComputed: uv, hostComputed: hv });
+      }
+    }
+    return diffs;
+  }
+
+  function normalizePropValueForCompare(tag, variant, prop, rawVal) {
     if (!rawVal || rawVal.indexOf('var(') !== -1 || rawVal.indexOf('calc(') !== -1 || rawVal.indexOf('env(') !== -1) {
       return null;
     }
     if (rawVal === 'initial' || rawVal === 'unset' || rawVal === 'inherit') {
       return rawVal;
     }
-    const key = getKey(tag, inputType);
-    ensureTag(tag, inputType);
-    const probe = makeProbeEl(hostFrame.doc, tag, inputType);
+    ensureTag(tag, variant);
+    const probe = makeProbeEl(hostFrame.doc, tag, variant);
     probe.style.setProperty(prop, rawVal);
     hostFrame.root.appendChild(probe);
     const comp = hostFrame.win.getComputedStyle(probe).getPropertyValue(prop);
@@ -190,11 +405,24 @@ function createHostDefaultInspector(hostResetCss) {
     return comp;
   }
 
-  function matchesHostDefault(tag, inputType, prop, rawVal) {
+  function matchesHostDefault(tag, variant, prop, rawVal) {
     if (!rawVal || rawVal.indexOf('var(') !== -1) return false;
-    const hostComp = getHostComputed(tag, inputType, prop);
+    // Never elide an explicit literal color against a host default that is `currentcolor`
+    if (hostPropTracksCurrentColor(tag, variant, prop)) {
+      const low = rawVal.toLowerCase();
+      return low === 'currentcolor' || low === 'initial' || low === 'unset';
+    }
+    const key = getKey(tag, variant);
+    ensureTag(tag, variant);
+    // Never elide a fixed px/rem length against an em-scaled host default (e.g. classic.css p{margin:1em} vs margin-top:16px on 14.4px p)
+    if (hostCache.get(key).scalesWithEm.has(prop)) {
+      const low = rawVal.trim().toLowerCase();
+      if (low !== 'initial' && low !== 'unset' && !/^-?\d*\.?\d+em$/.test(low)) {
+        return false;
+      }
+    }
+    const hostComp = getHostComputed(tag, variant, prop);
     if (rawVal === hostComp) return true;
-    // Fast-path common keyword/initial matches before DOM append
     if (rawVal === 'initial') {
       const initV = INITIAL_PROP_VALUES[prop];
       if (initV && (initV === hostComp || (initV === 'transparent' && hostComp === 'rgba(0, 0, 0, 0)'))) {
@@ -226,15 +454,6 @@ function createHostDefaultInspector(hostResetCss) {
     return false;
   }
 
-  function getRootLineHeightDiff() {
-    const hHtml = hostFrame.win.getComputedStyle(hostFrame.doc.documentElement).getPropertyValue('line-height');
-    const uHtml = uaFrame.win.getComputedStyle(uaFrame.doc.documentElement).getPropertyValue('line-height');
-    if (hHtml !== uHtml) {
-      return { uaVal: 'normal', hostComputed: hHtml, uaComputed: uHtml };
-    }
-    return null;
-  }
-
   function destroy() {
     if (hostFrame.iframe.parentNode) hostFrame.iframe.parentNode.removeChild(hostFrame.iframe);
     if (uaFrame.iframe.parentNode) uaFrame.iframe.parentNode.removeChild(uaFrame.iframe);
@@ -242,8 +461,12 @@ function createHostDefaultInspector(hostResetCss) {
 
   return {
     getHostComputed,
+    getUaComputed,
+    doesHostInherit,
+    hostPropTracksCurrentColor,
     getHostVsUaDiffs,
-    getRootLineHeightDiff,
+    getHostRootComputed,
+    getRootUaDiffs,
     matchesHostDefault,
     normalizePropValueForCompare,
     destroy

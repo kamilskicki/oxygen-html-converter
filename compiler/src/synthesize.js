@@ -54,12 +54,9 @@ function rewriteKeyframesInDeclarations(rootFin, allFins, keyframes, prefix) {
         }
       }
     }
-    for (const tMap of fin.compressedVerbatim.values()) {
-      for (const pMap of tMap.values()) {
-        for (const [p, e] of pMap.entries()) {
-          if (p === 'animation-name' || p === 'animation') scanValForKf(e.value);
-        }
-      }
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.prop === 'animation-name' || it.prop === 'animation') scanValForKf(it.value);
     }
   }
 
@@ -101,13 +98,10 @@ function rewriteKeyframesInDeclarations(rootFin, allFins, keyframes, prefix) {
         }
       }
     }
-    for (const tMap of fin.compressedVerbatim.values()) {
-      for (const pMap of tMap.values()) {
-        for (const [p, e] of pMap.entries()) {
-          if (p === 'animation-name' || p === 'animation') {
-            e.value = rewriteVal(e.value);
-          }
-        }
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.prop === 'animation-name' || it.prop === 'animation') {
+        it.value = rewriteVal(it.value);
       }
     }
   }
@@ -140,13 +134,10 @@ function collectUsedFontFaces(rootFin, allFins, fontFaces) {
         }
       }
     }
-    for (const tMap of fin.compressedVerbatim.values()) {
-      for (const pMap of tMap.values()) {
-        for (const [p, e] of pMap.entries()) {
-          if (p === 'font-family' || p === 'font' || p.startsWith('--')) {
-            addFamiliesFromVal(e.value);
-          }
-        }
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.prop === 'font-family' || it.prop === 'font' || it.prop.startsWith('--')) {
+        addFamiliesFromVal(it.value);
       }
     }
   }
@@ -165,7 +156,7 @@ function hasAnyDeclarations(fin) {
   for (let b = 0; b < fin.compressedBands.length; b++) {
     if (fin.compressedBands[b].size > 0) return true;
   }
-  return fin.compressedVerbatim.size > 0;
+  return fin.compressedLeftover && fin.compressedLeftover.length > 0;
 }
 
 function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
@@ -189,9 +180,11 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
         const pm = fin.compressedBands[b].get(tKey);
         if (pm && pm.size > 0) declSigParts.push(b + ':' + canonicalStringify(serializePropMap(pm)));
       }
-      for (const [mKey, tMap] of fin.compressedVerbatim.entries()) {
-        const pm = tMap.get(tKey);
-        if (pm && pm.size > 0) declSigParts.push('v:' + mKey + ':' + canonicalStringify(serializePropMap(pm)));
+      for (let k = 0; k < fin.compressedLeftover.length; k++) {
+        const it = fin.compressedLeftover[k];
+        if (it.targetKey === tKey) {
+          declSigParts.push('l:' + it.mediaKey + ':' + it.prop + ':' + it.value + (it.important ? '!' : ''));
+        }
       }
       if (declSigParts.length === 0) continue;
       const marker = meta.ancDyn + '|' + meta.comb + '|' + meta.subjectSuffix + '|' + hashBase36(declSigParts.join(';'), 6);
@@ -241,30 +234,29 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
 
       const sigObj = {
         b: fin.compressedBands.map(tm => serializeTargetMap(tm, resolveCtxKey)),
-        v: null,
+        l: null,
         m: hasMarkers ? Array.from(markers).sort() : null
       };
 
-      if (fin.compressedVerbatim.size > 0) {
-        const vObj = {};
-        const mKeys = Array.from(fin.compressedVerbatim.keys()).sort();
-        for (let k = 0; k < mKeys.length; k++) {
-          const mk = mKeys[k];
-          const ser = serializeTargetMap(fin.compressedVerbatim.get(mk), resolveCtxKey);
-          if (ser) vObj[mk] = ser;
+      if (fin.compressedLeftover && fin.compressedLeftover.length > 0) {
+        const lArr = [];
+        for (let k = 0; k < fin.compressedLeftover.length; k++) {
+          const it = fin.compressedLeftover[k];
+          const fk = it.targetKey.startsWith('ctx:') ? resolveCtxKey(it.targetKey) : it.targetKey;
+          if (!fk) continue;
+          lArr.push([it.mediaKey, fk, it.prop, it.important ? it.value + ' !important' : it.value]);
         }
-        if (Object.keys(vObj).length > 0) sigObj.v = vObj;
+        if (lArr.length > 0) sigObj.l = lArr;
       }
 
       const sigStr = canonicalStringify(sigObj);
       let cls = sigToClass.get(sigStr);
       if (!cls) {
-        const semantic = pickSemanticName(fin.el);
-        const h = hashBase36(sigStr, 5);
-        let candidate = prefix + semantic + '-' + h;
+        const semantic = deriveContextSemanticName(fin.el, fin);
+        let candidate = prefix + semantic;
         let suffix = 2;
         while (usedNames.has(candidate) && usedNames.get(candidate) !== sigStr) {
-          candidate = prefix + semantic + '-' + h + '-' + (suffix++);
+          candidate = prefix + semantic + '-' + (suffix++);
         }
         cls = candidate;
         sigToClass.set(sigStr, cls);
@@ -273,7 +265,8 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
           className: cls,
           fin,
           signature: sigStr,
-          firstOrder: fin.docOrder
+          firstOrder: fin.docOrder,
+          hasAncMarkers: hasMarkers
         });
       }
 
@@ -294,7 +287,7 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
     for (let b = 1; b < fin.compressedBands.length; b++) {
       if (fin.compressedBands[b].size > 0) { onlyPresentationAttrs = false; break; }
     }
-    if (fin.compressedVerbatim.size > 0) onlyPresentationAttrs = false;
+    if (fin.compressedLeftover && fin.compressedLeftover.length > 0) onlyPresentationAttrs = false;
     if (onlyPresentationAttrs) {
       for (const [tKey, pMap] of fin.compressedBands[0].entries()) {
         if (tKey !== 'self') { onlyPresentationAttrs = false; break; }
@@ -319,7 +312,7 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
     if (!svgClass) continue;
     const sigStr = canonicalStringify({
       b: fin.compressedBands.map(tm => serializeTargetMap(tm, null)),
-      v: fin.compressedVerbatim.size > 0 ? Array.from(fin.compressedVerbatim.keys()).sort() : null
+      l: fin.compressedLeftover && fin.compressedLeftover.length > 0 ? fin.compressedLeftover : null
     });
     const key = svgClass + '::' + sigStr;
     let descCls = svgDescSigMap.get(key);

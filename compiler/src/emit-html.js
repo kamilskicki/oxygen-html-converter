@@ -5,6 +5,17 @@ const VOID_HTML_TAGS = new Set([
   'link', 'meta', 'param', 'source', 'track', 'wbr'
 ]);
 
+const UNSAFE_REMOVE_TAGS = new Set([
+  'script', 'style', 'link', 'meta', 'base', 'title', 'noscript', 'template',
+  'iframe', 'foreignobject', 'applet', 'frame', 'frameset', 'object', 'embed'
+]);
+
+const SVG_ANIM_TAGS = new Set([
+  'animate', 'set', 'animatetransform', 'animatemotion'
+]);
+
+const SVG_ANIM_FORBIDDEN_ATTR_TARGET_RE = /^(?:(?:xlink:)?href|on.*|src|srcdoc|action|formaction|data|style)$/i;
+
 const ALLOWED_HTML_ATTRS = new Set([
   'id', 'role', 'href', 'src', 'srcset', 'sizes', 'alt', 'title',
   'target', 'rel', 'width', 'height', 'loading', 'decoding', 'fetchpriority',
@@ -12,16 +23,20 @@ const ALLOWED_HTML_ATTRS = new Set([
   'colspan', 'rowspan', 'scope', 'headers', 'datetime', 'cite', 'download',
   'controls', 'autoplay', 'loop', 'muted', 'playsinline', 'poster', 'preload',
   'allow', 'allowfullscreen', 'frameborder', 'sandbox',
+  // Microdata, popover & media track attributes
+  'itemscope', 'itemprop', 'itemtype', 'itemid', 'itemref',
+  'popover', 'popovertarget', 'popovertargetaction',
+  'kind', 'srclang', 'default',
   // Form attributes
   'type', 'name', 'value', 'placeholder', 'required', 'disabled', 'readonly',
   'checked', 'selected', 'multiple', 'min', 'max', 'step', 'minlength',
   'maxlength', 'pattern', 'autocomplete', 'autofocus', 'for', 'action',
   'method', 'enctype', 'novalidate', 'rows', 'cols', 'wrap', 'accept',
   'capture', 'list', 'form', 'inputmode', 'spellcheck', 'contenteditable',
-  'start', 'reversed', 'label', 'media', 'sizes'
+  'start', 'reversed', 'label', 'media'
 ]);
 
-const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'poster', 'xlink:href']);
+const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'poster', 'xlink:href', 'data']);
 
 function escapeHtmlText(str) {
   return String(str)
@@ -44,7 +59,10 @@ function isUnsafeUrl(val) {
   return (
     compact.startsWith('javascript:') ||
     compact.startsWith('vbscript:') ||
-    compact.startsWith('data:text/html')
+    compact.startsWith('data:text/html') ||
+    compact.startsWith('data:application/xhtml') ||
+    compact.startsWith('data:text/javascript') ||
+    compact.startsWith('data:application/javascript')
   );
 }
 
@@ -55,8 +73,40 @@ function isAllowedHtmlAttr(nameLower) {
   return ALLOWED_HTML_ATTRS.has(nameLower);
 }
 
+function isUnsafeSvgAnimationEl(el) {
+  const attrName = (el.getAttribute('attributeName') || el.getAttribute('attributename') || '').trim();
+  if (attrName && SVG_ANIM_FORBIDDEN_ATTR_TARGET_RE.test(attrName)) {
+    return true;
+  }
+  const valueAttrs = ['values', 'to', 'from', 'by'];
+  for (let i = 0; i < valueAttrs.length; i++) {
+    const raw = el.getAttribute(valueAttrs[i]);
+    if (!raw) continue;
+    if (isUnsafeUrl(raw)) return true;
+    const parts = raw.split(';');
+    for (let j = 0; j < parts.length; j++) {
+      if (isUnsafeUrl(parts[j])) return true;
+    }
+  }
+  return false;
+}
+
+function isExternalSvgUseEl(el) {
+  const href = el.getAttribute('href') || el.getAttribute('xlink:href') || '';
+  const trimmed = href.trim();
+  if (!trimmed) return false;
+  if (!trimmed.startsWith('#')) return true;
+  if (isUnsafeUrl(trimmed)) return true;
+  return false;
+}
+
 function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview) {
   const tagName = el.tagName; // preserve SVG case (linearGradient, clipPath, etc.)
+  const tagLower = (tagName || '').toLowerCase();
+  if (UNSAFE_REMOVE_TAGS.has(tagLower) || SKIP_TAGS.has(tagLower)) return '';
+  if (SVG_ANIM_TAGS.has(tagLower) && isUnsafeSvgAnimationEl(el)) return '';
+  if (tagLower === 'use' && isExternalSvgUseEl(el)) return '';
+
   const attrs = [];
   const fin = finByEl.get(el);
   const presAttrs = (!isSvgRoot && fin && fin.svgPresentationAttrs) ? fin.svgPresentationAttrs : null;
@@ -77,7 +127,7 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview) {
     const attr = el.attributes[i];
     const name = attr.name;
     const lower = name.toLowerCase();
-    if (lower === 'style' || lower === 'class' || lower.startsWith('on')) continue;
+    if (lower === 'style' || lower === 'class' || lower === 'srcdoc' || lower.startsWith('on')) continue;
     if (isSvgRoot && forPreview && (lower === 'width' || lower === 'height')) continue;
     if (presAttrs && presAttrs.has(lower)) continue; // will emit resolved presentation attr below
     let val = attr.value;
@@ -101,8 +151,6 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview) {
     if (child.nodeType === 3) {
       out += escapeHtmlText(child.nodeValue);
     } else if (child.nodeType === 1) {
-      const cTag = (child.tagName || '').toLowerCase();
-      if (SKIP_TAGS.has(cTag)) continue;
       out += serializeSvgNode(child, finByEl, elToClass, false, forPreview);
     }
   }
@@ -125,15 +173,20 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
       return '';
     }
     const tagLower = (node.tagName || '').toLowerCase();
-    if (SKIP_TAGS.has(tagLower)) return '';
+    if (UNSAFE_REMOVE_TAGS.has(tagLower) || SKIP_TAGS.has(tagLower)) return '';
     if (node.hasAttribute && (node.hasAttribute('data-ohc-host') || node.hasAttribute('data-ohc-harness'))) return '';
+
+    const fin = finByEl.get(node);
+    const srcIdxAttr = (forPreview && fin && Number.isInteger(fin.docOrder))
+      ? ' data-ohc-src="' + fin.docOrder + '"'
+      : '';
 
     if (tagLower === 'svg') {
       const svgCls = elToClass.get(node) || '';
       if (forPreview) {
         const innerSvg = serializeSvgNode(node, finByEl, elToClass, true, true);
         const wrapCls = svgCls ? (svgCls + ' ohc-svg') : 'ohc-svg';
-        return '<div class="' + escapeHtmlAttr(wrapCls) + '">' + innerSvg + '</div>';
+        return '<div class="' + escapeHtmlAttr(wrapCls) + '"' + srcIdxAttr + '>' + innerSvg + '</div>';
       }
       return serializeSvgNode(node, finByEl, elToClass, true, false);
     }
@@ -141,7 +194,10 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
     const attrs = [];
     const genCls = elToClass.get(node) || '';
     const classes = [];
-    if (genCls) classes.push(genCls);
+    if (genCls) {
+      const parts = genCls.split(/\s+/).filter(Boolean);
+      for (let i = 0; i < parts.length; i++) classes.push(parts[i]);
+    }
     if (keepAuthored) {
       const rawCls = (node.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean);
       for (let i = 0; i < rawCls.length; i++) {
@@ -153,10 +209,14 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
     if (classes.length > 0) {
       attrs.push('class="' + escapeHtmlAttr(classes.join(' ')) + '"');
     }
+    if (forPreview && fin && Number.isInteger(fin.docOrder)) {
+      attrs.push('data-ohc-src="' + fin.docOrder + '"');
+    }
 
     for (let i = 0; i < node.attributes.length; i++) {
       const attr = node.attributes[i];
       const lower = attr.name.toLowerCase();
+      if (lower === 'data-ohc-src') continue;
       if (!isAllowedHtmlAttr(lower)) continue;
       let val = attr.value;
       if (URL_ATTRS.has(lower) && isUnsafeUrl(val)) {
@@ -165,7 +225,7 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
       if (!forPreview && (lower === 'src' && tagLower === 'img') && val && !val.startsWith('data:')) {
         imageSet.add(val);
       }
-      if (val === '' && (lower === 'disabled' || lower === 'checked' || lower === 'required' || lower === 'readonly' || lower === 'selected' || lower === 'multiple' || lower === 'hidden' || lower === 'open' || lower === 'controls' || lower === 'autoplay' || lower === 'loop' || lower === 'muted' || lower === 'playsinline' || lower === 'novalidate' || lower === 'autofocus')) {
+      if (val === '' && (lower === 'disabled' || lower === 'checked' || lower === 'required' || lower === 'readonly' || lower === 'selected' || lower === 'multiple' || lower === 'hidden' || lower === 'open' || lower === 'controls' || lower === 'autoplay' || lower === 'loop' || lower === 'muted' || lower === 'playsinline' || lower === 'novalidate' || lower === 'autofocus' || lower === 'itemscope' || lower === 'reversed' || lower === 'default')) {
         attrs.push(lower);
       } else {
         attrs.push(lower + '="' + escapeHtmlAttr(val) + '"');

@@ -1,7 +1,8 @@
 // OHC Compiler - DOM Enumeration, Selector Matching, Cascade Winner Resolution & Reveal Fixup
 
 const SKIP_TAGS = new Set([
-  'script', 'style', 'link', 'meta', 'base', 'title', 'noscript', 'template'
+  'script', 'style', 'link', 'meta', 'base', 'title', 'noscript', 'template',
+  'iframe', 'foreignobject', 'applet', 'frame', 'frameset'
 ]);
 
 const REVEAL_PROPS = new Set([
@@ -132,7 +133,8 @@ function finalizeWinnerMap(winMap) {
       value: sh.value,
       important: sh.important,
       prio: sh.prio,
-      isVarShorthand: true
+      isVarShorthand: true,
+      covered: sh.covered.slice()
     });
     for (let j = 0; j < sh.covered.length; j++) {
       const lp = sh.covered[j];
@@ -160,57 +162,65 @@ function finalizeWinnerMap(winMap) {
   return out;
 }
 
-function findCtxAncestor(subjectEl, analyzed, rootSentinel) {
+function findCtxAncestors(subjectEl, analyzed, rootSentinel) {
   const ancSel = analyzed.staticAncestorSelector;
   const comb = analyzed.directCombinator;
+  const out = [];
+  const seen = new Set();
+  function add(el) {
+    const mapped = (el === document.documentElement || el === document.body) ? rootSentinel : el;
+    if (!seen.has(mapped)) {
+      seen.add(mapped);
+      out.push(mapped);
+    }
+  }
   try {
     if (comb === '>') {
       const p = subjectEl.parentElement;
-      if (p && p.matches(ancSel)) {
-        return (p === document.documentElement || p === document.body) ? rootSentinel : p;
-      }
-      return null;
+      if (p && p.matches(ancSel)) add(p);
+      return out;
     }
     if (comb === '+') {
       const prev = subjectEl.previousElementSibling;
-      if (prev && prev.matches(ancSel)) return prev;
-      return null;
+      if (prev && prev.matches(ancSel)) add(prev);
+      return out;
     }
     if (comb === '~') {
       let prev = subjectEl.previousElementSibling;
       while (prev) {
-        if (prev.matches(ancSel)) return prev;
+        if (prev.matches(ancSel)) add(prev);
         prev = prev.previousElementSibling;
       }
-      return null;
+      return out;
     }
     if (analyzed.relation === ' ') {
-      const p = subjectEl.parentElement;
-      if (!p) return null;
-      const found = p.closest(ancSel);
-      if (!found) return null;
-      return (found === document.documentElement || found === document.body) ? rootSentinel : found;
+      let cur = subjectEl.parentElement;
+      while (cur) {
+        if (cur.matches(ancSel)) add(cur);
+        cur = cur.parentElement;
+      }
+      return out;
     }
     if (analyzed.relation === '+desc' || analyzed.relation === '~desc') {
       let cur = subjectEl.parentElement;
       while (cur && cur !== document.documentElement) {
         let sib = cur.previousElementSibling;
         if (analyzed.relation === '+desc') {
-          if (sib && sib.matches(ancSel)) return sib;
+          if (sib && sib.matches(ancSel)) add(sib);
         } else {
           while (sib) {
-            if (sib.matches(ancSel)) return sib;
+            if (sib.matches(ancSel)) add(sib);
             sib = sib.previousElementSibling;
           }
         }
         cur = cur.parentElement;
       }
-      return null;
+      return out;
     }
   } catch (e) {
-    return null;
+    return out;
   }
-  return null;
+  return out;
 }
 
 function createElementRecord(el, docOrder, isSvgDescendant, owningSvg) {
@@ -223,6 +233,8 @@ function createElementRecord(el, docOrder, isSvgDescendant, owningSvg) {
     bandTargets: [new Map(), new Map(), new Map(), new Map(), new Map()],
     // verbatimMediaKey -> Map<targetKey, WinnerMap>
     verbatimTargets: new Map(),
+    // all matched mediaKey (including '' base and band-exact queries) -> Map<targetKey, WinnerMap>
+    byMedia: new Map(),
     // ctxKey -> { ancEl, ancDyn, comb, subjectSuffix }
     ctxMeta: new Map()
   };
@@ -323,43 +335,62 @@ function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, optio
         const rec = matchedRecs[m];
         if (!isTargetRelevantForElement(sel, rec.el)) continue;
         const isRtl = rtlEls.has(rec.el);
-        let targetKey = sel.target;
+        let targetKeys;
 
         if (sel.kind === 'ctx') {
           if (rec === htmlRec || rec === bodyRec) continue;
-          const ancEl = findCtxAncestor(rec.el, sel, rootSentinel);
-          if (!ancEl) continue;
-          const ancId = getAncId(ancEl);
+          const ancEls = findCtxAncestors(rec.el, sel, rootSentinel);
+          if (ancEls.length === 0) continue;
           const comb = sel.directCombinator || ' ';
-          targetKey = 'ctx:' + ancId + '|' + sel.ancestorDynamicChain + '|' + comb + '|' + (sel.subjectDynamicChain || '') + (sel.pseudoElement || '');
-          if (!rec.ctxMeta.has(targetKey)) {
-            rec.ctxMeta.set(targetKey, {
-              ancEl,
-              ancDyn: sel.ancestorDynamicChain,
-              comb,
-              subjectSuffix: (sel.subjectDynamicChain || '') + (sel.pseudoElement || '')
-            });
+          targetKeys = [];
+          for (let aIdx = 0; aIdx < ancEls.length; aIdx++) {
+            const ancEl = ancEls[aIdx];
+            const ancId = getAncId(ancEl);
+            const tKey = 'ctx:' + ancId + '|' + sel.ancestorDynamicChain + '|' + comb + '|' + (sel.subjectDynamicChain || '') + (sel.pseudoElement || '');
+            if (!rec.ctxMeta.has(tKey)) {
+              rec.ctxMeta.set(tKey, {
+                ancEl,
+                ancDyn: sel.ancestorDynamicChain,
+                comb,
+                subjectSuffix: (sel.subjectDynamicChain || '') + (sel.pseudoElement || '')
+              });
+            }
+            targetKeys.push(tKey);
           }
+        } else {
+          targetKeys = [sel.target];
         }
 
-        for (let d = 0; d < rule.declarations.length; d++) {
-          const decl = rule.declarations[d];
-          const prio = makePriority(decl.important, false, rule.layerRank, sel.specificity, rule.order, d);
+        let mMap = rec.byMedia.get(rule.mediaKey);
+        if (!mMap) {
+          mMap = new Map();
+          rec.byMedia.set(rule.mediaKey, mMap);
+        }
 
-          if (mediaInfo.kind === 'band-exact') {
-            for (let b = 0; b < mediaInfo.bands.length; b++) {
-              const bId = mediaInfo.bands[b];
-              const w = getOrCreateTarget(rec.bandTargets[bId], targetKey);
+        for (let tkIdx = 0; tkIdx < targetKeys.length; tkIdx++) {
+          const targetKey = targetKeys[tkIdx];
+          const wByMedia = getOrCreateTarget(mMap, targetKey);
+          for (let d = 0; d < rule.declarations.length; d++) {
+            const decl = rule.declarations[d];
+            const prio = makePriority(decl.important, false, rule.layerRank, sel.specificity, rule.order, d);
+
+            applyDeclarationToWinners(wByMedia, decl.prop, decl.value, decl.important, prio, decl.isVarShorthand, decl.coveredLonghands, isRtl);
+
+            if (mediaInfo.kind === 'band-exact') {
+              for (let b = 0; b < mediaInfo.bands.length; b++) {
+                const bId = mediaInfo.bands[b];
+                const w = getOrCreateTarget(rec.bandTargets[bId], targetKey);
+                applyDeclarationToWinners(w, decl.prop, decl.value, decl.important, prio, decl.isVarShorthand, decl.coveredLonghands, isRtl);
+              }
+            } else {
+              let vMap = rec.verbatimTargets.get(rule.mediaKey);
+              if (!vMap) {
+                vMap = new Map();
+                rec.verbatimTargets.set(rule.mediaKey, vMap);
+              }
+              const w = getOrCreateTarget(vMap, targetKey);
               applyDeclarationToWinners(w, decl.prop, decl.value, decl.important, prio, decl.isVarShorthand, decl.coveredLonghands, isRtl);
             }
-          } else {
-            let vMap = rec.verbatimTargets.get(rule.mediaKey);
-            if (!vMap) {
-              vMap = new Map();
-              rec.verbatimTargets.set(rule.mediaKey, vMap);
-            }
-            const w = getOrCreateTarget(vMap, targetKey);
-            applyDeclarationToWinners(w, decl.prop, decl.value, decl.important, prio, decl.isVarShorthand, decl.coveredLonghands, isRtl);
           }
         }
       }
@@ -379,9 +410,16 @@ function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, optio
     if (decls.length === 0) continue;
     const isRtl = rtlEls.has(el);
     const ruleOrder = ++inlineOrderBase;
+    let baseMediaMap = rec.byMedia.get('');
+    if (!baseMediaMap) {
+      baseMediaMap = new Map();
+      rec.byMedia.set('', baseMediaMap);
+    }
+    const wBaseMedia = getOrCreateTarget(baseMediaMap, 'self');
     for (let d = 0; d < decls.length; d++) {
       const decl = decls[d];
       const prio = makePriority(decl.important, true, Infinity, [0, 0, 0], ruleOrder, d);
+      applyDeclarationToWinners(wBaseMedia, decl.prop, decl.value, decl.important, prio, decl.isVarShorthand, decl.coveredLonghands, isRtl);
       for (let b = 0; b < bands.length; b++) {
         const w = getOrCreateTarget(rec.bandTargets[b], 'self');
         applyDeclarationToWinners(w, decl.prop, decl.value, decl.important, prio, decl.isVarShorthand, decl.coveredLonghands, isRtl);
@@ -518,11 +556,17 @@ function applyRevealFixups(styleRules, mediaEvalMap, orderedRecords, bands, rtlE
       if (!matchesStripped || matchesOrig) continue;
 
       const isRtl = rtlEls.has(rec.el);
-      const boostOrder = cand.rule.order + 100000;
+      let revMediaMap = rec.byMedia.get(cand.rule.mediaKey);
+      if (!revMediaMap) {
+        revMediaMap = new Map();
+        rec.byMedia.set(cand.rule.mediaKey, revMediaMap);
+      }
+      const wRevMedia = getOrCreateTarget(revMediaMap, 'self');
       for (let d = 0; d < cand.rule.declarations.length; d++) {
         const decl = cand.rule.declarations[d];
         if (!REVEAL_PROPS.has(decl.prop)) continue;
-        const prio = makePriority(decl.important, false, cand.rule.layerRank, cand.specificity, boostOrder, d);
+        const prio = makePriority(decl.important, false, cand.rule.layerRank, cand.specificity, cand.rule.order, d);
+        applyDeclarationToWinners(wRevMedia, decl.prop, decl.value, decl.important, prio, decl.isVarShorthand, decl.coveredLonghands, isRtl);
         for (let b = 0; b < cand.mediaBands.length; b++) {
           const bId = cand.mediaBands[b];
           const w = getOrCreateTarget(rec.bandTargets[bId], 'self');

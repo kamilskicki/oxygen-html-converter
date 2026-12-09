@@ -300,9 +300,16 @@ function resolveNestedSelector(parentSel, childSel) {
 
 function extractImportsFromCssText(cssText) {
   const imports = [];
-  const stripped = cssText.replace(/@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^)\s;]+))(?:\s*\))?([^;]*);/gi, (m, u1, u2, u3, media) => {
+  const stripped = cssText.replace(/@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^)\s;]+))(?:\s*\))?([^;]*);/gi, (m, u1, u2, u3, tail) => {
     const url = u1 || u2 || u3 || '';
-    if (url) imports.push({ url: url.trim(), media: (media || '').trim() });
+    let rest = (tail || '').trim();
+    let layerName = null;
+    const layerMatch = /^layer(?:\(\s*([^)]*)\s*\))?\b/i.exec(rest);
+    if (layerMatch) {
+      layerName = layerMatch[1] !== undefined ? layerMatch[1].trim() : '';
+      rest = rest.slice(layerMatch[0].length).trim();
+    }
+    if (url) imports.push({ url: url.trim(), layerName, media: rest });
     return '';
   });
   return { imports, stripped };
@@ -362,9 +369,12 @@ async function collectAllRules(options, reportData) {
       const impIsFont = isGoogleFontUrl(impUrl);
       if (impIsFont) addFontImport(impUrl);
       const nextMedia = imports[i].media && imports[i].media !== 'all'
-        ? parentMediaStack.concat([imports[i].media])
+        ? parentMediaStack.concat([{ type: 'media', cond: normalizeMediaCondition(imports[i].media) }])
         : parentMediaStack;
-      await parseExternalCss(impUrl, nextMedia, layerPrefix, impIsFont);
+      const nextLayer = imports[i].layerName !== null && imports[i].layerName !== undefined
+        ? layerRegistry.enterBlock(layerPrefix, imports[i].layerName)
+        : layerPrefix;
+      await parseExternalCss(impUrl, nextMedia, nextLayer, impIsFont);
     }
     try {
       const sheet = new CSSStyleSheet();
@@ -400,7 +410,12 @@ async function collectAllRules(options, reportData) {
         const impIsFont = isGoogleFontUrl(absHref);
         if (impIsFont) addFontImport(absHref);
         const mediaText = rule.media ? normalizeMediaCondition(rule.media.mediaText) : '';
-        const nextMedia = mediaText && mediaText !== 'all' ? mediaStack.concat([mediaText]) : mediaStack;
+        const nextMedia = mediaText && mediaText !== 'all'
+          ? mediaStack.concat([{ type: 'media', cond: mediaText }])
+          : mediaStack;
+        const impLayer = (rule.layerName !== null && rule.layerName !== undefined)
+          ? layerRegistry.enterBlock(layerPrefix, rule.layerName)
+          : layerPrefix;
         let childRules = null;
         try {
           if (rule.styleSheet) childRules = rule.styleSheet.cssRules;
@@ -408,16 +423,34 @@ async function collectAllRules(options, reportData) {
           childRules = null;
         }
         if (childRules) {
-          await walkRuleList(childRules, nextMedia, layerPrefix, parentSelector, skipFontFace || impIsFont, absHref, null);
+          await walkRuleList(childRules, nextMedia, impLayer, parentSelector, skipFontFace || impIsFont, absHref, null);
         } else {
-          await parseExternalCss(absHref, nextMedia, layerPrefix, impIsFont);
+          await parseExternalCss(absHref, nextMedia, impLayer, impIsFont);
         }
         continue;
       }
 
       if (rule.type === CSSRule.MEDIA_RULE) {
         const cond = normalizeMediaCondition(rule.conditionText || (rule.media ? rule.media.mediaText : ''));
-        const nextMedia = cond && cond !== 'all' ? mediaStack.concat([cond]) : mediaStack;
+        const nextMedia = cond && cond !== 'all'
+          ? mediaStack.concat([{ type: 'media', cond }])
+          : mediaStack;
+        await walkRuleList(rule.cssRules, nextMedia, layerPrefix, parentSelector, skipFontFace, baseHref, rawCssGetter);
+        continue;
+      }
+
+      if (ctorName === 'CSSContainerRule') {
+        const cond = normalizeMediaCondition(
+          rule.conditionText ||
+          ((rule.containerName ? rule.containerName + ' ' : '') + (rule.containerQuery || ''))
+        );
+        const nextMedia = mediaStack.concat([{ type: 'container', cond }]);
+        await walkRuleList(rule.cssRules, nextMedia, layerPrefix, parentSelector, skipFontFace, baseHref, rawCssGetter);
+        continue;
+      }
+
+      if (ctorName === 'CSSStartingStyleRule') {
+        const nextMedia = mediaStack.concat([{ type: 'starting-style', cond: '' }]);
         await walkRuleList(rule.cssRules, nextMedia, layerPrefix, parentSelector, skipFontFace, baseHref, rawCssGetter);
         continue;
       }
@@ -479,7 +512,7 @@ async function collectAllRules(options, reportData) {
               layerName: layerPrefix || null,
               layerRank: Infinity,
               mediaStack: mediaStack.slice(),
-              mediaKey: mediaStack.join(' && '),
+              mediaKey: formatAtStackKey(mediaStack),
               selectors: expanded,
               declarations: decls,
               rawSelectorText: parentSelector
@@ -509,7 +542,7 @@ async function collectAllRules(options, reportData) {
               layerName: layerPrefix || null,
               layerRank: Infinity, // filled after layer tree walk
               mediaStack: mediaStack.slice(),
-              mediaKey: mediaStack.join(' && '),
+              mediaKey: formatAtStackKey(mediaStack),
               selectors: expanded,
               declarations: decls,
               rawSelectorText: selText
@@ -523,8 +556,8 @@ async function collectAllRules(options, reportData) {
         continue;
       }
 
-      if (ctorName === 'CSSContainerRule' || ctorName === 'CSSScopeRule' || ctorName === 'CSSStartingStyleRule') {
-        reportData.warnings.push('Unsupported at-rule skipped/partial: ' + ctorName);
+      if (ctorName === 'CSSScopeRule') {
+        reportData.warnings.push('Unsupported at-rule skipped: ' + ctorName);
         continue;
       }
     }
@@ -559,7 +592,7 @@ async function collectAllRules(options, reportData) {
     const isFontSheet = href ? isGoogleFontUrl(href) : false;
     if (isFontSheet) addFontImport(href);
     const ownerMedia = sheet.media ? normalizeMediaCondition(sheet.media.mediaText) : '';
-    const initMedia = ownerMedia && ownerMedia !== 'all' ? [ownerMedia] : [];
+    const initMedia = ownerMedia && ownerMedia !== 'all' ? [{ type: 'media', cond: ownerMedia }] : [];
 
     let cssRules = null;
     try {

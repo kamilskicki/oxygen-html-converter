@@ -40,11 +40,12 @@ async function run() {
     assert.strictEqual(resA.css, resB.css, 'CSS output must be deterministic');
     assert.strictEqual(resA.html, resB.html, 'HTML output must be deterministic');
 
-    // Custom props scoped to root class, never :root; unused vars pruned
+    // Custom props scoped to root class, never :root; unused & page-constant single-use vars pruned/substituted
     assert(!resA.css.includes(':root'), 'must NOT emit :root');
-    assert(resA.css.includes('--brand:'), 'used --brand must be emitted on root');
+    assert(resA.css.includes('rgb(15, 90, 210)'), 'page-constant --brand must resolve cleanly to literal rgb(15, 90, 210)');
     assert(!resA.css.includes('--unused-var'), 'unused --unused-var must be pruned');
     assert(!resA.css.includes('--tw-unused'), 'unused --tw-unused must be pruned');
+    assert(!resA.css.includes('--tw-shadow'), 'static --tw-shadow plumbing must be substituted and pruned');
 
     // Body margin dropped on root wrapper
     assert(!resA.css.includes('margin:24px'), 'body margin must be dropped on root');
@@ -57,14 +58,14 @@ async function run() {
     // Inline style flattened (no style="" anywhere)
     assert(!resA.html.includes('style='), 'dialect HTML must have zero inline style attributes');
 
-    // Verify class sharing on #a and #b and exact render parity (including child --tw-shadow reset!)
+    // Verify class sharing on #a and #b and exact render parity (skipFullDoc because body{margin:24px} intentionally shifts layout widths)
     await assertRenderParity(browser, html, resA.compiledHtml, [1440], [
       { key: 'a', selector: '#a', props: ['background-color', 'color', 'padding-top', 'font-family'] },
       { key: 'b', selector: '#b', props: ['background-color', 'color', 'padding-top'] },
       { key: 'ps', selector: '#ps', props: ['box-shadow'] },
       { key: 'cr', selector: '#cr', props: ['box-shadow'] },
       { key: 'inl', selector: '#inl', props: ['padding-top', 'border-top-left-radius', 'background-color'] }
-    ], 'root-synth-keyframes');
+    ], 'root-synth-keyframes', { skipFullDoc: true });
 
     // Verify #a and #b share the exact same class name
     const clsCheck = resA.html.match(/id="a"[^>]*|class="[^"]+" id="a"/);
