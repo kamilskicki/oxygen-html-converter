@@ -40,12 +40,14 @@ spl_autoload_register(static function (string $class): void {
     }
 });
 
-add_action('plugins_loaded', static function (): void {
+add_action('init', static function (): void {
     load_plugin_textdomain(
         'oxygen-html-converter',
         false,
         dirname(plugin_basename(__FILE__)) . '/languages'
     );
+});
 
+add_action('plugins_loaded', static function (): void {
     \OxyHtmlConverter\Plugin::getInstance();
 });

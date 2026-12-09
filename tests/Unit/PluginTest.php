@@ -7,6 +7,8 @@ namespace OxyHtmlConverter\Tests\Unit;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 use OxyHtmlConverter\Plugin;
 use OxyHtmlConverter\Tests\Unit\Import\FakeOxygenRuntime;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/Import/stubs.php';
@@ -87,5 +89,58 @@ final class PluginTest extends TestCase
         $notices = (string) ob_get_clean();
 
         $this->assertSame('', $notices);
+    }
+
+    public function testDefersRuntimeUnsupportedCheckUntilAdminNoticesNotDuringBootstrap(): void
+    {
+        $runtime = new FakeOxygenRuntime();
+        $runtime->supported = false;
+        $runtime->unsupportedReason = 'Too early if called in plugins_loaded.';
+
+        // Constructing Plugin during plugins_loaded MUST NOT evaluate unsupportedReason() (L2).
+        new Plugin($runtime, null, null, new LegacyStyleEmitter(static fn (): int => 0));
+        $this->assertSame(0, $runtime->unsupportedCheckCount);
+
+        // Evaluated lazily only when admin_notices fires.
+        ob_start();
+        do_action('admin_notices');
+        $notices = (string) ob_get_clean();
+        $this->assertSame(1, $runtime->unsupportedCheckCount);
+        $this->assertStringContainsString('Too early if called in plugins_loaded.', $notices);
+    }
+
+    public function testDetectsIncompatible09xProVersionAndAllows10Pro(): void
+    {
+        $plugin = new Plugin(new FakeOxygenRuntime(), null, null, new LegacyStyleEmitter(static fn (): int => 0));
+
+        $this->assertFalse($plugin->isIncompatibleProActive(null, false));
+        $this->assertTrue($plugin->isIncompatibleProActive('0.9.5', false));
+        $this->assertTrue($plugin->isIncompatibleProActive(null, true));
+        $this->assertFalse($plugin->isIncompatibleProActive('1.0.0', true));
+        $this->assertFalse($plugin->isIncompatibleProActive('1.0.0-beta.1', true));
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testRendersWarningNoticeWhenLegacy09xProConstantIsDefined(): void
+    {
+        define('OXY_HTML_CONVERTER_PRO_VERSION', '0.9.4');
+
+        $runtime = new FakeOxygenRuntime();
+        $runtime->supported = true;
+        new Plugin($runtime, null, null, new LegacyStyleEmitter(static fn (): int => 0));
+
+        ob_start();
+        do_action('admin_notices');
+        $notices = (string) ob_get_clean();
+
+        $this->assertStringContainsString('notice-warning', $notices);
+        $this->assertStringContainsString('0.9.x version of Oxygen HTML Converter Pro', $notices);
+
+        // Hidden for unauthorized users.
+        $GLOBALS['__wp_current_user_can'] = false;
+        ob_start();
+        do_action('admin_notices');
+        $this->assertSame('', (string) ob_get_clean());
     }
 }

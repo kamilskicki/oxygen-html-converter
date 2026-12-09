@@ -2,16 +2,11 @@
 /**
  * Uninstall cleanup for Oxygen HTML Converter.
  *
- * Removes plugin-owned options and import journal metadata:
- * - New 1.0+ journal storage: `_ohc_import_journal` post meta, `ohc_import_pending`
- *   option, and any legacy `ohc_import_snapshot_*` options.
- * - Legacy 0.9.x plugin options under `oxy_html_converter_*`.
+ * Removes ALL plugin-owned options, post meta, user meta, and transients from
+ * both 0.9.x and 1.0+ as enumerated in `OxyHtmlConverter\PluginStorage`.
  *
- * Imported Oxygen pages, selectors, variables, and `_oxygen_data` are user content
- * owned by Oxygen Builder and are NEVER deleted on uninstall. Legacy 0.9.x per-page
- * CSS in `_oxy_html_converter_page_styles` is also retained (matching previous
- * uninstall behaviour), though pages relying on it need the plugin active until
- * re-imported.
+ * Imported Oxygen pages, trees (`_oxygen_data`), selectors, variables, and
+ * templates are user content owned by Oxygen Builder and are NEVER touched.
  *
  * @package OxygenHtmlConverter
  */
@@ -20,40 +15,53 @@ if (!defined('WP_UNINSTALL_PLUGIN')) {
     exit;
 }
 
+require_once __DIR__ . '/src/PluginStorage.php';
+
 $oxy_html_converter_delete_owned_data = static function (): void {
-    // Remove 1.0+ import journal metadata & options.
-    if (function_exists('delete_post_meta_by_key')) {
-        delete_post_meta_by_key('_ohc_import_journal');
+    foreach (\OxyHtmlConverter\PluginStorage::POST_META_KEYS as $oxy_html_converter_meta_key) {
+        if (function_exists('delete_post_meta_by_key')) {
+            delete_post_meta_by_key($oxy_html_converter_meta_key);
+        } elseif (function_exists('delete_metadata')) {
+            delete_metadata('post', 0, $oxy_html_converter_meta_key, '', true);
+        }
     }
 
-    delete_option('ohc_import_pending');
+    foreach (\OxyHtmlConverter\PluginStorage::USER_META_KEYS as $oxy_html_converter_user_meta_key) {
+        if (function_exists('delete_metadata')) {
+            delete_metadata('user', 0, $oxy_html_converter_user_meta_key, '', true);
+        }
+    }
+
+    foreach (\OxyHtmlConverter\PluginStorage::OPTIONS as $oxy_html_converter_option) {
+        delete_option($oxy_html_converter_option);
+    }
+
+    foreach (\OxyHtmlConverter\PluginStorage::TRANSIENTS as $oxy_html_converter_transient) {
+        if (function_exists('delete_transient')) {
+            delete_transient($oxy_html_converter_transient);
+        }
+    }
 
     global $wpdb;
     if (is_object($wpdb) && isset($wpdb->options) && method_exists($wpdb, 'prepare') && method_exists($wpdb, 'query')) {
-        $like = method_exists($wpdb, 'esc_like')
-            ? $wpdb->esc_like('ohc_import_snapshot_') . '%'
-            : 'ohc_import_snapshot_%';
-        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Uninstall cleanup of prefixed options.
-        $wpdb->query(
-            $wpdb->prepare(
-                "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
-                $like
-            )
-        );
-    }
+        $oxy_html_converter_like_prefixes = \OxyHtmlConverter\PluginStorage::OPTION_PREFIXES;
+        foreach (\OxyHtmlConverter\PluginStorage::TRANSIENT_PREFIXES as $oxy_html_converter_tprefix) {
+            $oxy_html_converter_like_prefixes[] = '_transient_' . $oxy_html_converter_tprefix;
+            $oxy_html_converter_like_prefixes[] = '_transient_timeout_' . $oxy_html_converter_tprefix;
+        }
 
-    // Retain previous uninstall behaviour for legacy 0.9.x options.
-    $oxy_html_converter_legacy_options = [
-        'oxy_html_converter_class_mode',
-        'oxy_html_converter_element_mapping_mode',
-        'oxy_html_converter_heuristics',
-        'oxy_html_converter_brand_library',
-        'oxy_html_converter_global_styles',
-        'oxy_html_converter_cache_refresh_notice',
-    ];
-
-    foreach ($oxy_html_converter_legacy_options as $oxy_html_converter_option) {
-        delete_option($oxy_html_converter_option);
+        foreach ($oxy_html_converter_like_prefixes as $oxy_html_converter_prefix) {
+            $oxy_html_converter_like = method_exists($wpdb, 'esc_like')
+                ? $wpdb->esc_like($oxy_html_converter_prefix) . '%'
+                : $oxy_html_converter_prefix . '%';
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Uninstall cleanup of plugin-owned prefixed options and transients.
+            $wpdb->query(
+                $wpdb->prepare(
+                    "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
+                    $oxy_html_converter_like
+                )
+            );
+        }
     }
 };
 

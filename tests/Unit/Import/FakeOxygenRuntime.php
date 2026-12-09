@@ -62,6 +62,7 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public int $saveTreeCallCount = 0;
     public int $saveSelectorsCallCount = 0;
     public int $saveVariablesCallCount = 0;
+    public int $unsupportedCheckCount = 0;
 
     // Design-lock instrumentation.
     public int $lockDepth = 0;
@@ -112,11 +113,13 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
 
     public function isSupported(): bool
     {
+        $this->unsupportedCheckCount++;
         return $this->supported;
     }
 
     public function unsupportedReason(): ?string
     {
+        $this->unsupportedCheckCount++;
         return $this->supported ? null : ($this->unsupportedReason ?? 'Oxygen runtime is not supported.');
     }
 

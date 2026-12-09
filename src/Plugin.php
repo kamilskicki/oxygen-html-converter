@@ -66,9 +66,10 @@ final class Plugin
         $this->ajaxController->register();
         $this->abilities->register();
 
-        if (!$this->runtime->isSupported()) {
-            add_action('admin_notices', [$this, 'renderUnsupportedRuntimeNotice']);
-        }
+        // Defer runtime & Pro compatibility checks until admin_notices (after `init`
+        // and textdomain loading, and only for authorized admin users).
+        add_action('admin_notices', [$this, 'renderUnsupportedRuntimeNotice']);
+        add_action('admin_notices', [$this, 'renderIncompatibleProNotice']);
     }
 
     public function renderUnsupportedRuntimeNotice(): void
@@ -87,6 +88,41 @@ final class Plugin
             . esc_html__('Oxygen HTML Converter:', 'oxygen-html-converter')
             . '</strong> '
             . esc_html($reason)
+            . '</p></div>';
+    }
+
+    public function isIncompatibleProActive(?string $proVersionOverride = null, ?bool $proClassExistsOverride = null): bool
+    {
+        $version = ($proVersionOverride !== null && trim($proVersionOverride) !== '') ? trim($proVersionOverride) : null;
+        if ($version === null && defined('OXY_HTML_CONVERTER_PRO_VERSION') && is_string(OXY_HTML_CONVERTER_PRO_VERSION)) {
+            $version = trim(OXY_HTML_CONVERTER_PRO_VERSION);
+        }
+
+        if ($version !== null && $version !== '') {
+            return version_compare($version, '1.0.0-alpha', '<');
+        }
+
+        return $proClassExistsOverride ?? class_exists('\OxyHtmlConverterPro\Plugin');
+    }
+
+    public function renderIncompatibleProNotice(): void
+    {
+        $capability = (string) apply_filters('oxy_html_converter_required_capability', 'manage_options');
+        if (!current_user_can($capability !== '' ? $capability : 'manage_options')) {
+            return;
+        }
+
+        if (!$this->isIncompatibleProActive()) {
+            return;
+        }
+
+        echo '<div class="notice notice-warning"><p><strong>'
+            . esc_html__('Oxygen HTML Converter:', 'oxygen-html-converter')
+            . '</strong> '
+            . esc_html__(
+                'An older 0.9.x version of Oxygen HTML Converter Pro is active. Version 1.0 removed the legacy 0.9.x conversion hooks, so the legacy Pro add-on has no effect and should be updated or deactivated.',
+                'oxygen-html-converter'
+            )
             . '</p></div>';
     }
 }
