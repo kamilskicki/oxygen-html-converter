@@ -24,9 +24,6 @@ define('OXY_HTML_CONVERTER_URL', plugin_dir_url(__FILE__));
 define('OXY_HTML_CONVERTER_IS_CORE', true);
 define('OXY_HTML_CONVERTER_API_VERSION', '1.0.0');
 
-// Load compatibility helpers used by the converter runtime.
-require_once OXY_HTML_CONVERTER_PATH . 'src/polyfills.php';
-
 // Autoload classes
 spl_autoload_register(function ($class) {
     $prefix = 'OxyHtmlConverter\\';

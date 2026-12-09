@@ -46,7 +46,6 @@ Expected:
 
 - Composer exits 0 without PSR-4 discovery warnings; Legacy/bootstrap files are excluded from class discovery.
 - Stable PHPUnit, PHPStan, PHPCS, JS tests, fixture audit, and aggregate check pass.
-- Legacy tests under `tests/Legacy` remain outside the default gate unless explicitly requested.
 
 ## Live Smoke Gate
 

@@ -2,7 +2,7 @@
 
 namespace OxyHtmlConverter\Tests\Unit;
 
-use OxyHtmlConverter\InlineStyleTreeBuilder;
+
 use OxyHtmlConverter\TreeBuilder;
 use PHPUnit\Framework\TestCase;
 
@@ -10,7 +10,7 @@ class TreeBuilderBughuntRegressionTest extends TestCase
 {
     public function testConfiguredStartingIdIsUsedForTreeAndAuxiliaryElementsOnEveryConversion(): void
     {
-        foreach ([new TreeBuilder(), new InlineStyleTreeBuilder()] as $builder) {
+        foreach ([new TreeBuilder()] as $builder) {
             $builder->setStartingNodeId(100);
             $builder->setSafeMode(false);
             $builder->setAllowExecutableCode(true);

@@ -68,6 +68,6 @@ Move to Pro over time:
 ## Release Flow
 
 1. Release Core publicly first.
-2. Add Pro plugin as a separate repo from `scaffolds/oxygen-html-converter-pro`.
+2. Add Pro plugin as a separate repo (maintained outside this repository).
 3. Never commit release ZIPs, logs, or local snapshots into either repo.
 4. Publish ZIPs only through GitHub Releases or your sales delivery channel.

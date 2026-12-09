@@ -21,7 +21,6 @@ $_SERVER['REQUEST_METHOD'] = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 $wordpressRoot = rtrim((string) (getenv('OXY_HTML_CONVERTER_WP_ROOT') ?: '/var/www/html'), '/\\');
 
 require_once $wordpressRoot . '/wp-load.php';
-require_once $wordpressRoot . '/wp-content/plugins/oxygen-html-converter/src/polyfills.php';
 
 spl_autoload_register(function ($class) use ($wordpressRoot) {
     $prefix = 'OxyHtmlConverter\\';

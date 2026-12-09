@@ -148,7 +148,6 @@ foreach ($argv as $argument) {
 try {
     $bootstrap = benchmark_stage(static function () use ($root): bool {
         require_once $root . '/tests/bootstrap.php';
-        require_once $root . '/src/polyfills.php';
         return true;
     });
     $generation = benchmark_stage('benchmark_synthetic_input');

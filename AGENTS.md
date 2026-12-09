@@ -18,7 +18,6 @@ composer install
 npm run check
 ```
 
-Legacy tests under `tests/Legacy` are intentionally outside the default gate.
 
 ## HomeLab WordPress staging
 

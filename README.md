@@ -36,7 +36,6 @@ Core is not yet a promise of perfect conversion for every arbitrary frontend sta
 
 Detailed scope:
 - [Supported Scope](docs/SUPPORTED_SCOPE.md)
-- [OxyMade/Oxygen 6 Globals + WindPress Decision](docs/OXYMADE_OXYGEN6_GLOBALS_AND_WINDPRESS_DECISION.md)
 - [Definition of Done for v0.9.1-beta](docs/DOD-0.9.1-BETA.md)
 
 ## Import Methods
@@ -72,7 +71,6 @@ More detail:
 - [Contributing](CONTRIBUTING.md)
 - [Security Policy](SECURITY.md)
 - [Release Checklist](docs/RELEASE_CHECKLIST.md)
-- [Release Notes: 0.9.0-beta](docs/RELEASE_NOTES_0.9.0_BETA.md)
 - [Upgrade Guide](docs/UPGRADE.md)
 - [Operations and Cache Permissions](docs/OPERATIONS.md)
 - [Changelog](CHANGELOG.md)
