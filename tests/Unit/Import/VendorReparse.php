@@ -82,8 +82,8 @@ final class VendorReparse
             if ($styleNode instanceof DOMElement) {
                 $text = $styleNode->textContent;
                 $styleText .= $text;
-                if (str_contains($text, '<') || stripos($text, '</style') !== false) {
-                    $violations[] = 'Extracted <style> text contains raw "<" or "</style".';
+                if (str_contains($text, '</') || stripos($text, '</style') !== false) {
+                    $violations[] = 'Extracted <style> text contains raw "</" or "</style".';
                 }
                 if ($styleNode->parentNode !== null) {
                     $styleNode->parentNode->removeChild($styleNode);
@@ -93,8 +93,17 @@ final class VendorReparse
 
         if ($leftoverCss !== '') {
             $vendorLeftover = str_replace(['<![CDATA[', ']]>'], '', $leftoverCss);
-            if (str_contains($vendorLeftover, '<') || stripos($vendorLeftover, '</style') !== false) {
-                $violations[] = 'Leftover CSS contains raw "<" or "</style".';
+            if (str_contains($vendorLeftover, '</') || stripos($vendorLeftover, '</style') !== false) {
+                $violations[] = 'Leftover CSS contains raw "</" or "</style".';
+            }
+        }
+
+        $body = $doc->getElementsByTagName('body')->item(0);
+        if ($body instanceof DOMElement) {
+            foreach ($body->childNodes as $bodyChild) {
+                if ($bodyChild !== $root) {
+                    self::inspectNode($bodyChild, $violations);
+                }
             }
         }
 

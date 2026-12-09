@@ -231,19 +231,41 @@ final class DialectSanitizerTest extends TestCase
         $this->assertSame(5, $smilFinding->count);
     }
 
-    public function testCssNeverOutputsRawLessThanAndRejectsCdataMarkers(): void
+    public function testCssNeutralizesStyleClosersPreservesPropertySyntaxAndRejectsCdataMarkers(): void
     {
-        $nestedBreakout = '.a { content: "</sty</sty</style>le>le><img src=x onerror=alert(31)>"; --x: </style><img src=x onerror=alert(34)>; }';
-        $leftoverRange = '@media (width < 768px) { .ohc-a { content: "</sty</sty</style>le>le>"; } }';
+        $nestedBreakout = '.ohc-a { content: "</sty</sty</style>le>le><img src=x onerror=alert(31)>"; --x: </style><img src=x onerror=alert(34)>; }';
+        $leftoverRange = "@property --gradient-angle { syntax: \"<angle>\"; initial-value: 0deg; inherits: false; }\n"
+            . '@media (width < 768px) { .ohc-a { content: "</sty</sty</style>le>le>"; } }';
 
-        $result = $this->sanitizer->sanitize(new DialectPayload('<div class="a">ok</div>', $nestedBreakout, $leftoverRange));
+        $result = $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-a">ok</div>', $nestedBreakout, $leftoverRange));
 
-        $this->assertStringNotContainsString('<', $result->css);
-        $this->assertStringNotContainsString('<', $result->leftoverCss);
+        $this->assertStringNotContainsString('</', $result->css);
+        $this->assertStringNotContainsString('</', $result->leftoverCss);
         $this->assertStringNotContainsString('</style', strtolower($result->css));
         $this->assertStringNotContainsString('</style', strtolower($result->leftoverCss));
-        $this->assertStringContainsString('\\3c ', $result->css);
-        $this->assertStringContainsString('\\3c ', $result->leftoverCss);
+        $this->assertStringContainsString('\\3c /', $result->css);
+        $this->assertStringContainsString('\\3c /', $result->leftoverCss);
+
+        // RC-7: @property syntax "<angle>" and media range "<" survive byte-exact.
+        $this->assertStringContainsString('@property --gradient-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }', $result->leftoverCss);
+        $this->assertStringContainsString('@media (width < 768px)', $result->leftoverCss);
+
+        // Clean @property alone emits zero findings.
+        $propOnly = $this->sanitizer->sanitize(new DialectPayload(
+            '<div class="ohc-a">ok</div>',
+            '',
+            '@property --gradient-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }'
+        ));
+        $this->assertSame('@property --gradient-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }', $propOnly->leftoverCss);
+        $this->assertSame([], $propOnly->findings);
+
+        // Closing </div> inside <style> must also be neutralized so libxml2 cannot break out.
+        $divBreakout = $this->sanitizer->sanitize(new DialectPayload(
+            '<div class="ohc-a">ok</div>',
+            '.ohc-a { content: "</div><img src=x onerror=alert(1)>"; }'
+        ));
+        $this->assertStringNotContainsString('</div>', strtolower($divBreakout->css));
+        $this->assertSame([], VendorReparse::replayAndInspect($divBreakout->html, $divBreakout->css, $divBreakout->leftoverCss)['violations']);
 
         $reparse = VendorReparse::replayAndInspect($result->html, $result->css, $result->leftoverCss);
         $this->assertSame([], $reparse['violations']);
@@ -251,7 +273,7 @@ final class DialectSanitizerTest extends TestCase
 
         // Reject CDATA in dialect CSS.
         try {
-            $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '.a { content: "</sty<![CDATA[le><img src=x onerror=alert(32)>"; }'));
+            $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '.ohc-a { content: "</sty<![CDATA[le><img src=x onerror=alert(32)>"; }'));
             $this->fail('Expected InvalidArgumentException for CDATA in dialect CSS.');
         } catch (InvalidArgumentException $e) {
             $this->assertStringContainsString('CDATA', $e->getMessage());
@@ -259,7 +281,7 @@ final class DialectSanitizerTest extends TestCase
 
         // Reject CDATA closer in leftover CSS.
         try {
-            $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '', '.a { color: red; } ]]>'));
+            $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '', '.ohc-a { color: red; } ]]>'));
             $this->fail('Expected InvalidArgumentException for ]]> in leftover CSS.');
         } catch (InvalidArgumentException $e) {
             $this->assertStringContainsString('CDATA', $e->getMessage());
@@ -267,11 +289,169 @@ final class DialectSanitizerTest extends TestCase
 
         // Reject comment-split ]/*c*/]> that reassembles into ]]> after comment stripping.
         try {
-            $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '.a { --x: ]/*c*/]>; }'));
+            $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '.ohc-a { --x: ]/*c*/]>; }'));
             $this->fail('Expected InvalidArgumentException for comment-split ]]>.');
         } catch (InvalidArgumentException $e) {
             $this->assertStringContainsString('CDATA', $e->getMessage());
         }
+    }
+
+    public function testSafeSvgDataUrisAllowedOnlyInCssImagePropertiesAndHostileVariantsRejected(): void
+    {
+        $noiseSvg = "data:image/svg+xml,%3Csvg viewBox='0 0 512 512' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75'/%3E%3C/filter%3E%3Crect width='512' height='512' filter='url(%23n)' opacity='0.08'/%3E%3C/svg%3E";
+        $rawUtf8Svg = "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'><rect width='4' height='4'/></svg>";
+        $safeB64Svg = 'data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10H0z"/></svg>');
+        $safeFragUseSvg = 'data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><circle id="c" r="4"/></defs><use xlink:href="#c"/></svg>');
+
+        $css = ".ohc-bg { background: url(\"{$noiseSvg}\"); }\n"
+            . ".ohc-bgi { background-image: url(\"{$rawUtf8Svg}\"); }\n"
+            . ".ohc-mask { mask: url(\"{$safeB64Svg}\"); mask-image: url(\"{$safeFragUseSvg}\"); }\n"
+            . ".ohc-list { list-style-image: url(\"{$safeB64Svg}\"); }\n"
+            . ".ohc-border { border-image: url(\"{$safeB64Svg}\") 10 round; }\n"
+            . ".ohc-content::before { content: url(\"{$safeB64Svg}\"); }\n"
+            . ".ohc-cursor { cursor: url(\"{$safeB64Svg}\"), pointer; }\n"
+            // Non-image properties MUST STILL reject data:image/svg+xml!
+            . ".ohc-var { --my-icon: url(\"{$safeB64Svg}\"); opacity: 1; }\n"
+            . ".ohc-fill { fill: url(\"{$safeB64Svg}\"); opacity: 1; }\n"
+            . "@font-face { font-family: Bad; src: url(\"{$safeB64Svg}\"); }\n";
+
+        $html = '<div class="ohc-bg">'
+            . '<img src="' . htmlspecialchars($safeB64Svg, ENT_QUOTES) . '" alt="blocked-in-html">'
+            . '<a href="' . htmlspecialchars($safeB64Svg, ENT_QUOTES) . '">blocked-href</a>'
+            . '<svg viewBox="0 0 10 10"><rect style="background-image: url(' . htmlspecialchars($safeB64Svg, ENT_QUOTES) . ')" width="5" height="5"></rect></svg>'
+            . '</div>';
+
+        $res = $this->sanitizer->sanitize(new DialectPayload($html, $css));
+
+        // Allowed CSS image properties keep their safe SVG data URIs.
+        $this->assertStringContainsString('ohc-bg { background: url("data:image/svg+xml,', $res->css);
+        $this->assertStringContainsString('ohc-bgi { background-image: url("data:image/svg+xml;utf8,', $res->css);
+        $this->assertStringContainsString('ohc-mask { mask: url("data:image/svg+xml;base64,', $res->css);
+        $this->assertStringContainsString('mask-image: url("data:image/svg+xml;base64,', $res->css);
+        $this->assertStringContainsString('ohc-list { list-style-image: url("data:image/svg+xml;base64,', $res->css);
+        $this->assertStringContainsString('ohc-border { border-image: url("data:image/svg+xml;base64,', $res->css);
+        $this->assertStringContainsString('ohc-content::before { content: url("data:image/svg+xml;base64,', $res->css);
+        $this->assertStringContainsString('ohc-cursor { cursor: url("data:image/svg+xml;base64,', $res->css);
+
+        // Non-image CSS properties and @font-face reject SVG data URIs.
+        $this->assertStringContainsString('.ohc-var { opacity: 1; }', $res->css);
+        $this->assertStringNotContainsString('--my-icon', $res->css);
+        $this->assertStringContainsString('.ohc-fill { opacity: 1; }', $res->css);
+        $this->assertStringNotContainsString('fill:', $res->css);
+        $this->assertStringNotContainsString('src:', $res->leftoverCss);
+        $this->assertStringNotContainsString('data:image/svg+xml', $res->leftoverCss);
+
+        // HTML attributes & SVG inline style STILL reject SVG data URIs.
+        $this->assertStringNotContainsString('data:image/svg+xml', $res->html);
+
+        // VendorReparse passes cleanly with zero violations.
+        $this->assertSame([], VendorReparse::replayAndInspect($res->html, $res->css, $res->leftoverCss)['violations']);
+    }
+
+    #[DataProvider('hostileSvgDataUriProvider')]
+    public function testRejectsHostileSvgDataUrisInCssImageProperties(string $svgDataUri): void
+    {
+        $css = '.ohc-hostile { background-image: url("' . str_replace('"', '\\"', $svgDataUri) . '"); color: red; }';
+        $res = $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-hostile">x</div>', $css));
+
+        $this->assertStringContainsString('.ohc-hostile { color: red; }', $res->css);
+        $this->assertStringNotContainsString('background-image', $res->css);
+        $this->assertNotNull($this->findByType($res->findings, 'stripped_unsafe_css'));
+    }
+
+    /**
+     * @return array<string, array{0: string}>
+     */
+    public static function hostileSvgDataUriProvider(): array
+    {
+        return [
+            'script tag utf8' => ['data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'],
+            'script tag mixed case' => ['data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"><ScRiPt>alert(1)</ScRiPt></svg>'],
+            'script tag percent encoded' => ['data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%3E%3Cscript%3Ealert(1)%3C/script%3E%3C/svg%3E'],
+            'script tag base64' => ['data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')],
+            'onload handler utf8' => ['data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"></svg>'],
+            'onload handler mixed case base64' => ['data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg" OnLoAd="alert(1)"><rect/></svg>')],
+            'entity-encoded script' => ['data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg">&#x3c;script&#x3e;alert(1)&#x3c;/script&#x3e;</svg>'],
+            'entity-encoded javascript href' => ['data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"><a href="java&#x09;script:alert(1)"><rect/></a></svg>'],
+            'foreignObject' => ['data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml">hi</div></foreignObject></svg>')],
+            'external href https' => ['data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/track.png"/></svg>')],
+            'external xlink:href https' => ['data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="https://evil.example/sprite.svg#a"/></svg>')],
+            'external css url inside style' => ['data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg"><style>rect{fill:url(https://evil.example/x)}</style><rect/></svg>')],
+            'nested data uri in image href' => ['data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="/></svg>')],
+            'nested data uri in css style' => ['data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg"><rect style="background-image:url(data:image/png;base64,AAAA)"/></svg>')],
+            'doctype entity expansion' => ['data:image/svg+xml;base64,' . base64_encode('<!DOCTYPE svg [<!ENTITY x "a">]><svg xmlns="http://www.w3.org/2000/svg">&x;</svg>')],
+            'xml-stylesheet pi' => ['data:image/svg+xml;base64,' . base64_encode('<?xml-stylesheet type="text/xsl" href="https://evil.example/x.xsl"?><svg xmlns="http://www.w3.org/2000/svg"/>')],
+            'dangerous smil animate href' => ['data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg"><a><set attributeName="href" to="javascript:alert(1)"/></a></svg>')],
+            'invalid base64' => ['data:image/svg+xml;base64,!!!not-base64!!!'],
+            'non-svg root element' => ['data:image/svg+xml;base64,' . base64_encode('<html><body>hi</body></html>')],
+        ];
+    }
+
+    public function testEnforcesImportPrefixAcrossHtmlClassesCssSelectorsLeftoverAndKeyframes(): void
+    {
+        // Valid prefixed HTML, dialect CSS, keyframes, and scoped leftover + excepted at-rules pass.
+        $valid = $this->sanitizer->sanitize(new DialectPayload(
+            '<div class="ohc-page-abc"><h1 class="ohc-title-1">Hi</h1></div>',
+            ".ohc-page-abc { display: block; }\n.ohc-title-1 { animation: ohc-kf-fade 1s; }\n@keyframes ohc-kf-fade { from { opacity: 0; } to { opacity: 1; } }",
+            "@import url('https://fonts.googleapis.com/css2?family=Inter');\n"
+            . "@font-face { font-family: 'Inter'; src: url('https://cdn.example.com/i.woff2'); }\n"
+            . "@property --angle { syntax: \"<angle>\"; initial-value: 0deg; inherits: false; }\n"
+            . "@media (min-width: 768px) { .ohc-page-abc h1 { font-size: 40px; } }"
+        ));
+        $this->assertStringContainsString('ohc-title-1', $valid->html);
+        $this->assertStringContainsString('@keyframes ohc-kf-fade', $valid->css);
+        $this->assertStringContainsString('.ohc-page-abc h1 { font-size: 40px; }', $valid->leftoverCss);
+
+        // 1. Unprefixed HTML class rejected with offender listed.
+        try {
+            $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-root"><span class="site-nav">x</span></div>'));
+            $this->fail('Expected rejection for unprefixed HTML class.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('ohc-', $e->getMessage());
+            $this->assertStringContainsString('site-nav', $e->getMessage());
+        }
+
+        // 2. Unprefixed CSS class (including backslash hex escape) rejected.
+        try {
+            $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-root">x</div>', '.site-header { display: none; } .\73 ite-btn { color: red; }'));
+            $this->fail('Expected rejection for unprefixed CSS classes.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('.site-header', $e->getMessage());
+            $this->assertStringContainsString('.site-btn', $e->getMessage());
+        }
+
+        // 3. Unscoped leftover CSS selectors (`body`, `h1`, `:root`, `:not(.ohc-root)`) rejected.
+        try {
+            $this->sanitizer->sanitize(
+                new DialectPayload('<div class="ohc-root">x</div>', '', 'body { margin: 0; } h1 { color: red; } :root { --x: 1; } :not(.ohc-root) { display: none; }')
+            );
+            $this->fail('Expected rejection for unscoped leftover selectors.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('body', $e->getMessage());
+            $this->assertStringContainsString('h1', $e->getMessage());
+            $this->assertStringContainsString(':root', $e->getMessage());
+            $this->assertStringContainsString(':not(.ohc-root)', $e->getMessage());
+        }
+
+        // 4. Unprefixed @keyframes rejected.
+        try {
+            $this->sanitizer->sanitize(
+                new DialectPayload('<div class="ohc-root">x</div>', '@keyframes spin { from { opacity: 0; } to { opacity: 1; } }')
+            );
+            $this->fail('Expected rejection for unprefixed @keyframes.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('@keyframes spin', $e->getMessage());
+        }
+
+        // 5. Custom requiredPrefix accepted and enforced; invalid prefix rejected.
+        $custom = $this->sanitizer->sanitize(
+            new DialectPayload('<div class="site-hero">ok</div>', '.site-hero { color: navy; }'),
+            ['requiredPrefix' => 'site-']
+        );
+        $this->assertStringContainsString('site-hero', $custom->css);
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-a">x</div>'), ['requiredPrefix' => 'nohyphen']);
     }
 
     public function testHtmlFixpointRejectionWhenRoundsAreExhausted(): void
@@ -328,7 +508,10 @@ h1 { font-size: 32px; }
 }
 CSS;
 
-        $result = $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-hero">hi</div>', $dialectCss));
+        $result = $this->sanitizer->sanitize(
+            new DialectPayload('<div class="ohc-hero">hi</div>', $dialectCss),
+            ['requiredPrefix' => null]
+        );
 
         // L4: Custom property with `{a:b}` stays intact in dialect CSS.
         $this->assertStringContainsString('.ohc-hero { display: flex; --x: {a:b}; gap: 16px; }', $result->css);
@@ -410,7 +593,7 @@ CSS;
 
         // 2. Pathological 200k repeated url( and 70k unclosed comments must stay linear.
         $tUrl = microtime(true);
-        $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '.a{b:' . str_repeat('url(', 200000) . '}'));
+        $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '.ohc-a{b:' . str_repeat('url(', 200000) . '}'));
         $this->assertLessThan(1.0, microtime(true) - $tUrl, '200k url( exceeded 1s.');
 
         // 3. Realistic ~2 MiB stylesheet must complete in < 1s and < 64 MB.
@@ -474,11 +657,11 @@ CSS;
     ): void {
         if ($expectRejection) {
             $this->expectException(InvalidArgumentException::class);
-            $this->sanitizer->sanitize(new DialectPayload($html, $css, $leftoverCss));
+            $this->sanitizer->sanitize(new DialectPayload($html, $css, $leftoverCss), ['requiredPrefix' => null]);
             return;
         }
 
-        $result = $this->sanitizer->sanitize(new DialectPayload($html, $css, $leftoverCss));
+        $result = $this->sanitizer->sanitize(new DialectPayload($html, $css, $leftoverCss), ['requiredPrefix' => null]);
 
         // 1. Replay Oxygen 6.2.3 vendor parse_fragment() + inspect entire DOM & styles.
         $oracle = VendorReparse::replayAndInspect($result->html, $result->css, $result->leftoverCss);
@@ -489,7 +672,7 @@ CSS;
         );
 
         // 2. Assert fixpoint stability on sanitised HTML.
-        $secondPass = $this->sanitizer->sanitize(new DialectPayload($result->html, $result->css, $result->leftoverCss));
+        $secondPass = $this->sanitizer->sanitize(new DialectPayload($result->html, $result->css, $result->leftoverCss), ['requiredPrefix' => null]);
         $this->assertSame($result->html, $secondPass->html, 'Sanitised HTML is not a fixpoint.');
     }
 

@@ -324,6 +324,9 @@ final class ImportController
         if (is_string($raw['variablesCollection'] ?? null) && trim($raw['variablesCollection']) !== '') {
             $options['variablesCollection'] = sanitize_text_field($raw['variablesCollection']);
         }
+        if (is_string($raw['prefix'] ?? null) && trim($raw['prefix']) !== '') {
+            $options['prefix'] = sanitize_text_field($raw['prefix']);
+        }
 
         return $options;
     }

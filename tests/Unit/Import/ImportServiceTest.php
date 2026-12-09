@@ -355,7 +355,7 @@ final class ImportServiceTest extends TestCase
         $postId = $this->createExistingPostWithUserSections();
         $originalSelector = [
             'id' => 'sel-existing-btn',
-            'name' => 'btn',
+            'name' => 'ohc-btn',
             'type' => 'class',
             'collection' => 'Default',
             'properties' => ['breakpoint_base' => ['typography' => ['color' => '#0000ff']]],
@@ -367,15 +367,15 @@ final class ImportServiceTest extends TestCase
             'variables' => [],
             'variableCollections' => [],
         ];
-        $this->runtime->overwriteExistingSelectorName = 'btn';
+        $this->runtime->overwriteExistingSelectorName = 'ohc-btn';
 
         $importResult = $this->service->import(
-            new DialectPayload('<div class="btn"><p>Hi</p></div>', '.btn { color: red; }'),
+            new DialectPayload('<div class="ohc-btn"><p>Hi</p></div>', '.ohc-btn { color: red; }'),
             ImportTarget::existingPost($postId)
         );
         $this->assertTrue($importResult->success);
         $this->assertSame(1, $importResult->counts['overwrittenSelectors']);
-        $this->assertContains('overwritten existing selector btn', $importResult->notices);
+        $this->assertContains('overwritten existing selector ohc-btn', $importResult->notices);
         $this->assertSame('#ff0000', $this->runtime->designStore['selectors'][0]['properties']['breakpoint_base']['typography']['color']);
 
         // Undo while unchanged restores the single previous record.
@@ -384,10 +384,10 @@ final class ImportServiceTest extends TestCase
         $this->assertSame(1, $undoResult->counts['restoredSelectors']);
         $this->assertSame($originalSelector, $this->runtime->designStore['selectors'][0]);
 
-        // Re-import overwriting `btn`, then user edits `btn` -> undo MUST keep user's edit and report it.
-        $this->runtime->overwriteExistingSelectorName = 'btn';
+        // Re-import overwriting `ohc-btn`, then user edits `ohc-btn` -> undo MUST keep user's edit and report it.
+        $this->runtime->overwriteExistingSelectorName = 'ohc-btn';
         $import2 = $this->service->import(
-            new DialectPayload('<div class="btn"><p>Hi 2</p></div>', '.btn { color: red; }'),
+            new DialectPayload('<div class="ohc-btn"><p>Hi 2</p></div>', '.ohc-btn { color: red; }'),
             ImportTarget::existingPost($postId)
         );
         $this->assertTrue($import2->success);
@@ -397,7 +397,7 @@ final class ImportServiceTest extends TestCase
         $this->assertTrue($undo2->success);
         $this->assertSame(0, $undo2->counts['restoredSelectors']);
         $this->assertSame(1, $undo2->counts['keptEditedSelectors']);
-        $this->assertContains('kept edited selector btn', $undo2->notices);
+        $this->assertContains('kept edited selector ohc-btn', $undo2->notices);
         $this->assertSame('#00ff00', $this->runtime->designStore['selectors'][0]['properties']['breakpoint_base']['typography']['color']);
     }
 

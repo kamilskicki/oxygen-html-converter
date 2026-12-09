@@ -24,8 +24,12 @@ use InvalidArgumentException;
  *   harmless SMIL animations and SVG `<title>`.
  * - Uses one single-pass streaming {@see CssTokenizer} across all CSS checks
  *   (dialect CSS, leftover CSS, and SVG `style`), capping nesting depth (default 8)
- *   and total rule count (default 50,000), rejecting CDATA markers, and escaping
- *   every `<` in emitted CSS as `\3c `.
+ *   and total rule count (default 50,000), rejecting CDATA markers, and neutralising
+ *   closing-tag sequences (`</`) as `\3c /` so `<style>` elements cannot be closed
+ *   while preserving valid `<` descriptors such as `@property { syntax: "<angle>" }`.
+ * - Enforces import class/keyframe prefix and selector scoping (default `ohc-`),
+ *   rejecting unprefixed HTML/CSS classes, unprefixed `@keyframes`, and unscoped
+ *   CSS selectors with a clear list of offenders.
  *
  * Unified URL Policy (enforced consistently across HTML attributes, CSS `url()`,
  * CSS `@import`, and SVG `style` attributes):
@@ -34,15 +38,24 @@ use InvalidArgumentException;
  *   `#fragment`, `mailto:`, `tel:`, and `data:` strictly for raster images or
  *   fonts (`image/png|jpeg|gif|webp|avif`, `font/*`, `application/font-*`,
  *   never `+xml`/`svg`/`html`).
+ * - `data:image/svg+xml` (UTF-8 or base64) is allowed ONLY inside CSS `url()` of
+ *   image-valued properties (`background`, `background-image`, `mask`, `mask-image`,
+ *   `list-style-image`, `border-image`, `content`, `cursor`, and vendor mask
+ *   equivalents) after decoding and verifying the SVG contains no `<script>`,
+ *   `on*=` handlers, `javascript:`, `<foreignObject>`, nested `data:` URIs, or
+ *   external `href`/`xlink:href` references. It remains rejected in HTML attributes
+ *   and SVG `style` attributes.
  * - `http:` (with host) is allowed ONLY for `href` on HTML `<a>` elements.
  * - Tighter element-specific rules: `<iframe src>` (when `allowIframes` is true)
  *   requires strict `https:`; SVG `<use href|xlink:href>` allows `#fragment` only.
  * - Everything else (including `javascript:`, `vbscript:`, `data:text/html`,
- *   `data:image/svg+xml`, `file:`, `blob:`, entity/control-char obfuscation)
+ *   unsafe `data:image/svg+xml`, `file:`, `blob:`, entity/control-char obfuscation)
  *   is neutralised or stripped.
  */
 final class DialectSanitizer
 {
+    public const DEFAULT_REQUIRED_PREFIX = 'ohc-';
+
     /** @var list<int> */
     public const DEFAULT_ALLOWED_BREAKPOINTS = [1119, 1023, 767, 479];
 
@@ -51,6 +64,31 @@ final class DialectSanitizer
     public const DEFAULT_MAX_CSS_RULES = 50000;
 
     private const MAX_SAMPLE_LENGTH = 120;
+    private const MAX_SVG_DATA_BYTES = 262144;
+    private const MAX_REPORTED_OFFENDERS = 20;
+
+    /** @var array<string, true> */
+    private const SVG_DATA_URL_IMAGE_PROPERTIES = [
+        'background' => true,
+        'background-image' => true,
+        'mask' => true,
+        'mask-image' => true,
+        '-webkit-mask' => true,
+        '-webkit-mask-image' => true,
+        'list-style-image' => true,
+        'border-image' => true,
+        'border-image-source' => true,
+        'content' => true,
+        'cursor' => true,
+    ];
+
+    /** @var array<string, true> */
+    private const SVG_DATA_BANNED_ELEMENTS = [
+        'script' => true, 'foreignobject' => true, 'iframe' => true,
+        'object' => true, 'embed' => true, 'applet' => true,
+        'meta' => true, 'base' => true, 'link' => true,
+        'handler' => true, 'listener' => true,
+    ];
 
     /** @var array<string, true> */
     private const BANNED_ELEMENTS = [
@@ -93,6 +131,9 @@ final class DialectSanitizer
     private int $runMaxDepth = self::DEFAULT_MAX_CSS_NESTING_DEPTH;
     private int $runMaxRules = self::DEFAULT_MAX_CSS_RULES;
     private int $runRuleCount = 0;
+    private ?string $runRequiredPrefix = self::DEFAULT_REQUIRED_PREFIX;
+    /** @var array<string, true> */
+    private array $prefixOffenders = [];
 
     /**
      * @param array<int, int>|null $allowedBreakpointMaxWidths
@@ -110,13 +151,15 @@ final class DialectSanitizer
     /**
      * Sanitise a DialectPayload (HTML fragment, dialect CSS, and leftover CSS).
      *
-     * @param array<string, mixed> $options allowIframes, allowedBreakpoints, maxCssNestingDepth, maxCssRules, maxFixpointRounds.
+     * @param array<string, mixed> $options allowIframes, allowedBreakpoints, maxCssNestingDepth,
+     *                                      maxCssRules, maxFixpointRounds, requiredPrefix (string|null, default 'ohc-').
      *
-     * @throws InvalidArgumentException When HTML fails fixpoint convergence or CSS violates limits.
+     * @throws InvalidArgumentException When HTML fails fixpoint convergence, prefix/scoping rules fail, or CSS violates limits.
      */
     public function sanitize(DialectPayload $payload, array $options = []): SanitizerResult
     {
         $this->findings = [];
+        $this->prefixOffenders = [];
         $this->runBreakpoints = isset($options['allowedBreakpoints']) && is_array($options['allowedBreakpoints'])
             ? $this->normalizeBreakpoints($options['allowedBreakpoints'])
             : $this->allowedBreakpoints;
@@ -127,6 +170,7 @@ final class DialectSanitizer
             ? $options['maxCssRules']
             : $this->maxCssRules;
         $this->runRuleCount = 0;
+        $this->runRequiredPrefix = $this->resolveRequiredPrefix($options);
 
         $allowIframes = !empty($options['allowIframes']);
         $maxRounds = is_int($options['maxFixpointRounds'] ?? null) && $options['maxFixpointRounds'] > 0
@@ -135,8 +179,16 @@ final class DialectSanitizer
 
         try {
             $sanitizedHtml = $this->sanitizeHtmlToFixpoint($payload->html, $allowIframes, $maxRounds);
+            if ($this->runRequiredPrefix !== null && $sanitizedHtml !== '') {
+                $this->collectHtmlClassPrefixOffenders($sanitizedHtml, $this->runRequiredPrefix);
+            }
+
             [$dialectRules, $movedImports, $movedOther] = $this->sanitizeCssInput($payload->css, true);
             [, $leftoverImports, $leftoverOther] = $this->sanitizeCssInput($payload->leftoverCss, false);
+
+            if ($this->runRequiredPrefix !== null && $this->prefixOffenders !== []) {
+                $this->throwPrefixViolation($this->runRequiredPrefix);
+            }
 
             $sanitizedDialectCss = $this->finalizeCssOutput(implode("\n", $dialectRules));
             $sanitizedLeftoverCss = $this->finalizeCssOutput(
@@ -146,8 +198,112 @@ final class DialectSanitizer
             return new SanitizerResult($sanitizedHtml, $sanitizedDialectCss, $sanitizedLeftoverCss, $this->buildFindings());
         } finally {
             $this->findings = [];
+            $this->prefixOffenders = [];
             $this->runRuleCount = 0;
+            $this->runRequiredPrefix = self::DEFAULT_REQUIRED_PREFIX;
         }
+    }
+
+    public static function isValidImportPrefix(string $prefix): bool
+    {
+        return preg_match('/^[A-Za-z][A-Za-z0-9_-]{0,30}-$/', $prefix) === 1;
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function resolveRequiredPrefix(array $options): ?string
+    {
+        if (!array_key_exists('requiredPrefix', $options)) {
+            return self::DEFAULT_REQUIRED_PREFIX;
+        }
+        if ($options['requiredPrefix'] === null) {
+            return null;
+        }
+        if (!is_string($options['requiredPrefix'])) {
+            throw new InvalidArgumentException(
+                esc_html__('Class prefix must be a non-empty string ending with a hyphen (for example "ohc-").', 'oxygen-html-converter')
+            );
+        }
+        $prefix = trim($options['requiredPrefix']);
+        if (!self::isValidImportPrefix($prefix)) {
+            throw new InvalidArgumentException(
+                esc_html(
+                    sprintf(
+                        /* translators: %s: invalid class prefix string. */
+                        __('Invalid import class prefix "%s". Prefix must start with a letter and end with a hyphen (for example "ohc-").', 'oxygen-html-converter'),
+                        $prefix
+                    )
+                )
+            );
+        }
+
+        return $prefix;
+    }
+
+    private function collectHtmlClassPrefixOffenders(string $html, string $prefix): void
+    {
+        if (!str_contains(strtolower($html), 'class')) {
+            return;
+        }
+
+        $doc = new DOMDocument('1.0', 'UTF-8');
+        $doc->substituteEntities = false;
+        $doc->preserveWhiteSpace = true;
+        $doc->formatOutput = false;
+
+        $prev = libxml_use_internal_errors(true);
+        try {
+            $doc->loadHTML(
+                '<?xml encoding="UTF-8"?><!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>' . $html . '</body></html>',
+                LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING
+            );
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($prev);
+        }
+
+        $body = $doc->getElementsByTagName('body')->item(0);
+        if (!$body instanceof DOMElement) {
+            return;
+        }
+
+        foreach ($body->getElementsByTagName('*') as $el) {
+            if (!$el->hasAttribute('class')) {
+                continue;
+            }
+            $rawClass = trim($el->getAttribute('class'));
+            if ($rawClass === '') {
+                continue;
+            }
+            foreach (preg_split('/\s+/', $rawClass) ?: [] as $cls) {
+                if ($cls !== '' && !str_starts_with($cls, $prefix)) {
+                    $this->prefixOffenders['HTML class "' . $cls . '"'] = true;
+                }
+            }
+        }
+    }
+
+    private function throwPrefixViolation(string $prefix): never
+    {
+        $offenders = array_keys($this->prefixOffenders);
+        $total = count($offenders);
+        $shown = array_slice($offenders, 0, self::MAX_REPORTED_OFFENDERS);
+        $list = implode(', ', $shown);
+        if ($total > self::MAX_REPORTED_OFFENDERS) {
+            $list .= sprintf(' (+%d more)', $total - self::MAX_REPORTED_OFFENDERS);
+        }
+
+        throw new InvalidArgumentException(
+            esc_html(
+                sprintf(
+                    /* translators: 1: required class prefix, 2: list of offending classes or selectors. */
+                    __('Import rejected: all HTML classes, CSS classes, keyframes, and CSS selectors must be scoped to prefix "%1$s". Offenders: %2$s', 'oxygen-html-converter'),
+                    $prefix,
+                    $list
+                )
+            )
+        );
     }
 
     /**
@@ -491,7 +647,7 @@ final class DialectSanitizer
         return [implode(', ', $kept), $removed, $firstBad];
     }
 
-    private function isAllowedUrl(string $rawUrl, bool $allowHttp): bool
+    private function isAllowedUrl(string $rawUrl, bool $allowHttp, bool $allowSafeSvgDataUrl = false): bool
     {
         $decoded = $this->decodeHtmlEntitiesDeep($rawUrl);
         $trimmed = trim($decoded);
@@ -520,7 +676,8 @@ final class DialectSanitizer
                 'https' => $this->hasSchemeWithHost($trimmed, 'https'),
                 'http' => $allowHttp && $this->hasSchemeWithHost($trimmed, 'http'),
                 'mailto', 'tel' => str_starts_with(strtolower($trimmed), $m[1] . ':'),
-                'data' => $this->isAllowedDataUrl($lowerCompact),
+                'data' => $this->isAllowedDataUrl($lowerCompact)
+                    || ($allowSafeSvgDataUrl && $this->isAllowedSvgDataUrl($trimmed)),
                 default => false,
             };
         }
@@ -549,6 +706,245 @@ final class DialectSanitizer
         }
         return preg_match('/^(?:font\/|application\/font-)[a-z0-9._-]+$/', $mime) === 1
             && !str_contains($mime, 'svg') && !str_contains($mime, 'xml') && !str_contains($mime, 'html');
+    }
+
+    /**
+     * Validate a `data:image/svg+xml` URI strictly for CSS image-valued properties.
+     * Supports UTF-8 (percent-encoded or raw) and base64 payloads; rejects scripts,
+     * `on*=` handlers, `javascript:`, `<foreignObject>`, nested `data:` URIs, DTD/CDATA,
+     * and any external `href`/`xlink:href`/CSS `url()` references.
+     */
+    private function isAllowedSvgDataUrl(string $trimmedDataUrl): bool
+    {
+        if (!str_starts_with(strtolower($trimmedDataUrl), 'data:')) {
+            return false;
+        }
+        $comma = strpos($trimmedDataUrl, ',');
+        if ($comma === false) {
+            return false;
+        }
+
+        $header = substr($trimmedDataUrl, 5, $comma - 5);
+        $payload = substr($trimmedDataUrl, $comma + 1);
+        $parts = array_map(static fn (string $p): string => strtolower(trim($p)), explode(';', $header));
+        if ($parts[0] !== 'image/svg+xml') {
+            return false;
+        }
+
+        $isBase64 = false;
+        $extra = array_slice($parts, 1);
+        $extraCount = count($extra);
+        foreach ($extra as $idx => $param) {
+            if ($param === '') {
+                return false;
+            }
+            if ($param === 'base64') {
+                if ($idx !== $extraCount - 1) {
+                    return false;
+                }
+                $isBase64 = true;
+                continue;
+            }
+            if (!in_array($param, ['utf8', 'utf-8', 'charset=utf-8', 'charset=utf8'], true)) {
+                return false;
+            }
+        }
+
+        if ($isBase64) {
+            $urlDecoded = rawurldecode($payload);
+            $cleanB64 = preg_replace('/[ \t\r\n]+/', '', $urlDecoded);
+            if (!is_string($cleanB64) || $cleanB64 === '') {
+                return false;
+            }
+            $svg = base64_decode($cleanB64, true);
+            if (!is_string($svg) || trim($svg) === '') {
+                return false;
+            }
+        } else {
+            $svg = rawurldecode($payload);
+            if (trim($svg) === '') {
+                return false;
+            }
+        }
+
+        if (strlen($svg) > self::MAX_SVG_DATA_BYTES) {
+            return false;
+        }
+        if (preg_match('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', $svg) === 1) {
+            return false;
+        }
+        if (preg_match('/<!\s*(?:DOCTYPE|ENTITY|\[CDATA\[)/i', $svg) === 1) {
+            return false;
+        }
+
+        $withoutXmlDecl = preg_replace(
+            '/\A\s*<\?xml\s+version\s*=\s*(?:"1\.[01]"|\'1\.[01]\')(?:\s+encoding\s*=\s*(?:"[^"<>]*"|\'[^\'<>]*\'))?(?:\s+standalone\s*=\s*(?:"(?:yes|no)"|\'(?:yes|no)\'))?\s*\?>/i',
+            '',
+            $svg,
+            1
+        );
+        if (!is_string($withoutXmlDecl) || str_contains($withoutXmlDecl, '<?')) {
+            return false;
+        }
+
+        $entityDecoded = $this->decodeHtmlEntitiesDeep($svg);
+        foreach ([$svg, $entityDecoded] as $candidate) {
+            if (preg_match('/<\s*(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|applet|handler|listener)\b/i', $candidate) === 1) {
+                return false;
+            }
+            if (preg_match('/(?:^|[\s\/"\'>])(?:[a-z0-9_-]+:)?on[a-z0-9_-]+\s*=/i', $candidate) === 1) {
+                return false;
+            }
+            $compact = preg_replace('/[\x00-\x20\x7F]+/', '', $candidate);
+            if (!is_string($compact) || preg_match('/(?:javascript|vbscript|livescript|mocha|data):/i', $compact) === 1) {
+                return false;
+            }
+        }
+
+        $doc = new DOMDocument('1.0', 'UTF-8');
+        $doc->substituteEntities = false;
+        $doc->resolveExternals = false;
+
+        $prev = libxml_use_internal_errors(true);
+        try {
+            $loaded = $doc->loadXML($svg, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($prev);
+        }
+
+        if (!$loaded || !$doc->documentElement instanceof DOMElement) {
+            return false;
+        }
+
+        $rootLocal = strtolower($doc->documentElement->localName ?: $doc->documentElement->nodeName);
+        if ($rootLocal !== 'svg') {
+            return false;
+        }
+
+        return $this->isSafeSvgDataNode($doc->documentElement);
+    }
+
+    private function isSafeSvgDataNode(DOMNode $node): bool
+    {
+        if ($node->nodeType === XML_TEXT_NODE || $node->nodeType === XML_COMMENT_NODE) {
+            return true;
+        }
+        if (!$node instanceof DOMElement) {
+            return false;
+        }
+
+        $lowerName = strtolower($node->nodeName);
+        $localName = strtolower($node->localName ?: $lowerName);
+        if (str_contains($localName, ':')) {
+            $localName = substr($localName, (int) strrpos($localName, ':') + 1);
+        }
+
+        if (isset(self::SVG_DATA_BANNED_ELEMENTS[$localName]) || isset(self::SVG_DATA_BANNED_ELEMENTS[$lowerName])) {
+            return false;
+        }
+        if ($localName === 'style' && !$this->isSafeSvgDataCss($node->textContent)) {
+            return false;
+        }
+        if (isset(self::SVG_SMIL_ELEMENTS[$localName]) && $this->isDangerousSvgSmil($node)) {
+            return false;
+        }
+
+        if ($node->hasAttributes()) {
+            foreach ($node->attributes as $attr) {
+                $rawName = strtolower($attr->nodeName);
+                $attrLocal = str_contains($rawName, ':') ? substr($rawName, (int) strrpos($rawName, ':') + 1) : $rawName;
+                $val = $attr->value;
+
+                if (str_starts_with($rawName, 'on') || str_starts_with($attrLocal, 'on')) {
+                    return false;
+                }
+
+                $decodedVal = $this->decodeHtmlEntitiesDeep($val);
+                $compactVal = preg_replace('/[\x00-\x20\x7F]+/', '', $decodedVal);
+                if (!is_string($compactVal) || preg_match('/(?:javascript|vbscript|livescript|mocha|data):/i', $compactVal) === 1) {
+                    return false;
+                }
+
+                if (
+                    $rawName === 'href'
+                    || $rawName === 'xlink:href'
+                    || $attrLocal === 'href'
+                    || $rawName === 'src'
+                    || $attrLocal === 'src'
+                    || $rawName === 'xml:base'
+                    || $rawName === 'action'
+                    || $rawName === 'formaction'
+                ) {
+                    if (!$this->isSvgFragmentReference($val)) {
+                        return false;
+                    }
+                } elseif ($rawName === 'style') {
+                    if (!$this->isSafeSvgDataCss($val)) {
+                        return false;
+                    }
+                } elseif (stripos($decodedVal, 'url(') !== false) {
+                    if (!$this->isSafeSvgDataCss($val)) {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        foreach ($node->childNodes as $child) {
+            if (!$this->isSafeSvgDataNode($child)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function isSafeSvgDataCss(string $css): bool
+    {
+        if (stripos($css, '<![CDATA[') !== false || str_contains($css, ']]>')) {
+            return false;
+        }
+        $tokens = CssTokenizer::tokenizeAll(str_replace("\0", '', $css));
+        for ($i = 0, $count = count($tokens); $i < $count; $i++) {
+            $tok = $tokens[$i];
+            $type = $tok['type'];
+            if ($type === CssTokenizer::T_BAD_URL || $type === CssTokenizer::T_BAD_STRING) {
+                return false;
+            }
+            if ($type === CssTokenizer::T_AT && $tok['value'] === 'import') {
+                return false;
+            }
+            if ($type === CssTokenizer::T_URL) {
+                if (!$this->isSvgFragmentReference($tok['value'])) {
+                    return false;
+                }
+            } elseif ($type === CssTokenizer::T_FUNCTION) {
+                if ($tok['value'] === 'expression') {
+                    return false;
+                }
+                if ($tok['value'] === 'url') {
+                    $url = $this->extractFunctionUrlArg($tokens, $i);
+                    if ($url === null || !$this->isSvgFragmentReference($url)) {
+                        return false;
+                    }
+                }
+            } elseif ($type === CssTokenizer::T_IDENT) {
+                $lower = strtolower($tok['value']);
+                $next = $this->nextNonWsToken($tokens, $i + 1);
+                if (($lower === 'expression' || $lower === 'url') && ($next['type'] ?? null) === CssTokenizer::T_LPAREN) {
+                    return false;
+                }
+                if (($lower === 'behavior' || $lower === '-moz-binding') && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
+                    return false;
+                }
+                if (($lower === 'javascript' || $lower === 'vbscript' || $lower === 'data') && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private function isStrictHttpsUrl(string $rawUrl): bool
@@ -658,7 +1054,7 @@ final class DialectSanitizer
                 $this->recordFinding('stripped_malformed_css', '}');
                 continue;
             }
-            $this->parseStatement($tokenizer, $isDialect, 0, $dialectOut, $importsOut, $leftoverOut);
+            $this->parseStatement($tokenizer, $isDialect, 0, $dialectOut, $importsOut, $leftoverOut, false);
         }
 
         return [$dialectOut, $importsOut, $leftoverOut];
@@ -669,15 +1065,22 @@ final class DialectSanitizer
      * @param list<string> $importsOut
      * @param list<string> $leftoverOut
      */
-    private function parseStatement(CssTokenizer $tokenizer, bool $isDialect, int $depth, array &$dialectOut, array &$importsOut, array &$leftoverOut): void
-    {
+    private function parseStatement(
+        CssTokenizer $tokenizer,
+        bool $isDialect,
+        int $depth,
+        array &$dialectOut,
+        array &$importsOut,
+        array &$leftoverOut,
+        bool $insideScopedRule = false
+    ): void {
         $this->incrementRuleCount();
         $first = $tokenizer->peek();
         if ($first === null) {
             return;
         }
         if ($first['type'] === CssTokenizer::T_AT) {
-            $this->parseAtRule($tokenizer, $isDialect, $depth, $dialectOut, $importsOut, $leftoverOut);
+            $this->parseAtRule($tokenizer, $isDialect, $depth, $dialectOut, $importsOut, $leftoverOut, $insideScopedRule);
             return;
         }
 
@@ -686,7 +1089,7 @@ final class DialectSanitizer
             if ($delim === CssTokenizer::T_SEMI) {
                 $tokenizer->next();
             }
-            $raw = trim(implode('', array_column($selectorTokens, 'raw')));
+            $raw = trim($this->joinTokenField($selectorTokens, 'raw'));
             if ($raw !== '') {
                 $this->recordFinding('stripped_malformed_css', $raw);
             }
@@ -694,9 +1097,12 @@ final class DialectSanitizer
         }
 
         $tokenizer->next();
-        $selectorText = trim(implode('', array_column($selectorTokens, 'raw')));
+        $selectorText = trim($this->joinTokenField($selectorTokens, 'raw'));
         $selectorUnsafe = $selectorText === '' || $this->isUnsafeSelectorTokens($selectorTokens);
-        [$items, $hasNested, $hadDecls, $keptDecls, $hasExtUrl] = $this->parseRuleBody($tokenizer, $depth);
+        if (!$selectorUnsafe && $this->runRequiredPrefix !== null) {
+            $this->validateSelectorListPrefix($selectorTokens, $this->runRequiredPrefix, $insideScopedRule);
+        }
+        [$items, $hasNested, $hadDecls, $keptDecls, $hasExtUrl] = $this->parseRuleBody($tokenizer, $depth, true);
 
         if ($selectorUnsafe) {
             if ($selectorText !== '') {
@@ -730,15 +1136,22 @@ final class DialectSanitizer
      * @param list<string> $importsOut
      * @param list<string> $leftoverOut
      */
-    private function parseAtRule(CssTokenizer $tokenizer, bool $isDialect, int $depth, array &$dialectOut, array &$importsOut, array &$leftoverOut): void
-    {
+    private function parseAtRule(
+        CssTokenizer $tokenizer,
+        bool $isDialect,
+        int $depth,
+        array &$dialectOut,
+        array &$importsOut,
+        array &$leftoverOut,
+        bool $insideScopedRule = false
+    ): void {
         $atToken = $tokenizer->next();
         if ($atToken === null) {
             return;
         }
         $atName = $atToken['value'];
         [$preludeTokens, $delim] = $this->readPreludeTokens($tokenizer);
-        $preludeText = trim(implode('', array_column($preludeTokens, 'raw')));
+        $preludeText = trim($this->joinTokenField($preludeTokens, 'raw'));
         $label = '@' . $atName . ($preludeText !== '' ? ' ' . $preludeText : '');
 
         if ($delim !== CssTokenizer::T_LBRACE) {
@@ -780,6 +1193,12 @@ final class DialectSanitizer
                 }
                 return;
             }
+            if ($this->runRequiredPrefix !== null) {
+                $kfName = $this->extractKeyframeNameFromTokens($preludeTokens);
+                if ($kfName === '' || !str_starts_with($kfName, $this->runRequiredPrefix)) {
+                    $this->prefixOffenders['@keyframes ' . ($kfName !== '' ? $kfName : $preludeText)] = true;
+                }
+            }
             $blockCss = $label . " {\n" . implode("\n", $steps) . "\n}";
             if ($isDialect && $depth === 0 && ($atName === 'keyframes' || $atName === '-webkit-keyframes')) {
                 $dialectOut[] = $blockCss;
@@ -793,7 +1212,7 @@ final class DialectSanitizer
         }
 
         if (isset(self::DECLARATION_AT_RULES[$atName])) {
-            [$items, , , $keptDecls] = $this->parseRuleBody($tokenizer, $depth + 1);
+            [$items, , , $keptDecls] = $this->parseRuleBody($tokenizer, $depth + 1, false);
             if ($headerUnsafe) {
                 $this->recordFinding('stripped_unsafe_css', $label);
                 return;
@@ -820,7 +1239,7 @@ final class DialectSanitizer
             if ($this->consumeTrivia($tokenizer)) {
                 continue;
             }
-            $this->parseStatement($tokenizer, $matchedBp !== null, $depth + 1, $innerDialect, $innerImports, $innerLeftover);
+            $this->parseStatement($tokenizer, $matchedBp !== null, $depth + 1, $innerDialect, $innerImports, $innerLeftover, $insideScopedRule);
         }
 
         if ($headerUnsafe) {
@@ -848,7 +1267,7 @@ final class DialectSanitizer
     /**
      * @return array{0: list<string>, 1: bool, 2: bool, 3: int, 4: bool}
      */
-    private function parseRuleBody(CssTokenizer $tokenizer, int $depth): array
+    private function parseRuleBody(CssTokenizer $tokenizer, int $depth, bool $insideScopedRule = false): array
     {
         $items = [];
         $hasNested = false;
@@ -869,7 +1288,7 @@ final class DialectSanitizer
                 $uD = [];
                 $uI = [];
                 $nestedOut = [];
-                $this->parseStatement($tokenizer, false, $depth, $uD, $uI, $nestedOut);
+                $this->parseStatement($tokenizer, false, $depth, $uD, $uI, $nestedOut, $insideScopedRule);
                 array_push($items, ...$nestedOut);
                 continue;
             }
@@ -887,7 +1306,7 @@ final class DialectSanitizer
                     $valTokens = $this->readCustomPropertyValue($tokenizer, $depth);
                     $hadDecls = true;
                     $propName = trim($propToken['raw']);
-                    $valText = trim(implode('', array_column($valTokens, 'raw')));
+                    $valText = trim($this->joinTokenField($valTokens, 'raw'));
                     if ($this->tokensContainUnsafeCss($valTokens, true)) {
                         $this->recordFinding('stripped_unsafe_css', $propName . ': ' . $valText);
                         continue;
@@ -903,7 +1322,7 @@ final class DialectSanitizer
             }
 
             [$stmtTokens, $delim] = $this->readPreludeTokens($tokenizer);
-            $allTokens = array_merge($prefix, $stmtTokens);
+            $allTokens = $prefix === [] ? $stmtTokens : array_merge($prefix, $stmtTokens);
 
             if ($delim === CssTokenizer::T_LBRACE) {
                 $tokenizer->next();
@@ -911,9 +1330,12 @@ final class DialectSanitizer
                 $this->incrementRuleCount();
                 $this->assertNestingDepth($depth + 1);
 
-                $nestedSel = trim(implode('', array_column($allTokens, 'raw')));
+                $nestedSel = trim($this->joinTokenField($allTokens, 'raw'));
                 $nestedUnsafe = $nestedSel === '' || $this->isUnsafeSelectorTokens($allTokens);
-                [$nItems, $nNested, $nHad, $nKept, $nExt] = $this->parseRuleBody($tokenizer, $depth + 1);
+                if (!$nestedUnsafe && $this->runRequiredPrefix !== null) {
+                    $this->validateSelectorListPrefix($allTokens, $this->runRequiredPrefix, $insideScopedRule);
+                }
+                [$nItems, $nNested, $nHad, $nKept, $nExt] = $this->parseRuleBody($tokenizer, $depth + 1, $insideScopedRule);
 
                 if ($nestedUnsafe) {
                     if ($nestedSel !== '') {
@@ -968,8 +1390,8 @@ final class DialectSanitizer
                 continue;
             }
             $tokenizer->next();
-            $stepSelector = trim(implode('', array_column($stepTokens, 'raw')));
-            [$items, $hasNested, $hadDecls, $keptDecls] = $this->parseRuleBody($tokenizer, $depth);
+            $stepSelector = trim($this->joinTokenField($stepTokens, 'raw'));
+            [$items, $hasNested, $hadDecls, $keptDecls] = $this->parseRuleBody($tokenizer, $depth, true);
 
             if ($hasNested || !$this->isValidKeyframeSelector($stepSelector)) {
                 $this->recordFinding('stripped_malformed_css', $stepSelector);
@@ -1102,22 +1524,41 @@ final class DialectSanitizer
             return null;
         }
 
-        $propTokens = array_slice($tokens, 0, $colonIdx);
-        $valTokens = array_slice($tokens, $colonIdx + 1);
-        $propRaw = trim(implode('', array_column($propTokens, 'raw')));
+        $propRaw = '';
+        $propDecoded = '';
+        $propUnsafe = false;
+        if ($colonIdx === 1 && $tokens[0]['type'] === CssTokenizer::T_IDENT) {
+            $propRaw = $tokens[0]['raw'];
+            $propDecoded = strtolower($tokens[0]['value']);
+        } else {
+            $propTokens = array_slice($tokens, 0, $colonIdx);
+            $propRaw = trim($this->joinTokenField($propTokens, 'raw'));
+            if ($propRaw === '') {
+                return null;
+            }
+            $propDecoded = strtolower(trim($this->joinTokenField($propTokens, 'value')));
+            $propUnsafe = $this->tokensContainUnsafeCss($propTokens, false);
+        }
         if ($propRaw === '') {
             return null;
         }
 
         $hadDecls = true;
-        $propDecoded = strtolower(trim(implode('', array_column($propTokens, 'value'))));
-        $valRaw = trim(implode('', array_column($valTokens, 'raw')));
+        $valTokens = array_slice($tokens, $colonIdx + 1);
+        $valRaw = trim($this->joinTokenField($valTokens, 'raw'));
+        $allowSafeSvgDataUrl = isset(self::SVG_DATA_URL_IMAGE_PROPERTIES[$propDecoded]);
+        $valHasExtUrl = false;
 
-        if ($propDecoded === 'behavior' || $propDecoded === '-moz-binding' || $this->tokensContainUnsafeCss($propTokens, false) || $this->tokensContainUnsafeCss($valTokens, true)) {
+        if (
+            $propDecoded === 'behavior'
+            || $propDecoded === '-moz-binding'
+            || $propUnsafe
+            || $this->tokensContainUnsafeCss($valTokens, true, $allowSafeSvgDataUrl, $valHasExtUrl)
+        ) {
             $this->recordFinding('stripped_unsafe_css', $propRaw . ': ' . $valRaw);
             return null;
         }
-        if ($this->tokensContainExternalUrl($valTokens)) {
+        if ($valHasExtUrl) {
             $hasExtUrl = true;
         }
         return $propRaw . ': ' . $valRaw . ';';
@@ -1126,8 +1567,12 @@ final class DialectSanitizer
     /**
      * @param list<array{type: string, raw: string, value: string}> $tokens
      */
-    private function tokensContainUnsafeCss(array $tokens, bool $isDeclValue): bool
-    {
+    private function tokensContainUnsafeCss(
+        array $tokens,
+        bool $isDeclValue,
+        bool $allowSafeSvgDataUrl = false,
+        ?bool &$hasExternalUrl = null
+    ): bool {
         for ($i = 0, $count = count($tokens); $i < $count; $i++) {
             $tok = $tokens[$i];
             $type = $tok['type'];
@@ -1135,8 +1580,11 @@ final class DialectSanitizer
                 return true;
             }
             if ($type === CssTokenizer::T_URL) {
-                if (str_contains($tok['value'], '/*') || !$this->isAllowedUrl($tok['value'], false)) {
+                if (str_contains($tok['value'], '/*') || !$this->isAllowedUrl($tok['value'], false, $allowSafeSvgDataUrl)) {
                     return true;
+                }
+                if ($hasExternalUrl !== null && !$hasExternalUrl && $this->isExternalOriginUrl($tok['value'])) {
+                    $hasExternalUrl = true;
                 }
             } elseif ($type === CssTokenizer::T_FUNCTION) {
                 if ($tok['value'] === 'expression') {
@@ -1144,8 +1592,11 @@ final class DialectSanitizer
                 }
                 if ($tok['value'] === 'url') {
                     $url = $this->extractFunctionUrlArg($tokens, $i);
-                    if ($url === null || str_contains($url, '/*') || !$this->isAllowedUrl($url, false)) {
+                    if ($url === null || str_contains($url, '/*') || !$this->isAllowedUrl($url, false, $allowSafeSvgDataUrl)) {
                         return true;
+                    }
+                    if ($hasExternalUrl !== null && !$hasExternalUrl && $this->isExternalOriginUrl($url)) {
+                        $hasExternalUrl = true;
                     }
                 }
             } elseif ($type === CssTokenizer::T_IDENT) {
@@ -1327,11 +1778,119 @@ final class DialectSanitizer
         if (stripos($css, '<![CDATA[') !== false || str_contains($css, ']]>')) {
             throw new InvalidArgumentException(esc_html__('CSS output contained forbidden CDATA markers.', 'oxygen-html-converter'));
         }
-        if (str_contains($css, '<')) {
-            $this->recordFinding('escaped_css_lt', '<', substr_count($css, '<'));
-            $css = str_replace('<', '\\3c ', $css);
+        if (str_contains($css, '</')) {
+            $this->recordFinding('escaped_css_style_close', '</', substr_count($css, '</'));
+            $css = str_replace('</', '\\3c /', $css);
         }
         return $css;
+    }
+
+    /**
+     * Validate that every class in a CSS selector list starts with `$prefix`, and
+     * that every top-level complex selector is scoped to a prefixed class (unless
+     * nested inside an already-scoped style rule).
+     *
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     */
+    private function validateSelectorListPrefix(array $tokens, string $prefix, bool $insideScopedRule): void
+    {
+        $count = count($tokens);
+        if ($count === 0) {
+            return;
+        }
+
+        // Fast path for single class selector `.ohc-...` (avoids extra work on large stylesheets).
+        if (
+            !$insideScopedRule
+            && $count === 2
+            && $tokens[0]['type'] === CssTokenizer::T_DELIM
+            && $tokens[0]['raw'] === '.'
+            && $tokens[1]['type'] === CssTokenizer::T_IDENT
+            && str_starts_with($tokens[1]['value'], $prefix)
+        ) {
+            return;
+        }
+
+        $paren = 0;
+        $bracket = 0;
+        $partStart = 0;
+        $partHasPrefixedClass = false;
+        $partHasBadClass = false;
+
+        for ($i = 0; $i <= $count; $i++) {
+            $isBoundary = ($i === $count)
+                || ($paren === 0 && $bracket === 0 && $tokens[$i]['type'] === CssTokenizer::T_COMMA);
+
+            if ($isBoundary) {
+                if (!$insideScopedRule && !$partHasPrefixedClass && !$partHasBadClass && $i > $partStart) {
+                    $rawPart = trim($this->joinTokenSliceField($tokens, $partStart, $i, 'raw'));
+                    if ($rawPart !== '') {
+                        $this->prefixOffenders['CSS selector "' . $rawPart . '"'] = true;
+                    }
+                }
+                $partStart = $i + 1;
+                $partHasPrefixedClass = false;
+                $partHasBadClass = false;
+                continue;
+            }
+
+            $tok = $tokens[$i];
+            $type = $tok['type'];
+            $this->trackDelimiters($type, $paren, $bracket);
+
+            if ($bracket === 0 && $type === CssTokenizer::T_DELIM && $tok['raw'] === '.' && $i + 1 < $count && $tokens[$i + 1]['type'] === CssTokenizer::T_IDENT) {
+                $className = $tokens[$i + 1]['value'];
+                if (str_starts_with($className, $prefix)) {
+                    if ($paren === 0) {
+                        $partHasPrefixedClass = true;
+                    }
+                } else {
+                    $partHasBadClass = true;
+                    $this->prefixOffenders['CSS class ".' . $className . '"'] = true;
+                }
+            }
+        }
+    }
+
+    /**
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     */
+    private function extractKeyframeNameFromTokens(array $tokens): string
+    {
+        foreach ($tokens as $tok) {
+            if ($tok['type'] === CssTokenizer::T_WS) {
+                continue;
+            }
+            if ($tok['type'] === CssTokenizer::T_IDENT || $tok['type'] === CssTokenizer::T_STRING) {
+                return $tok['value'];
+            }
+            break;
+        }
+        return '';
+    }
+
+    /**
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     */
+    private function joinTokenField(array $tokens, string $field): string
+    {
+        $out = '';
+        foreach ($tokens as $tok) {
+            $out .= $tok[$field];
+        }
+        return $out;
+    }
+
+    /**
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     */
+    private function joinTokenSliceField(array $tokens, int $start, int $endExclusive, string $field): string
+    {
+        $out = '';
+        for ($i = $start; $i < $endExclusive; $i++) {
+            $out .= $tokens[$i][$field];
+        }
+        return $out;
     }
 
     private function incrementRuleCount(): void

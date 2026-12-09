@@ -92,10 +92,15 @@ final class ImportService
             ? $options['allowedBreakpoints']
             : $this->runtime->breakpointMaxWidths();
 
+        $requiredPrefix = is_string($options['prefix'] ?? null) && trim($options['prefix']) !== ''
+            ? trim($options['prefix'])
+            : ($this->runtime->cssPrefix() ?? DialectSanitizer::DEFAULT_REQUIRED_PREFIX);
+
         try {
             $sanitized = $this->sanitizer->sanitize($payload, [
                 'allowIframes' => !empty($options['allowIframes']),
                 'allowedBreakpoints' => $allowedBreakpoints,
+                'requiredPrefix' => $requiredPrefix,
             ]);
         } catch (InvalidArgumentException $e) {
             return ImportResult::failed($e->getMessage(), 'payload_rejected', $target->postId, [], [], $this->elapsedMs($startNs));

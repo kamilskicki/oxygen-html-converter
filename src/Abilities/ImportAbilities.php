@@ -156,6 +156,10 @@ final class ImportAbilities
                                     'type' => 'string',
                                     'description' => __('Oxygen variable collection name.', 'oxygen-html-converter'),
                                 ],
+                                'prefix' => [
+                                    'type' => 'string',
+                                    'description' => __('Required import class/keyframe prefix (defaults to site prefix or "ohc-").', 'oxygen-html-converter'),
+                                ],
                             ],
                         ],
                     ],
@@ -266,6 +270,9 @@ final class ImportAbilities
             }
             if (is_string($rawOpts['variablesCollection'] ?? null) && trim($rawOpts['variablesCollection']) !== '') {
                 $options['variablesCollection'] = sanitize_text_field($rawOpts['variablesCollection']);
+            }
+            if (is_string($rawOpts['prefix'] ?? null) && trim($rawOpts['prefix']) !== '') {
+                $options['prefix'] = sanitize_text_field($rawOpts['prefix']);
             }
         } catch (InvalidArgumentException $e) {
             return $this->makeWpError('invalid_request', $e->getMessage());
