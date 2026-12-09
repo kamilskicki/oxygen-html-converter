@@ -541,25 +541,30 @@ function rewriteRemUnitsIfNeeded(htmlFin, rootFin, allFins, bands, keyframes, pr
   if (!differsFrom16 && !htmlFsVaries && !htmlFsFluid) return;
 
   const prefix = (options && options.prefix) || 'ohc-';
-  const remVarName = '--' + prefix + 'rem';
   const mode = (htmlFsVaries || htmlFsFluid) ? 'var-calc' : 'scaled-rem';
   const ratio = srcRootPx / 16;
 
+  function normalizeHtmlFsForVar(val) {
+    if (!val) return '1rem';
+    const pct = /^(\d*\.?\d+)%$/.exec(val.trim());
+    if (pct) return parseFloat((parseFloat(pct[1]) / 100).toFixed(6)) + 'rem';
+    return val;
+  }
+
+  let remVarName = '--' + prefix + 'rem';
   if (mode === 'var-calc') {
-    // Define --{prefix}rem on rootFin across bands using html's font-size (converting % to rem against 16px)
-    function normalizeHtmlFsForVar(val) {
-      if (!val) return '1rem';
-      const pct = /^(\d*\.?\d+)%$/.exec(val.trim());
-      if (pct) return parseFloat((parseFloat(pct[1]) / 100).toFixed(6)) + 'rem';
-      return val;
-    }
+    const bandVals = [];
     for (let b = 0; b < bands.length; b++) {
       const hSelf = htmlFin.bandMaps[b].get('self');
       const hFs = hSelf ? hSelf.get('font-size') : null;
+      bandVals.push(normalizeHtmlFsForVar(hFs ? hFs.value : (srcRootPx + 'px')));
+    }
+    remVarName = '--' + prefix + 'rem-' + hashBase36(bandVals.join('|'), 5);
+    for (let b = 0; b < bands.length; b++) {
       let rSelf = rootFin.bandMaps[b].get('self');
       if (!rSelf) { rSelf = new Map(); rootFin.bandMaps[b].set('self', rSelf); }
       rSelf.set(remVarName, {
-        value: normalizeHtmlFsForVar(hFs ? hFs.value : (srcRootPx + 'px')),
+        value: bandVals[b],
         important: false,
         prio: [0, 0, 0, 0, 0, 0, 0]
       });

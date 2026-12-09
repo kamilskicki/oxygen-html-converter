@@ -33,17 +33,47 @@ foreach ($posts as $post) {
     }
 
     $postId = (int) $post->ID;
-    $undoResult = $service->undo($postId);
     $deleted = wp_delete_post($postId, true);
 
     $cleaned[] = [
         'postId' => $postId,
         'title' => $post->post_title,
-        'undoSuccess' => $undoResult->success,
-        'undoErrorCode' => $undoResult->errorCode,
-        'undoCounts' => $undoResult->counts,
         'deleted' => $deleted !== false && $deleted !== null,
     ];
+}
+
+// After all test posts are gone, force-remove any remaining selectors/variables with the test prefix.
+$forceRemovedSelectors = 0;
+$forceRemovedVariables = 0;
+$store = $runtime->readDesignStore();
+$keptSelectors = [];
+foreach ($store['selectors'] as $rec) {
+    if (is_array($rec) && ohc_live_selector_matches_prefix($rec, $selectorPrefix)) {
+        $forceRemovedSelectors++;
+        continue;
+    }
+    $keptSelectors[] = $rec;
+}
+if ($forceRemovedSelectors > 0) {
+    $runtime->saveSelectors($keptSelectors, $store['selectorCollections']);
+}
+
+$keptVariables = [];
+foreach ($store['variables'] as $rec) {
+    $cssName = is_array($rec) ? (string) ($rec['cssVariableName'] ?? ($rec['name'] ?? '')) : '';
+    $normalized = ltrim($cssName, '-');
+    if ($selectorPrefix !== '' && strpos($normalized, $selectorPrefix) === 0) {
+        $forceRemovedVariables++;
+        continue;
+    }
+    $keptVariables[] = $rec;
+}
+if ($forceRemovedVariables > 0) {
+    $runtime->saveVariables($keptVariables, $store['variableCollections']);
+}
+
+if ($forceRemovedSelectors > 0 || $forceRemovedVariables > 0 || count($cleaned) > 0) {
+    $runtime->regenerateCss(0);
 }
 
 $selectorStats = ohc_live_inspect_selectors($runtime, $selectorPrefix);
@@ -54,7 +84,12 @@ ohc_live_emit_json([
     'selectorPrefix' => $selectorPrefix,
     'cleanedCount' => count($cleaned),
     'posts' => $cleaned,
+    'forceRemovedSelectors' => $forceRemovedSelectors,
+    'forceRemovedVariables' => $forceRemovedVariables,
     'remainingSelectorsCount' => $selectorStats['matchingCount'],
     'remainingSelectorsSample' => array_slice($selectorStats['matchingNames'], 0, 50),
     'totalStoreSelectors' => $selectorStats['total'],
+    'remainingVariablesCount' => $selectorStats['matchingVariablesCount'],
+    'remainingVariablesSample' => array_slice($selectorStats['matchingVariableNames'], 0, 50),
+    'totalStoreVariables' => $selectorStats['totalVariables'],
 ]);

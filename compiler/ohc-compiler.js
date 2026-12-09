@@ -969,16 +969,134 @@ function assignBandProbes(bands, extraWidths, strict) {
   return bandProbes.map(s => Array.from(s).sort((a, b) => a - b));
 }
 
+function parseMediaLengthPx(raw) {
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))\s*(px|em|rem|pt|cm|mm|in|pc)?$/i.exec(String(raw || '').trim());
+  if (!m) return null;
+  const val = parseFloat(m[1]);
+  if (!Number.isFinite(val)) return null;
+  const unit = (m[2] || 'px').toLowerCase();
+  if (unit === 'px') return val;
+  if (unit === 'em' || unit === 'rem') return val * 16;
+  if (unit === 'pt') return val * (96 / 72);
+  if (unit === 'pc') return val * 16;
+  if (unit === 'in') return val * 96;
+  if (unit === 'cm') return val * (96 / 2.54);
+  if (unit === 'mm') return val * (96 / 25.4);
+  return null;
+}
+
+function evalWidthFeatureAtPx(inner, w) {
+  const s = inner.trim().toLowerCase();
+  const classic = /^(min-|max-)?width\s*:\s*(.+)$/.exec(s);
+  if (classic) {
+    const px = parseMediaLengthPx(classic[2]);
+    if (px === null) return false;
+    if (classic[1] === 'min-') return w >= px;
+    if (classic[1] === 'max-') return w <= px;
+    return Math.abs(w - px) < 0.001;
+  }
+  function cmp(a, op, b) {
+    if (op === '<=') return a <= b;
+    if (op === '<') return a < b;
+    if (op === '>=') return a >= b;
+    if (op === '>') return a > b;
+    if (op === '=') return Math.abs(a - b) < 0.001;
+    return false;
+  }
+  const tri = /^(.+?)\s*(<=|>=|<|>|=)\s*width\s*(<=|>=|<|>|=)\s*(.+)$/.exec(s);
+  if (tri) {
+    const lo = parseMediaLengthPx(tri[1]);
+    const hi = parseMediaLengthPx(tri[4]);
+    return lo !== null && hi !== null && cmp(lo, tri[2], w) && cmp(w, tri[3], hi);
+  }
+  const lhs = /^width\s*(<=|>=|<|>|=)\s*(.+)$/.exec(s);
+  if (lhs) {
+    const px = parseMediaLengthPx(lhs[2]);
+    return px !== null && cmp(w, lhs[1], px);
+  }
+  const rhs = /^(.+?)\s*(<=|>=|<|>|=)\s*width$/.exec(s);
+  if (rhs) {
+    const px = parseMediaLengthPx(rhs[1]);
+    return px !== null && cmp(px, rhs[2], w);
+  }
+  return false;
+}
+
+function evalPureWidthMediaAtPx(cond, w) {
+  const branches = String(cond || '').split(',');
+  for (let b = 0; b < branches.length; b++) {
+    let br = branches[b].trim();
+    if (!br || /^(?:only\s+)?(?:all|screen)$/i.test(br)) return true;
+    let negate = false;
+    if (/^not\s+/i.test(br)) {
+      negate = true;
+      br = br.replace(/^not\s+/i, '').trim();
+    }
+    br = br.replace(/^only\s+/i, '').trim();
+    const parts = [];
+    let i = 0;
+    let ok = true;
+    while (i < br.length) {
+      while (i < br.length && /\s/.test(br[i])) i++;
+      if (i >= br.length) break;
+      if (br[i] === '(') {
+        const end = skipBalanced(br, i, '(', ')');
+        const inner = br.slice(i + 1, end - 1).trim();
+        parts.push(evalWidthFeatureAtPx(inner, w));
+        i = end;
+        continue;
+      }
+      const start = i;
+      while (i < br.length && !/[\s(]/.test(br[i])) i++;
+      const word = br.slice(start, i).toLowerCase();
+      if (word === 'all' || word === 'screen' || word === 'and') continue;
+      if (word === 'or') { parts.push('OR'); continue; }
+      ok = false;
+      break;
+    }
+    if (!ok) continue;
+    let res = true;
+    if (parts.indexOf('OR') !== -1) {
+      res = false;
+      let cur = true;
+      for (let k = 0; k < parts.length; k++) {
+        if (parts[k] === 'OR') {
+          res = res || cur;
+          cur = true;
+        } else {
+          cur = cur && Boolean(parts[k]);
+        }
+      }
+      res = res || cur;
+    } else {
+      for (let k = 0; k < parts.length; k++) res = res && Boolean(parts[k]);
+    }
+    if (negate) res = !res;
+    if (res) return true;
+  }
+  return false;
+}
+
 function createMediaProbeIframe() {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('aria-hidden', 'true');
   iframe.style.cssText = 'position:fixed;left:-99999px;top:-99999px;width:1440px;height:600px;visibility:hidden;pointer-events:none;border:0;';
   document.documentElement.appendChild(iframe);
-  const doc = iframe.contentDocument;
-  doc.open();
-  doc.write('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
-  doc.close();
-  return iframe;
+  try {
+    const doc = iframe.contentDocument;
+    const win = iframe.contentWindow;
+    if (!doc || !win) {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      return null;
+    }
+    doc.open();
+    doc.write('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
+    doc.close();
+    return iframe;
+  } catch (e) {
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    return null;
+  }
 }
 
 async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict) {
@@ -1053,19 +1171,21 @@ async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict
     evalMatrix.set(pureStacks[i].key, new Map());
   }
 
-  // Use offscreen iframe matchMedia for fast synchronous width probing (fallback to setViewportWidth)
+  // Use offscreen iframe matchMedia for fast synchronous width probing (fallback to setViewportWidth + window.matchMedia)
   let probeIframe = null;
   let useIframe = false;
   try {
     probeIframe = createMediaProbeIframe();
-    probeIframe.style.width = '500px';
-    void probeIframe.offsetWidth;
-    const m1 = probeIframe.contentWindow.matchMedia('(min-width: 600px)').matches;
-    probeIframe.style.width = '700px';
-    void probeIframe.offsetWidth;
-    const m2 = probeIframe.contentWindow.matchMedia('(min-width: 600px)').matches;
-    if (m1 === false && m2 === true) {
-      useIframe = true;
+    if (probeIframe && probeIframe.contentWindow) {
+      probeIframe.style.width = '500px';
+      void probeIframe.offsetWidth;
+      const m1 = probeIframe.contentWindow.matchMedia('(min-width: 600px)').matches;
+      probeIframe.style.width = '700px';
+      void probeIframe.offsetWidth;
+      const m2 = probeIframe.contentWindow.matchMedia('(min-width: 600px)').matches;
+      if (m1 === false && m2 === true) {
+        useIframe = true;
+      }
     }
   } catch (e) {
     useIframe = false;
@@ -1075,12 +1195,17 @@ async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict
     for (let wIdx = 0; wIdx < probeWidths.length; wIdx++) {
       const w = probeWidths[wIdx];
       let targetWin = window;
+      let canUseMatchMedia = true;
       if (useIframe) {
         probeIframe.style.width = w + 'px';
         void probeIframe.offsetWidth;
         targetWin = probeIframe.contentWindow;
-      } else if (typeof setViewportWidth === 'function') {
-        await setViewportWidth(w);
+      } else {
+        if (typeof setViewportWidth === 'function' && Math.abs((window.innerWidth || 0) - w) > 0.5) {
+          await setViewportWidth(w);
+        }
+        void document.documentElement.offsetWidth;
+        canUseMatchMedia = Math.abs((window.innerWidth || 0) - w) <= 1;
       }
       for (let i = 0; i < pureStacks.length; i++) {
         const item = pureStacks[i];
@@ -1089,7 +1214,10 @@ async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict
           const pq = item.probeQueries[q];
           if (pq === 'all' || pq === 'screen') continue;
           try {
-            if (!targetWin.matchMedia(pq).matches) {
+            const ok = canUseMatchMedia
+              ? targetWin.matchMedia(pq).matches
+              : evalPureWidthMediaAtPx(pq, w);
+            if (!ok) {
               matched = false;
               break;
             }
@@ -1849,33 +1977,152 @@ const INH_PROBE_STYLE = [
 
 const COLOR_PROBE_RGB = 'rgb(123, 45, 67)';
 
-function rewriteRootTagsForShadow(cssText) {
+function rewriteSelectorForShadow(sel) {
+  let out = '';
+  let i = 0;
+  const len = sel.length;
+  let inBracket = 0;
+  while (i < len) {
+    const ch = sel[i];
+    if (ch === '"' || ch === "'") {
+      const end = skipString(sel, i);
+      out += sel.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '[') { inBracket++; out += ch; i++; continue; }
+    if (ch === ']') { if (inBracket > 0) inBracket--; out += ch; i++; continue; }
+    if (inBracket > 0) { out += ch; i++; continue; }
+
+    if (ch === ':' && /^:root(?![a-zA-Z0-9_-])/i.test(sel.slice(i))) {
+      out += '.ohc-probe-root';
+      i += 5;
+      continue;
+    }
+
+    if ((ch === 'h' || ch === 'H' || ch === 'b' || ch === 'B') &&
+        (i === 0 || !/[a-zA-Z0-9_.\-#:*]/.test(sel[i - 1]))) {
+      const m = /^(html|body)(?![a-zA-Z0-9_-])/i.exec(sel.slice(i));
+      if (m) {
+        out += m[1].toLowerCase() === 'html' ? 'ohc-probe-html' : 'ohc-probe-body';
+        i += 4;
+        continue;
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function rewriteRootTagsForShadow(cssText, outerRootFontSizePx) {
   if (!cssText) return '';
-  return String(cssText)
-    .replace(/(^|[},\s])html(?=\s*[{,:])/gi, '$1.ohc-probe-html')
-    .replace(/(^|[},\s])body(?=\s*[{,:])/gi, '$1.ohc-probe-body');
+  let src = String(cssText);
+
+  // If outer page changed html font-size away from 16px, convert rem in hostResetCss
+  // so shadow probe evaluates rem relative to a clean 16px iframe root.
+  if (Number.isFinite(outerRootFontSizePx) && Math.abs(outerRootFontSizePx - 16) > 0.05 && /rem\b/i.test(src)) {
+    src = src.replace(/(?<![a-zA-Z0-9_.])([+-]?(?:\d+\.?\d*|\.\d+))rem(?![a-zA-Z0-9_-])/gi, (_, n) => {
+      const val = parseFloat(n);
+      return Number.isFinite(val) ? formatNum(val * 16) + 'px' : _ ;
+    });
+  }
+
+  let out = '';
+  let i = 0;
+  const len = src.length;
+  const NESTED_AT = new Set(['media', 'supports', 'layer', 'container', 'document']);
+
+  function scanRules(endChar) {
+    let preludeStart = i;
+    while (i < len) {
+      const ch = src[i];
+      if (ch === '/' && src[i + 1] === '*') {
+        const end = src.indexOf('*/', i + 2);
+        i = end === -1 ? len : end + 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        i = skipString(src, i);
+        continue;
+      }
+      if (endChar && ch === endChar) {
+        out += src.slice(preludeStart, i);
+        i++;
+        return;
+      }
+      if (ch === ';') {
+        out += src.slice(preludeStart, i + 1);
+        i++;
+        preludeStart = i;
+        continue;
+      }
+      if (ch === '{') {
+        const prelude = src.slice(preludeStart, i);
+        const trimmed = prelude.trim();
+        i++; // skip '{'
+        if (trimmed.startsWith('@')) {
+          const atMatch = /^@([a-zA-Z-]+)/.exec(trimmed);
+          const atName = atMatch ? atMatch[1].toLowerCase() : '';
+          out += prelude + '{';
+          if (NESTED_AT.has(atName)) {
+            scanRules('}');
+            out += '}';
+          } else {
+            const closeIdx = skipBalanced(src, i - 1, '{', '}');
+            out += src.slice(i, closeIdx);
+            i = closeIdx;
+          }
+        } else {
+          out += rewriteSelectorForShadow(prelude) + '{';
+          const closeIdx = skipBalanced(src, i - 1, '{', '}');
+          out += src.slice(i, closeIdx);
+          i = closeIdx;
+        }
+        preludeStart = i;
+        continue;
+      }
+      i++;
+    }
+    if (preludeStart < len) out += src.slice(preludeStart);
+  }
+
+  scanRules(null);
+  return out;
 }
 
 function createShadowProbe(cssText) {
+  const outerRootFs = document.documentElement
+    ? (parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16)
+    : 16;
+
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
-  host.style.cssText = 'all:initial!important;position:fixed!important;left:0!important;top:0!important;width:1024px!important;height:600px!important;opacity:0!important;pointer-events:none!important;z-index:-1!important;';
+  host.style.cssText = 'all:initial!important;position:fixed!important;left:-99999px!important;top:-99999px!important;width:1024px!important;height:600px!important;opacity:0!important;z-index:-1!important;';
   document.documentElement.appendChild(host);
   const shadow = host.attachShadow({ mode: 'open' });
   const styleEl = document.createElement('style');
-  styleEl.textContent = ':host{all:initial;display:block;font-size:16px;line-height:normal;letter-spacing:normal;color:#000;}\n' + rewriteRootTagsForShadow(cssText || '');
+  styleEl.textContent =
+    ':host{all:initial;display:block;font-size:16px;line-height:normal;letter-spacing:normal;color:#000;pointer-events:auto;}\n' +
+    ':where(ohc-probe-html){display:block;}\n' +
+    ':where(ohc-probe-body){display:block;margin:8px;}\n' +
+    rewriteRootTagsForShadow(cssText || '', outerRootFs);
   shadow.appendChild(styleEl);
 
-  const htmlEl = document.createElement('div');
-  htmlEl.className = 'ohc-probe-html';
-  const bodyEl = document.createElement('div');
-  bodyEl.className = 'ohc-probe-body';
+  const htmlEl = document.createElement('ohc-probe-html');
+  htmlEl.className = 'ohc-probe-root';
+  const bodyEl = document.createElement('ohc-probe-body');
   const mainEl = document.createElement('main');
   mainEl.id = 'oxy-main';
+  const fs32El = document.createElement('div');
+  fs32El.id = 'oxy-fs32';
+  fs32El.style.fontSize = '32px';
   const inhEl = document.createElement('div');
   inhEl.id = 'oxy-inh';
-  inhEl.style.cssText = 'line-height:2.345;letter-spacing:3px';
+  inhEl.style.cssText = INH_PROBE_STYLE;
   bodyEl.appendChild(mainEl);
+  bodyEl.appendChild(fs32El);
   bodyEl.appendChild(inhEl);
   htmlEl.appendChild(bodyEl);
   shadow.appendChild(htmlEl);
@@ -1884,8 +2131,10 @@ function createShadowProbe(cssText) {
     node: host,
     doc: document,
     docEl: htmlEl,
+    body: bodyEl,
     win: window,
     root: mainEl,
+    fs32Root: fs32El,
     inhRoot: inhEl
   };
 }
@@ -1895,36 +2144,45 @@ function createProbeIframe(cssText) {
   iframe.setAttribute('aria-hidden', 'true');
   iframe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1024px;height:600px;visibility:hidden;pointer-events:none;border:0;';
   document.documentElement.appendChild(iframe);
-  let doc = null;
   try {
-    doc = iframe.contentDocument;
+    const doc = iframe.contentDocument;
+    const win = iframe.contentWindow;
+    if (!doc || !win) {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      return createShadowProbe(cssText);
+    }
+    doc.open();
+    doc.write(
+      '<!doctype html><html><head><meta charset="utf-8"><style>' +
+      (cssText || '') +
+      '</style></head><body>' +
+      '<main id="oxy-main"></main>' +
+      '<div id="oxy-fs32" style="font-size:32px"></div>' +
+      '<div id="oxy-inh" style="' + INH_PROBE_STYLE + '"></div>' +
+      '</body></html>'
+    );
+    doc.close();
+    const root = doc.getElementById('oxy-main');
+    const fs32Root = doc.getElementById('oxy-fs32');
+    const inhRoot = doc.getElementById('oxy-inh');
+    if (!doc.body || !root || !fs32Root || !inhRoot) {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      return createShadowProbe(cssText);
+    }
+    return {
+      node: iframe,
+      doc,
+      docEl: doc.documentElement,
+      body: doc.body,
+      win,
+      root,
+      fs32Root,
+      inhRoot
+    };
   } catch (e) {
-    doc = null;
-  }
-  if (!doc) {
     if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
     return createShadowProbe(cssText);
   }
-  doc.open();
-  doc.write(
-    '<!doctype html><html><head><meta charset="utf-8"><style>' +
-    (cssText || '') +
-    '</style></head><body>' +
-    '<main id="oxy-main"></main>' +
-    '<div id="oxy-fs32" style="font-size:32px"></div>' +
-    '<div id="oxy-inh" style="' + INH_PROBE_STYLE + '"></div>' +
-    '</body></html>'
-  );
-  doc.close();
-  return {
-    node: iframe,
-    doc,
-    docEl: doc.documentElement,
-    win: iframe.contentWindow,
-    root: doc.getElementById('oxy-main'),
-    fs32Root: doc.getElementById('oxy-fs32'),
-    inhRoot: doc.getElementById('oxy-inh')
-  };
 }
 
 function formatNum(n) {
@@ -1938,8 +2196,8 @@ function createHostDefaultInspector(hostResetCss) {
   const uaCache = new Map();
   const diffCache = new Map();
 
-  const hostBodyCs = hostFrame.win.getComputedStyle(hostFrame.doc.body);
-  const uaBodyCs = uaFrame.win.getComputedStyle(uaFrame.doc.body);
+  const hostBodyCs = hostFrame.win.getComputedStyle(hostFrame.body);
+  const uaBodyCs = uaFrame.win.getComputedStyle(uaFrame.body);
   const hostRootCs = hostFrame.win.getComputedStyle(hostFrame.root);
   const hostInhParentCs = hostFrame.win.getComputedStyle(hostFrame.inhRoot);
   const uaInhParentCs = uaFrame.win.getComputedStyle(uaFrame.inhRoot);
@@ -2224,6 +2482,20 @@ function createHostDefaultInspector(hostResetCss) {
     return hostRootCs.getPropertyValue(prop);
   }
 
+  function getBodyMarginDelta() {
+    const sides = ['top', 'right', 'bottom', 'left'];
+    const out = {};
+    for (let i = 0; i < sides.length; i++) {
+      const s = sides[i];
+      const prop = 'margin-' + s;
+      out[s] = {
+        uaVal: uaBodyCs.getPropertyValue(prop) || '0px',
+        hostVal: hostBodyCs.getPropertyValue(prop) || '0px'
+      };
+    }
+    return out;
+  }
+
   function getRootUaDiffs() {
     const diffs = new Map();
     const rootProps = ['font-family', 'line-height', 'font-size', 'color', 'tab-size'];
@@ -2316,6 +2588,7 @@ function createHostDefaultInspector(hostResetCss) {
     hostPropTracksCurrentColor,
     getHostVsUaDiffs,
     getHostRootComputed,
+    getBodyMarginDelta,
     getRootUaDiffs,
     matchesHostDefault,
     normalizePropValueForCompare,
@@ -3455,25 +3728,30 @@ function rewriteRemUnitsIfNeeded(htmlFin, rootFin, allFins, bands, keyframes, pr
   if (!differsFrom16 && !htmlFsVaries && !htmlFsFluid) return;
 
   const prefix = (options && options.prefix) || 'ohc-';
-  const remVarName = '--' + prefix + 'rem';
   const mode = (htmlFsVaries || htmlFsFluid) ? 'var-calc' : 'scaled-rem';
   const ratio = srcRootPx / 16;
 
+  function normalizeHtmlFsForVar(val) {
+    if (!val) return '1rem';
+    const pct = /^(\d*\.?\d+)%$/.exec(val.trim());
+    if (pct) return parseFloat((parseFloat(pct[1]) / 100).toFixed(6)) + 'rem';
+    return val;
+  }
+
+  let remVarName = '--' + prefix + 'rem';
   if (mode === 'var-calc') {
-    // Define --{prefix}rem on rootFin across bands using html's font-size (converting % to rem against 16px)
-    function normalizeHtmlFsForVar(val) {
-      if (!val) return '1rem';
-      const pct = /^(\d*\.?\d+)%$/.exec(val.trim());
-      if (pct) return parseFloat((parseFloat(pct[1]) / 100).toFixed(6)) + 'rem';
-      return val;
-    }
+    const bandVals = [];
     for (let b = 0; b < bands.length; b++) {
       const hSelf = htmlFin.bandMaps[b].get('self');
       const hFs = hSelf ? hSelf.get('font-size') : null;
+      bandVals.push(normalizeHtmlFsForVar(hFs ? hFs.value : (srcRootPx + 'px')));
+    }
+    remVarName = '--' + prefix + 'rem-' + hashBase36(bandVals.join('|'), 5);
+    for (let b = 0; b < bands.length; b++) {
       let rSelf = rootFin.bandMaps[b].get('self');
       if (!rSelf) { rSelf = new Map(); rootFin.bandMaps[b].set('self', rSelf); }
       rSelf.set(remVarName, {
-        value: normalizeHtmlFsForVar(hFs ? hFs.value : (srcRootPx + 'px')),
+        value: bandVals[b],
         important: false,
         prio: [0, 0, 0, 0, 0, 0, 0]
       });
@@ -3588,6 +3866,415 @@ function convertRootOverflowForSticky(rootFin, allFins, bands, reportData) {
   }
 }
 
+// ===== oxygen-compat.js =====
+
+// OHC Compiler - Oxygen 6.2 Round-Trip Compatibility & Fallback Routing (Work Item C)
+
+const OXY_FLEX_DROPPED_PROPS = new Set([
+  'flex-direction', 'justify-content', 'align-items', 'align-content'
+]);
+
+const OXY_GRID_DROPPED_PROPS = new Set([
+  'grid-template-columns', 'grid-template-rows', 'grid-template-areas',
+  'grid-auto-columns', 'grid-auto-rows', 'grid-auto-flow',
+  'justify-items', 'justify-content', 'align-items', 'align-content'
+]);
+
+const OXY_FLEX_ALIGN_PROPS = new Set([
+  'align-items', 'align-self', 'justify-content', 'justify-items', 'justify-self',
+  'place-items', 'place-self', 'place-content'
+]);
+
+const OXY_BG_IMAGE_PROPS = new Set([
+  'background-image', 'background', 'mask-image', '-webkit-mask-image'
+]);
+
+const OXY_WRAPPED_FORM_TAGS = new Set(['input', 'select', 'textarea']);
+
+function hasNestedCalc(val) {
+  if (!val || val.indexOf('calc(') === -1) return false;
+  let i = 0;
+  const len = val.length;
+  let calcDepth = 0;
+  const parenStack = [];
+  while (i < len) {
+    const ch = val[i];
+    if (ch === '"' || ch === "'") { i = skipString(val, i); continue; }
+    if ((ch === 'c' || ch === 'C') && val.slice(i, i + 5).toLowerCase() === 'calc(' &&
+        (i === 0 || !/[a-zA-Z0-9_-]/.test(val[i - 1]))) {
+      if (calcDepth > 0) return true;
+      calcDepth++;
+      parenStack.push(true);
+      i += 5;
+      continue;
+    }
+    if (ch === '(') {
+      parenStack.push(false);
+    } else if (ch === ')') {
+      if (parenStack.pop() && calcDepth > 0) calcDepth--;
+    }
+    i++;
+  }
+  return false;
+}
+
+function getDirectWrappedFormControls(el) {
+  const out = [];
+  if (!el || !el.children) return out;
+  for (let i = 0; i < el.children.length; i++) {
+    const child = el.children[i];
+    const ct = (child.tagName || '').toLowerCase();
+    if (OXY_WRAPPED_FORM_TAGS.has(ct)) out.push(child);
+  }
+  return out;
+}
+
+function isFlexDisplayVal(d) {
+  return d === 'flex' || d === 'inline-flex';
+}
+
+function isGridDisplayVal(d) {
+  return d === 'grid' || d === 'inline-grid';
+}
+
+function getEffectiveSelfDisplay(fin, b, hostDefaults) {
+  const sm = fin.bandMaps[b] ? fin.bandMaps[b].get('self') : null;
+  if (sm && sm.has('display')) {
+    return (sm.get('display').value || '').trim().toLowerCase();
+  }
+  if (!fin.isRoot && !fin.isSvgDescendant && hostDefaults) {
+    return (hostDefaults.getHostComputed(fin.tag, fin.inputType, 'display') || '').trim().toLowerCase();
+  }
+  return 'block';
+}
+
+function hasUnsafeSvgDataUrl(val) {
+  if (!val || val.indexOf('data:image/svg+xml') === -1) return false;
+  // Oxygen strips outer quotes in url("data:image/svg+xml,...") inside selectors.css,
+  // which breaks any non-base64 SVG data URI containing spaces, quotes, or parens.
+  const re = /url\(\s*(?:"(data:image\/svg\+xml[^"]*)"|'(data:image\/svg\+xml[^']*)'|(data:image\/svg\+xml[^)\s]*))\s*\)/gi;
+  let m;
+  while ((m = re.exec(val)) !== null) {
+    const inner = m[1] || m[2] || m[3] || '';
+    if (/;base64,/i.test(inner)) continue;
+    if (/[\s'"()<>]/.test(inner)) return true;
+  }
+  return false;
+}
+
+function moveWholePropsToLeftover(fin, bands, propsToMove, reason, stats) {
+  if (!propsToMove || propsToMove.size === 0) return;
+  if (!fin.compressedLeftover) fin.compressedLeftover = [];
+
+  let movedCount = 0;
+  for (let b = 0; b < bands.length; b++) {
+    const tMap = fin.compressedBands[b];
+    if (!tMap || tMap.size === 0) continue;
+    const mediaKey = b === 0 ? '' : ('(max-width: ' + bands[b].maxWidth + 'px)');
+    const tKeys = Array.from(tMap.keys()).sort(compareTargetKeysForEmit);
+
+    for (let ti = 0; ti < tKeys.length; ti++) {
+      const tKey = tKeys[ti];
+      const pMap = tMap.get(tKey);
+      if (!pMap || pMap.size === 0) continue;
+      const pNames = Array.from(pMap.keys()).sort();
+      for (let pi = 0; pi < pNames.length; pi++) {
+        const prop = pNames[pi];
+        if (!propsToMove.has(prop)) continue;
+        const entry = pMap.get(prop);
+        pMap.delete(prop);
+        fin.compressedLeftover.push({
+          targetKey: tKey,
+          mediaKey,
+          prop,
+          value: entry.value,
+          important: Boolean(entry.important),
+          isVarShorthand: Boolean(entry.isVarShorthand),
+          afterShorthand: Boolean(entry.afterShorthand)
+        });
+        movedCount++;
+      }
+      if (pMap.size === 0) tMap.delete(tKey);
+    }
+  }
+
+  if (movedCount > 0 && stats) {
+    stats.totalDeclarations += movedCount;
+    stats.byReason[reason] = (stats.byReason[reason] || 0) + movedCount;
+  }
+}
+
+function getBaseTargetKeyForBorder(tKey) {
+  if (tKey === 'self') return 'self';
+  const peIdx = tKey.indexOf('::');
+  if (peIdx !== -1) {
+    return 'self' + tKey.slice(peIdx);
+  }
+  return 'self';
+}
+
+function applyOxygenCompatToFin(fin, bands, hostDefaults, stats) {
+  if (!fin || !fin.compressedBands || fin.isSvgDescendant) return;
+
+  const displays = bands.map((_, b) => getEffectiveSelfDisplay(fin, b, hostDefaults));
+
+  // 1. C.4a: Flex/grid container properties on display:none (or non-flex/non-grid) rules
+  // Oxygen drops flex-direction/justify-content/align-items/grid-template-* whenever display is none or mismatched.
+  const flexGridPropsToRoute = new Set();
+
+  for (let b = 0; b < bands.length; b++) {
+    const cSelf = fin.compressedBands[b].get('self');
+    const disp = displays[b];
+
+    // If transitioning INTO flex or grid at breakpoint b > 0 from a non-flex/non-grid wider band,
+    // re-emit active flex/grid props in this band so Oxygen keeps them natively when possible.
+    if (b > 0) {
+      const bSelf = fin.bandMaps[b].get('self');
+      if (bSelf) {
+        if (isFlexDisplayVal(disp) && !isFlexDisplayVal(displays[b - 1])) {
+          let targetSelf = cSelf;
+          for (const fp of OXY_FLEX_DROPPED_PROPS) {
+            if (bSelf.has(fp) && !(targetSelf && targetSelf.has(fp))) {
+              if (!targetSelf) { targetSelf = new Map(); fin.compressedBands[b].set('self', targetSelf); }
+              const e = bSelf.get(fp);
+              targetSelf.set(fp, { value: e.value, important: Boolean(e.important), isVarShorthand: Boolean(e.isVarShorthand), afterShorthand: Boolean(e.afterShorthand) });
+            }
+          }
+          if (bSelf.has('flex-wrap') && bSelf.get('flex-wrap').value !== 'nowrap' && !(targetSelf && targetSelf.has('flex-wrap'))) {
+            if (!targetSelf) { targetSelf = new Map(); fin.compressedBands[b].set('self', targetSelf); }
+            const e = bSelf.get('flex-wrap');
+            targetSelf.set('flex-wrap', { value: e.value, important: Boolean(e.important), isVarShorthand: Boolean(e.isVarShorthand), afterShorthand: Boolean(e.afterShorthand) });
+          }
+        }
+        if (isGridDisplayVal(disp) && !isGridDisplayVal(displays[b - 1])) {
+          let targetSelf = fin.compressedBands[b].get('self');
+          for (const gp of OXY_GRID_DROPPED_PROPS) {
+            if (bSelf.has(gp) && !(targetSelf && targetSelf.has(gp))) {
+              if (!targetSelf) { targetSelf = new Map(); fin.compressedBands[b].set('self', targetSelf); }
+              const e = bSelf.get(gp);
+              targetSelf.set(gp, { value: e.value, important: Boolean(e.important), isVarShorthand: Boolean(e.isVarShorthand), afterShorthand: Boolean(e.afterShorthand) });
+            }
+          }
+        }
+      }
+    }
+
+    // Any flex/grid container property emitted on a display:none band is dropped by Oxygen;
+    // route the whole property for this class to leftoverCss so hidden & revealed states both survive.
+    const curSelf = fin.compressedBands[b].get('self');
+    if (curSelf && disp === 'none') {
+      for (const prop of curSelf.keys()) {
+        if (OXY_FLEX_DROPPED_PROPS.has(prop) || OXY_GRID_DROPPED_PROPS.has(prop)) {
+          flexGridPropsToRoute.add(prop);
+        }
+      }
+    }
+  }
+
+  if (flexGridPropsToRoute.size > 0) {
+    moveWholePropsToLeftover(fin, bands, flexGridPropsToRoute, 'flexGridOnDisplayNone', stats);
+  }
+
+  // 2. C.4b: Re-emit active flex-wrap when a breakpoint rule emits flex-direction
+  // (Oxygen emits `flex-flow: <direction>`, which implicitly resets `flex-wrap: nowrap`).
+  for (let b = 1; b < bands.length; b++) {
+    for (const [tKey, cMap] of fin.compressedBands[b].entries()) {
+      if (!cMap.has('flex-direction') || cMap.has('flex-wrap')) continue;
+      const bMap = fin.bandMaps[b].get(tKey);
+      const activeWrap = bMap ? bMap.get('flex-wrap') : null;
+      if (activeWrap && activeWrap.value && activeWrap.value !== 'nowrap' && activeWrap.value !== 'initial') {
+        cMap.set('flex-wrap', {
+          value: activeWrap.value,
+          important: Boolean(activeWrap.important),
+          isVarShorthand: Boolean(activeWrap.isVarShorthand),
+          afterShorthand: Boolean(activeWrap.afterShorthand)
+        });
+      }
+    }
+  }
+
+  // 3. C.7a: Complete border triples (width + style + color) on every band & target
+  // Oxygen silently drops border-{side}-style and border-{side}-color unless width & style are in the same rule.
+  const incompleteBorderProps = new Set();
+  for (let b = 0; b < bands.length; b++) {
+    for (const [tKey, cMap] of fin.compressedBands[b].entries()) {
+      if (cMap.has('border')) continue;
+      const baseKey = getBaseTargetKeyForBorder(tKey);
+      const baseMap = fin.bandMaps[b].get(baseKey);
+
+      for (let s = 0; s < BORDER_SIDES.length; s++) {
+        const side = BORDER_SIDES[s];
+        if (cMap.has('border-' + side)) continue;
+        const wProp = 'border-' + side + '-width';
+        const sProp = 'border-' + side + '-style';
+        const cProp = 'border-' + side + '-color';
+        const hasW = cMap.has(wProp);
+        const hasS = cMap.has(sProp);
+        const hasC = cMap.has(cProp);
+        if (!hasS && !hasC) continue;
+        if (hasW && hasS) continue;
+
+        const baseW = baseMap && baseMap.has(wProp)
+          ? baseMap.get(wProp).value
+          : (baseKey === 'self' && !fin.isRoot ? hostDefaults.getHostComputed(fin.tag, fin.inputType, wProp) : null);
+        const baseS = baseMap && baseMap.has(sProp)
+          ? baseMap.get(sProp).value
+          : (baseKey === 'self' && !fin.isRoot ? hostDefaults.getHostComputed(fin.tag, fin.inputType, sProp) : null);
+
+        const effW = hasW ? cMap.get(wProp).value : baseW;
+        const effS = hasS ? cMap.get(sProp).value : baseS;
+        const isZeroW = !effW || effW === '0px' || effW === '0' || effW === 'initial';
+        const isNoneS = !effS || effS === 'none' || effS === 'hidden' || effS === 'initial';
+
+        if (!hasW && !hasS && hasC && (isZeroW || isNoneS)) {
+          // Pure border-*-color on a 0px/none side is an invisible no-op
+          cMap.delete(cProp);
+          continue;
+        }
+
+        const refEntry = cMap.get(sProp) || cMap.get(cProp);
+        const canComplete =
+          effW && !isZeroW && effW.indexOf('var(') === -1 &&
+          effS && !isNoneS && effS.indexOf('var(') === -1;
+
+        if (canComplete) {
+          if (!hasW) {
+            cMap.set(wProp, { value: effW, important: Boolean(refEntry && refEntry.important), isVarShorthand: false, afterShorthand: false });
+          }
+          if (!hasS) {
+            cMap.set(sProp, { value: effS, important: Boolean(refEntry && refEntry.important), isVarShorthand: false, afterShorthand: false });
+          }
+          if (!hasC && baseMap && baseMap.has(cProp)) {
+            const bc = baseMap.get(cProp);
+            cMap.set(cProp, { value: bc.value, important: Boolean(refEntry && refEntry.important), isVarShorthand: false, afterShorthand: false });
+          }
+        } else {
+          // Cannot statically complete width+style -> route side's border props to leftoverCss
+          if (hasW) incompleteBorderProps.add(wProp);
+          if (hasS) incompleteBorderProps.add(sProp);
+          if (hasC) incompleteBorderProps.add(cProp);
+        }
+      }
+    }
+  }
+  if (incompleteBorderProps.size > 0) {
+    moveWholePropsToLeftover(fin, bands, incompleteBorderProps, 'incompleteBorder', stats);
+  }
+
+  // 4. General Oxygen-unsafe property fallback router (moves WHOLE property across bands/targets to leftoverCss)
+  const flexAlignToRoute = new Set();
+  const svgBgToRoute = new Set();
+  const emptyVarFbToRoute = new Set();
+  const nestedCalcToRoute = new Set();
+
+  for (let b = 0; b < bands.length; b++) {
+    for (const [, cMap] of fin.compressedBands[b].entries()) {
+      for (const [prop, entry] of cMap.entries()) {
+        const val = entry && entry.value ? String(entry.value) : '';
+        if (!val) continue;
+
+        if (OXY_FLEX_ALIGN_PROPS.has(prop) && /\bflex-(?:start|end)\b/i.test(val)) {
+          flexAlignToRoute.add(prop);
+          continue;
+        }
+        if (OXY_BG_IMAGE_PROPS.has(prop) && hasUnsafeSvgDataUrl(val)) {
+          svgBgToRoute.add(prop);
+          continue;
+        }
+        if (/var\(\s*--[a-zA-Z0-9_-]+\s*,\s*\)/.test(val)) {
+          emptyVarFbToRoute.add(prop);
+          continue;
+        }
+        if (hasNestedCalc(val)) {
+          nestedCalcToRoute.add(prop);
+          continue;
+        }
+      }
+    }
+  }
+
+  // 5. C.7: Flex/grid containers with direct <input>/<select>/<textarea> children:
+  // Oxygen wraps bare form controls in <div class="oxy-text">, breaking flex/grid item status.
+  if (!fin.isRoot && fin.el && displays.some(d => isFlexDisplayVal(d) || isGridDisplayVal(d))) {
+    const wrappedCtrls = getDirectWrappedFormControls(fin.el);
+    if (wrappedCtrls.length > 0) {
+      fin.wrappedFormControlChildren = wrappedCtrls;
+      fin.needsFormControlWrapperContents = true;
+      if (stats) {
+        stats.totalDeclarations += 1;
+        stats.byReason.formControlFlexWrapper = (stats.byReason.formControlFlexWrapper || 0) + 1;
+      }
+    }
+  }
+
+  // 6. C.7: Sibling ctx rules (~ / +) whose anchor is a wrapped form control (<input>/<select>/<textarea>):
+  // Oxygen wraps <input> in <div class="oxy-text"><input></div>, breaking direct `~` / `+` sibling matching.
+  // Route those ctx rules to leftoverCss where emit-css.js emits `:is(.anc:checked, .oxy-text:has(> .anc:checked)) ~ .subj`.
+  if (fin.ctxMeta && fin.ctxMeta.size > 0) {
+    let routedCtx = 0;
+    for (let b = 0; b < bands.length; b++) {
+      const tMap = fin.compressedBands[b];
+      if (!tMap) continue;
+      const mediaKey = b === 0 ? '' : ('(max-width: ' + bands[b].maxWidth + 'px)');
+      for (const [tKey, pMap] of Array.from(tMap.entries())) {
+        if (!tKey.startsWith('ctx:')) continue;
+        const meta = fin.ctxMeta.get(tKey);
+        if (!meta || (meta.comb !== '~' && meta.comb !== '+')) continue;
+        const ancTag = meta.ancEl && meta.ancEl.tagName ? meta.ancEl.tagName.toLowerCase() : '';
+        if (!OXY_WRAPPED_FORM_TAGS.has(ancTag)) continue;
+        meta.wrapFormControlSibling = true;
+        if (!fin.compressedLeftover) fin.compressedLeftover = [];
+        for (const [prop, entry] of pMap.entries()) {
+          fin.compressedLeftover.push({
+            targetKey: tKey,
+            mediaKey,
+            prop,
+            value: entry.value,
+            important: Boolean(entry.important),
+            isVarShorthand: Boolean(entry.isVarShorthand),
+            afterShorthand: Boolean(entry.afterShorthand)
+          });
+          routedCtx++;
+        }
+        tMap.delete(tKey);
+      }
+    }
+    if (routedCtx > 0 && stats) {
+      stats.totalDeclarations += routedCtx;
+      stats.byReason.formControlSiblingCtx = (stats.byReason.formControlSiblingCtx || 0) + routedCtx;
+    }
+  }
+
+  if (flexAlignToRoute.size > 0) {
+    moveWholePropsToLeftover(fin, bands, flexAlignToRoute, 'flexAlignmentKeyword', stats);
+  }
+  if (svgBgToRoute.size > 0) {
+    moveWholePropsToLeftover(fin, bands, svgBgToRoute, 'svgDataUriBackground', stats);
+  }
+  if (emptyVarFbToRoute.size > 0) {
+    moveWholePropsToLeftover(fin, bands, emptyVarFbToRoute, 'emptyVarFallback', stats);
+  }
+  if (nestedCalcToRoute.size > 0) {
+    moveWholePropsToLeftover(fin, bands, nestedCalcToRoute, 'nestedCalc', stats);
+  }
+}
+
+function applyOxygenRoundTripCompat(rootFin, allFins, bands, hostDefaults, reportData) {
+  const stats = {
+    totalDeclarations: 0,
+    byReason: {}
+  };
+
+  applyOxygenCompatToFin(rootFin, bands, hostDefaults, stats);
+  for (let i = 0; i < allFins.length; i++) {
+    applyOxygenCompatToFin(allFins[i], bands, hostDefaults, stats);
+  }
+
+  if (reportData) {
+    reportData.oxygenFallbacks = stats;
+  }
+}
+
 // ===== resolve.js =====
 
 // OHC Compiler - Post-Cascade Resolution, Host-Default Elision, Custom Props, SVG Box & Band Compression
@@ -3662,7 +4349,25 @@ function finalizeRecord(rec, bands) {
   };
 }
 
-function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportData) {
+function isZeroCssLength(val) {
+  if (!val) return true;
+  const t = val.trim().toLowerCase();
+  return t === '0' || t === '0px' || t === '0em' || t === '0rem' || t === '0%' || t === 'initial' || t === 'none';
+}
+
+function addCssLengths(a, b) {
+  if (!a || isZeroCssLength(a)) return b || '0px';
+  if (!b || isZeroCssLength(b)) return a;
+  const ma = /^(-?\d*\.?\d+)(px|rem|em|%|vw|vh)$/i.exec(a.trim());
+  const mb = /^(-?\d*\.?\d+)(px|rem|em|%|vw|vh)$/i.exec(b.trim());
+  if (ma && mb && ma[2].toLowerCase() === mb[2].toLowerCase()) {
+    const sum = parseFloat((parseFloat(ma[1]) + parseFloat(mb[1])).toFixed(4));
+    return sum + ma[2].toLowerCase();
+  }
+  return 'calc(' + a.trim() + ' + ' + b.trim() + ')';
+}
+
+function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefaults, options, reportData) {
   const rootFin = {
     el: rootSentinel,
     docOrder: -1,
@@ -3680,16 +4385,85 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportDat
     compressedLeftover: null
   };
 
-  let droppedNonZeroBodyMargin = false;
-  function isNonZeroMargin(val) {
-    if (!val) return false;
-    const t = val.trim();
-    return t !== '0' && t !== '0px' && t !== '0em' && t !== '0rem' && t !== 'initial';
+  const bodyMarginDelta = hostDefaults && hostDefaults.getBodyMarginDelta ? hostDefaults.getBodyMarginDelta() : null;
+  let preservedBodyMarginAsPadding = false;
+
+  // Check if html or body defines a visible non-white background (if so, always keep top padding so bg fills edge-to-edge)
+  function rootHasVisibleBgInB0() {
+    const h0 = htmlFin.bandMaps[0] ? htmlFin.bandMaps[0].get('self') : null;
+    const b0 = bodyFin.bandMaps[0] ? bodyFin.bandMaps[0].get('self') : null;
+    for (const m of [h0, b0]) {
+      if (!m) continue;
+      if (m.has('background')) return true;
+      const bgi = m.get('background-image');
+      if (bgi && bgi.value !== 'none' && bgi.value !== 'initial') return true;
+      const bgc = m.get('background-color');
+      if (bgc) {
+        const bgv = bgc.value.replace(/\s+/g, '').toLowerCase();
+        if (bgv && bgv !== 'transparent' && bgv !== 'rgba(0,0,0,0)' && bgv !== 'initial' &&
+            bgv !== '#fff' && bgv !== '#ffffff' && bgv !== 'white' && bgv !== 'rgb(255,255,255)') {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  const skipCollapsedTopMargin = Boolean(options && options.sourceBodyTopCollapsed && !rootHasVisibleBgInB0());
+
+  function applyBodyMarginsToRootPadding(bProps, out, includeUaDelta) {
+    const hasMarginSh = bProps && isCoveredByVarShorthand(bProps, 'margin-top');
+    for (let s = 0; s < BORDER_SIDES.length; s++) {
+      const side = BORDER_SIDES[s];
+      const mProp = 'margin-' + side;
+      const pProp = 'padding-' + side;
+      const bEntry = bProps ? bProps.get(mProp) : null;
+      let marginToAdd = null;
+      let important = false;
+      let prio = [-1, 0, 0, 0, 0, 0, 0];
+
+      if (bEntry) {
+        const mv = (bEntry.value || '').trim();
+        if (mv.toLowerCase() === 'auto') {
+          // Keep margin: auto on root wrapper (e.g. centered max-width body); padding cannot be auto
+          out.set(mProp, { ...bEntry, fromHtml: false });
+          continue;
+        }
+        if (!isZeroCssLength(mv) && mv !== 'inherit' && mv !== 'unset') {
+          marginToAdd = mv;
+          important = Boolean(bEntry.important);
+          prio = bEntry.prio || prio;
+        }
+      } else if (includeUaDelta && !hasMarginSh && bodyMarginDelta && bodyMarginDelta[side]) {
+        const d = bodyMarginDelta[side];
+        if (!isZeroCssLength(d.uaVal) && isZeroCssLength(d.hostVal)) {
+          marginToAdd = d.uaVal;
+        }
+      }
+
+      if (side === 'top' && skipCollapsedTopMargin) {
+        // First in-flow child's larger margin-top already collapsed with body's margin-top in source
+        continue;
+      }
+
+      if (marginToAdd) {
+        const existingPad = out.get(pProp);
+        const combined = existingPad && existingPad.value
+          ? addCssLengths(existingPad.value, marginToAdd)
+          : marginToAdd;
+        out.set(pProp, {
+          value: combined,
+          important: important || Boolean(existingPad && existingPad.important),
+          prio: existingPad && existingPad.prio ? existingPad.prio : prio,
+          fromHtml: false
+        });
+        preservedBodyMarginAsPadding = true;
+      }
+    }
   }
 
   for (let b = 0; b < bands.length; b++) {
     const mergedT = new Map();
-    const allTargets = new Set();
+    const allTargets = new Set(['self']);
     for (const k of htmlFin.bandMaps[b].keys()) allTargets.add(k);
     for (const k of bodyFin.bandMaps[b].keys()) allTargets.add(k);
 
@@ -3707,7 +4481,6 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportDat
       if (bProps) {
         for (const [p, entry] of bProps.entries()) {
           if (tKey === 'self' && ROOT_DROP_PROPS.has(p)) {
-            if (isNonZeroMargin(entry.value)) droppedNonZeroBodyMargin = true;
             continue;
           }
           // `body { prop: inherit }` (e.g. Tailwind preflight `body { line-height: inherit }`) inherits from `html`, NOT from Oxygen's host `<html>`!
@@ -3717,6 +4490,9 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportDat
           // Body wins over html for the same property
           out.set(p, { ...entry, fromHtml: false });
         }
+      }
+      if (tKey === 'self') {
+        applyBodyMarginsToRootPadding(bProps, out, true);
       }
       if (out.size > 0) mergedT.set(tKey, out);
     }
@@ -3743,16 +4519,19 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportDat
             out.set(p, { ...e, fromHtml: true });
           }
         }
-        if (bM && bM.has(tKey)) {
-          for (const [p, e] of bM.get(tKey).entries()) {
+        const bProps = bM && bM.has(tKey) ? bM.get(tKey) : null;
+        if (bProps) {
+          for (const [p, e] of bProps.entries()) {
             if (tKey === 'self' && ROOT_DROP_PROPS.has(p)) {
-              if (isNonZeroMargin(e.value)) droppedNonZeroBodyMargin = true;
               continue;
             }
             if (e.value === 'inherit' || (e.value === 'unset' && isInheritedProp(p))) {
               continue;
             }
             out.set(p, { ...e, fromHtml: false });
+          }
+          if (tKey === 'self') {
+            applyBodyMarginsToRootPadding(bProps, out, false);
           }
         }
         if (out.size > 0) outT.set(tKey, out);
@@ -3764,8 +4543,8 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportDat
   mergeMediaMapPair(htmlFin.verbatimMaps, bodyFin.verbatimMaps, rootFin.verbatimMaps);
   mergeMediaMapPair(htmlFin.byMedia, bodyFin.byMedia, rootFin.byMedia);
 
-  if (droppedNonZeroBodyMargin && reportData) {
-    reportData.warnings.push('Dropped author non-zero body margin on root wrapper (Oxygen page canvas manages outer margins)');
+  if (preservedBodyMarginAsPadding && reportData) {
+    reportData.bodyMarginPreservedAsPadding = true;
   }
 
   // If root has a visible non-white background in B0 and no min-height, add min-height: 100vh so viewport canvas matches body
@@ -4036,6 +4815,36 @@ function elideHostDefaults(fin, bands, hostDefaults) {
       for (let b = 0; b < bands.length; b++) {
         const sm = fin.bandMaps[b].get('self');
         if (sm) sm.delete(prop);
+      }
+    }
+  }
+
+  // Oxygen 6.2 border-mapper guard: Oxygen silently drops border-{side}-style and border-{side}-color
+  // unless border-{side}-width AND border-{side}-style are also present in the same rule.
+  // Ensure any side that still emits border-{side}-style or border-{side}-color also carries width & style.
+  for (let s = 0; s < BORDER_SIDES.length; s++) {
+    const side = BORDER_SIDES[s];
+    const wProp = 'border-' + side + '-width';
+    const sProp = 'border-' + side + '-style';
+    const cProp = 'border-' + side + '-color';
+    for (let b = 0; b < bands.length; b++) {
+      const sm = fin.bandMaps[b].get('self');
+      if (!sm) continue;
+      if (sm.has('border') || sm.has('border-' + side)) continue;
+      const hasS = sm.has(sProp);
+      const hasC = sm.has(cProp);
+      if (!hasS && !hasC) continue;
+      const hostW = hostDefaults.getHostComputed(fin.tag, fin.inputType, wProp);
+      const hostS = hostDefaults.getHostComputed(fin.tag, fin.inputType, sProp);
+      if (!sm.has(wProp)) {
+        if (hostW && hostW !== '0px') {
+          sm.set(wProp, { value: hostW, important: false, prio: [-1, 0, 0, 0, 0, 0, 0], isUaSeed: true });
+        }
+      }
+      if (!sm.has(sProp)) {
+        if (hostS && hostS !== 'none' && hostS !== 'hidden') {
+          sm.set(sProp, { value: hostS, important: false, prio: [-1, 0, 0, 0, 0, 0, 0], isUaSeed: true });
+        }
       }
     }
   }
@@ -4329,7 +5138,7 @@ function compressBandsForFin(fin, bands, hostDefaults, reportData) {
 function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframes, propertyRules, mediaEvalMap, options, reportData) {
   const htmlFin = finalizeRecord(cascadeData.htmlRec, bands);
   const bodyFin = finalizeRecord(cascadeData.bodyRec, bands);
-  const rootFin = mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, cascadeData.rootSentinel, reportData);
+  const rootFin = mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, cascadeData.rootSentinel, hostDefaults, options, reportData);
 
   // Seed document-level root UA deltas (e.g. font-family, line-height, tab-size) when host reset overrides UA defaults
   const rootUaDiffs = hostDefaults.getRootUaDiffs ? hostDefaults.getRootUaDiffs() : null;
@@ -4434,6 +5243,11 @@ function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframe
       }
       if (!hasStateReveal) hiddenEveryBandCount++;
     }
+  }
+
+  // Oxygen 6.2 round-trip compatibility pass (C.4 flex/grid on display:none & flex-wrap, C.7 complete borders, unsafe-prop fallback routing)
+  if (typeof applyOxygenRoundTripCompat === 'function') {
+    applyOxygenRoundTripCompat(rootFin, allFins, bands, hostDefaults, reportData);
   }
 
   reportData.hiddenElements = hiddenEveryBandCount;
@@ -4627,6 +5441,193 @@ function simplifyTransformValue(val) {
   return { value: val, isAllIdentity: false };
 }
 
+function cleanTwEmptyHack(val) {
+  if (!val) return '';
+  if (val.indexOf('--tw-empty') !== -1) {
+    const cleaned = val.replace(/var\(\s*--tw-empty\s*,\s*(?:\/\*[\s\S]*?\*\/\s*)*\)/gi, '');
+    if (cleaned.trim() === '') return '';
+    return cleaned;
+  }
+  return val;
+}
+
+function unwrapNestedCalc(val) {
+  if (!val || val.indexOf('calc(') === -1) return val;
+  let out = '';
+  let i = 0;
+  const len = val.length;
+  let mathDepth = 0;
+  const parenKinds = [];
+
+  while (i < len) {
+    const ch = val[i];
+    if (ch === '"' || ch === "'") {
+      const end = skipString(val, i);
+      out += val.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (/[a-zA-Z-]/.test(ch)) {
+      let j = i;
+      while (j < len && /[a-zA-Z0-9_-]/.test(val[j])) j++;
+      const ident = val.slice(i, j);
+      if (j < len && val[j] === '(') {
+        const low = ident.toLowerCase();
+        const isMath = low === 'calc' || low === 'min' || low === 'max' || low === 'clamp';
+        if (low === 'calc' && mathDepth > 0) {
+          // Flatten nested calc( -> (
+          parenKinds.push(false);
+          out += '(';
+        } else {
+          parenKinds.push(isMath);
+          if (isMath) mathDepth++;
+          out += ident + '(';
+        }
+        i = j + 1;
+        continue;
+      }
+      out += ident;
+      i = j;
+      continue;
+    }
+    if (ch === '(') {
+      parenKinds.push(false);
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      const wasMath = parenKinds.pop();
+      if (wasMath && mathDepth > 0) mathDepth--;
+      out += ch;
+      i++;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function zeroForCssUnit(unit) {
+  const u = (unit || '').toLowerCase();
+  if (u === 'deg' || u === 'rad' || u === 'grad' || u === 'turn') return '0deg';
+  if (u === 's' || u === 'ms') return '0s';
+  if (u === '%') return '0%';
+  if (u === '') return '0';
+  return '0px';
+}
+
+function simplifyCalcExprBody(rawBody) {
+  let s = rawBody.replace(/\s+/g, ' ').trim();
+  const NUM = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))';
+  const DIM = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))(px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)';
+
+  for (let pass = 0; pass < 8; pass++) {
+    const prev = s;
+
+    // 1. Pure-number binary ops inside parens: (1 - 0) -> 1
+    s = s.replace(new RegExp('\\(\\s*' + NUM + '\\s*([+\\-*/])\\s*' + NUM + '\\s*\\)', 'g'), (m, a, op, b) => {
+      const na = parseFloat(a), nb = parseFloat(b);
+      if (!Number.isFinite(na) || !Number.isFinite(nb)) return m;
+      if (op === '/' && nb === 0) return m;
+      let res;
+      if (op === '+') res = na + nb;
+      else if (op === '-') res = na - nb;
+      else if (op === '*') res = na * nb;
+      else res = na / nb;
+      return String(parseFloat(res.toFixed(6)));
+    });
+
+    // 2. Single-token parens: (2rem) -> 2rem, (1) -> 1
+    s = s.replace(/\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[a-z%]+)?)\s*\)/gi, '$1');
+
+    // 3. Dimension * 0 or 0 * Dimension (only when isolated from other * or /)
+    s = s.replace(new RegExp('(^|[\\s(+-])' + DIM + '\\s*\\*\\s*0(?:\\.0+)?(?=$|[\\s)+-])', 'gi'), (_, pre, _n, unit) => {
+      return pre + zeroForCssUnit(unit);
+    });
+    s = s.replace(new RegExp('(^|[\\s(+-])0(?:\\.0+)?\\s*\\*\\s*' + DIM + '(?=$|[\\s)+-])', 'gi'), (_, pre, _n, unit) => {
+      return pre + zeroForCssUnit(unit);
+    });
+
+    // 4. Dimension * 1, 1 * Dimension, Dimension / 1
+    s = s.replace(new RegExp('(^|[\\s(+-])' + DIM + '\\s*[*/]\\s*1(?:\\.0+)?(?=$|[\\s)+-])', 'gi'), (_, pre, n, unit) => {
+      return pre + n + unit;
+    });
+    s = s.replace(new RegExp('(^|[\\s(+-])1(?:\\.0+)?\\s*\\*\\s*' + DIM + '(?=$|[\\s)+-])', 'gi'), (_, pre, n, unit) => {
+      return pre + n + unit;
+    });
+
+    // 5. Dimension * number or number * Dimension (when standalone in whole body or parens)
+    const wholeMul1 = new RegExp('^' + DIM + '\\s*\\*\\s*' + NUM + '$', 'i').exec(s);
+    if (wholeMul1) {
+      const prod = parseFloat(wholeMul1[1]) * parseFloat(wholeMul1[3]);
+      if (Number.isFinite(prod)) {
+        s = prod === 0 ? zeroForCssUnit(wholeMul1[2]) : (parseFloat(prod.toFixed(6)) + wholeMul1[2]);
+      }
+    }
+    const wholeMul2 = new RegExp('^' + NUM + '\\s*\\*\\s*' + DIM + '$', 'i').exec(s);
+    if (wholeMul2) {
+      const prod = parseFloat(wholeMul2[1]) * parseFloat(wholeMul2[2]);
+      if (Number.isFinite(prod)) {
+        s = prod === 0 ? zeroForCssUnit(wholeMul2[3]) : (parseFloat(prod.toFixed(6)) + wholeMul2[3]);
+      }
+    }
+
+    // 6. Pure-number binary op as whole body
+    const wholeNum = new RegExp('^' + NUM + '\\s*([+\\-*/])\\s*' + NUM + '$').exec(s);
+    if (wholeNum) {
+      const na = parseFloat(wholeNum[1]), nb = parseFloat(wholeNum[3]), op = wholeNum[2];
+      if (Number.isFinite(na) && Number.isFinite(nb) && !(op === '/' && nb === 0)) {
+        const res = op === '+' ? na + nb : (op === '-' ? na - nb : (op === '*' ? na * nb : na / nb));
+        s = String(parseFloat(res.toFixed(6)));
+      }
+    }
+
+    // 7. Addition/subtraction of zero: `2rem + 0px` -> `2rem`
+    s = s.replace(new RegExp('(^|[\\s(])' + DIM + '\\s+[+-]\\s+0(?:\\.0+)?(?:px|rem|em|%|deg|s)?(?=$|[\\s)])', 'gi'), (_, pre, n, unit) => {
+      return pre + n + unit;
+    });
+
+    if (s === prev) break;
+  }
+
+  return s.trim();
+}
+
+function simplifyCalcInValue(val) {
+  if (!val || val.indexOf('calc(') === -1) return val;
+  const flat = unwrapNestedCalc(val);
+  let out = '';
+  let i = 0;
+  const len = flat.length;
+  while (i < len) {
+    const ch = flat[i];
+    if (ch === '"' || ch === "'") {
+      const end = skipString(flat, i);
+      out += flat.slice(i, end);
+      i = end;
+      continue;
+    }
+    if ((ch === 'c' || ch === 'C') && flat.slice(i, i + 5).toLowerCase() === 'calc(' &&
+        (i === 0 || !/[a-zA-Z0-9_-]/.test(flat[i - 1]))) {
+      const end = skipBalanced(flat, i + 4, '(', ')');
+      const inner = flat.slice(i + 5, end - 1);
+      const simp = simplifyCalcExprBody(inner);
+      if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)?$/i.test(simp)) {
+        out += simp;
+      } else {
+        out += 'calc(' + simp + ')';
+      }
+      i = end;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, hostDefaults, keyframes, propertyRules, options, reportData) {
   const allWithRoot = [rootFin].concat(allFins);
   const scratchEl = document.createElement('div');
@@ -4645,6 +5646,7 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
 
   // 2. Analyze every custom property across all elements/bands/targets/leftover
   const allDefinedVars = new Set();
+  const emptySomewhereVars = new Set();
   const globalValByVar = new Map(); // varName -> string | Symbol('VARIES')
   const VARIES = Symbol('VARIES');
   const dynamicVarsPerEl = new Map(); // fin -> Set<varName>
@@ -4658,6 +5660,10 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
 
   function recordDef(fin, varName, val, selfValForCompare, isStaticSelf) {
     allDefinedVars.add(varName);
+    const cleaned = cleanTwEmptyHack(val);
+    if (!cleaned || cleaned.trim() === '') {
+      emptySomewhereVars.add(varName);
+    }
     if (!isStaticSelf && val !== selfValForCompare) {
       markDynamic(fin, varName);
     }
@@ -4720,35 +5726,121 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
     return rootFin;
   }
 
+  function isAutoResolvableDynamicVar(varName) {
+    if (animatedVars.has(varName)) return false;
+    return varName.startsWith('--tw-') || emptySomewhereVars.has(varName);
+  }
+
+  // 2b. C.1 target propagation: if a state/ctx target mutates a --tw-* or empty-somewhere custom prop
+  // consumed by a `self` property (e.g. :hover { --tw-blur: blur(4px) } with self { filter: var(--tw-blur) }),
+  // copy that consuming property into the state/ctx target so each target resolves to concrete literals!
+  function hasStrictAncestorDynamicVar(fin, varName) {
+    let cur = getParentFin(fin);
+    while (cur) {
+      const ds = dynamicVarsPerEl.get(cur);
+      if (ds && ds.has(varName)) return true;
+      cur = getParentFin(cur);
+    }
+    return false;
+  }
+
+  for (let i = 0; i < allWithRoot.length; i++) {
+    const fin = allWithRoot[i];
+    for (let b = 0; b < bands.length; b++) {
+      const selfMap = fin.bandMaps[b].get('self');
+      if (!selfMap || selfMap.size === 0) continue;
+
+      // Build transitive var-dep map for custom props visible on fin in band b
+      const localVarDeps = new Map();
+      for (const [, pMap] of fin.bandMaps[b].entries()) {
+        for (const [p, e] of pMap.entries()) {
+          if (p.startsWith('--') && e.value && e.value.indexOf('var(') !== -1) {
+            let ds = localVarDeps.get(p);
+            if (!ds) { ds = new Set(); localVarDeps.set(p, ds); }
+            extractVarRefs(e.value, ds);
+          }
+        }
+      }
+
+      // Compute transitive referenced auto-resolvable vars for each non-custom `self` prop
+      const selfConsumers = [];
+      for (const [prop, entry] of selfMap.entries()) {
+        if (prop.startsWith('--') || !entry.value || entry.value.indexOf('var(') === -1) continue;
+        const refs = new Set();
+        extractVarRefs(entry.value, refs);
+        const queue = Array.from(refs);
+        while (queue.length > 0) {
+          const v = queue.pop();
+          const deps = localVarDeps.get(v);
+          if (!deps) continue;
+          for (const d of deps) {
+            if (!refs.has(d)) { refs.add(d); queue.push(d); }
+          }
+        }
+        const autoRefs = [];
+        for (const v of refs) {
+          if (isAutoResolvableDynamicVar(v) && !hasStrictAncestorDynamicVar(fin, v)) {
+            autoRefs.push(v);
+          }
+        }
+        if (autoRefs.length > 0) {
+          selfConsumers.push({ prop, entry, autoRefs });
+        }
+      }
+      if (selfConsumers.length === 0) continue;
+
+      for (const [tKey, tMap] of fin.bandMaps[b].entries()) {
+        if (tKey === 'self' || tKey.indexOf('::') !== -1) continue;
+        const mutated = new Set();
+        for (const p of tMap.keys()) {
+          if (p.startsWith('--') && isAutoResolvableDynamicVar(p)) mutated.add(p);
+        }
+        if (mutated.size === 0) continue;
+        for (let c = 0; c < selfConsumers.length; c++) {
+          const cons = selfConsumers[c];
+          if (tMap.has(cons.prop)) continue;
+          if (cons.autoRefs.some(v => mutated.has(v))) {
+            tMap.set(cons.prop, { ...cons.entry });
+          }
+        }
+      }
+    }
+  }
+
   function makeBandResolver(fin, b, tKey) {
     // Resolve varName for element `fin` in band `b`, target `tKey`
     return function resolveFn(varName) {
       if (animatedVars.has(varName)) return null;
+      if (varName === '--tw-empty' && !allDefinedVars.has('--tw-empty')) {
+        return { status: 'value', value: '' };
+      }
       if (pageConstantVars.has(varName)) {
-        return { status: 'value', value: pageConstantVars.get(varName) };
+        return { status: 'value', value: cleanTwEmptyHack(pageConstantVars.get(varName)) };
       }
       if (!allDefinedVars.has(varName)) {
         return { status: 'undefined' };
       }
-      // Walk up [fin, parent, ..., rootFin] for static local/inherited custom property
+      const allowPerTarget = isAutoResolvableDynamicVar(varName);
+      // Walk up [fin, parent, ..., rootFin] for local/inherited custom property
       let cur = fin;
       let isSelfNode = true;
       while (cur) {
         const dynSet = dynamicVarsPerEl.get(cur);
         if (dynSet && dynSet.has(varName)) {
-          // If this node changes varName in a state/ctx/leftover, cannot statically substitute
-          return null;
+          if (!isSelfNode || !allowPerTarget) {
+            return null;
+          }
         }
         // Check target on self node first (only if tKey !== 'self'), then 'self'
         if (isSelfNode && tKey !== 'self') {
           const tm = cur.bandMaps[b].get(tKey);
           if (tm && tm.has(varName)) {
-            return { status: 'value', value: tm.get(varName).value };
+            return { status: 'value', value: cleanTwEmptyHack(tm.get(varName).value) };
           }
         }
         const sm = cur.bandMaps[b].get('self');
         if (sm && sm.has(varName)) {
-          return { status: 'value', value: sm.get(varName).value };
+          return { status: 'value', value: cleanTwEmptyHack(sm.get(varName).value) };
         }
         isSelfNode = false;
         cur = getParentFin(cur);
@@ -4761,8 +5853,11 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
     // Inside leftoverOrdered, only substitute strictly page-constant or globally-undefined vars
     return function resolveFn(varName) {
       if (animatedVars.has(varName)) return null;
+      if (varName === '--tw-empty' && !allDefinedVars.has('--tw-empty')) {
+        return { status: 'value', value: '' };
+      }
       if (pageConstantVars.has(varName)) {
-        return { status: 'value', value: pageConstantVars.get(varName) };
+        return { status: 'value', value: cleanTwEmptyHack(pageConstantVars.get(varName)) };
       }
       if (!allDefinedVars.has(varName)) {
         return { status: 'undefined' };
@@ -4772,7 +5867,9 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
   }
 
   function validateSubstituted(prop, rawNew) {
-    const collapsed = normalizeSubstitutedColorSyntax(rawNew.replace(/\s+/g, ' ').trim());
+    const noComments = stripCssComments(cleanTwEmptyHack(rawNew));
+    const calcSimp = simplifyCalcInValue(noComments);
+    const collapsed = normalizeSubstitutedColorSyntax(calcSimp.replace(/\s+/g, ' ').trim());
     if (collapsed === '') {
       if (prop === 'filter' || prop === 'backdrop-filter' || prop === '-webkit-backdrop-filter') {
         return 'none';
@@ -4803,9 +5900,34 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
         const resolver = makeBandResolver(fin, b, tKey);
         for (const [prop, entry] of Array.from(pMap.entries())) {
           if (prop.startsWith('--')) continue;
-          if (!entry.value || entry.value.indexOf('var(') === -1) continue;
+          if (!entry.value) continue;
+          if (entry.value.indexOf('var(') === -1) {
+            if (entry.value.indexOf('calc(') !== -1) {
+              const simplified = simplifyCalcInValue(entry.value);
+              if (simplified !== entry.value) {
+                const validated = validateSubstituted(prop, simplified);
+                if (validated !== null) {
+                  entry.value = validated;
+                  noOpsDropped++;
+                }
+              }
+            }
+            continue;
+          }
           const res = substituteVarsInValue(entry.value, resolver, 0);
-          if (!res.changed) continue;
+          if (!res.changed) {
+            if (entry.value.indexOf('calc(') !== -1) {
+              const simplified = simplifyCalcInValue(entry.value);
+              if (simplified !== entry.value) {
+                const validated = validateSubstituted(prop, simplified);
+                if (validated !== null) {
+                  entry.value = validated;
+                  noOpsDropped++;
+                }
+              }
+            }
+            continue;
+          }
           const validated = validateSubstituted(prop, res.value);
           if (validated !== null) {
             entry.value = validated;
@@ -4849,7 +5971,17 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
     for (let k = 0; k < fin.leftoverOrdered.length; k++) {
       const it = fin.leftoverOrdered[k];
       if (it.prop.startsWith('--')) continue;
-      if (!it.value || it.value.indexOf('var(') === -1) continue;
+      if (!it.value) continue;
+      if (it.value.indexOf('var(') === -1) {
+        if (it.value.indexOf('calc(') !== -1) {
+          const simplified = simplifyCalcInValue(it.value);
+          if (simplified !== it.value) {
+            const validated = validateSubstituted(it.prop, simplified);
+            if (validated !== null) it.value = validated;
+          }
+        }
+        continue;
+      }
       const res = substituteVarsInValue(it.value, leftoverResolver, 0);
       if (!res.changed) continue;
       const validated = validateSubstituted(it.prop, res.value);
@@ -5435,6 +6567,7 @@ function isClassEligibleForSplit(entry) {
   const fin = entry.fin;
   if (!fin || fin.isRoot || fin.isSvgDescendant) return false;
   if (fin.compressedLeftover && fin.compressedLeftover.length > 0) return false;
+  if (fin.needsFormControlWrapperContents) return false;
   if (entry.hasAncMarkers) return false;
 
   let declCount = 0;
@@ -5626,12 +6759,13 @@ function splitComponentModifiers(synth, bands, options, reportData) {
     // Sort group by document order of first use
     group.sort((a, b) => a.entry.firstOrder - b.entry.firstOrder);
 
-    // Derive shared base class name from the most common stem (stripping trailing -N suffix)
+    // Derive shared base semantic stem from the most common semantic in group
     const stemCounts = new Map();
     for (let g = 0; g < group.length; g++) {
-      const rawName = group[g].entry.className;
-      const withoutPrefix = rawName.startsWith(prefix) ? rawName.slice(prefix.length) : rawName;
-      const stem = withoutPrefix.replace(/-\d+$/, '');
+      const rawSem = group[g].entry.semantic || '';
+      const fallbackName = group[g].entry.className;
+      const withoutPrefix = fallbackName.startsWith(prefix) ? fallbackName.slice(prefix.length) : fallbackName;
+      const stem = rawSem || withoutPrefix.replace(/-[a-z0-9]{4,8}$/, '');
       stemCounts.set(stem, (stemCounts.get(stem) || 0) + 1);
     }
     let bestStem = 'component';
@@ -5640,7 +6774,7 @@ function splitComponentModifiers(synth, bands, options, reportData) {
       if (cnt > bestCount) { bestCount = cnt; bestStem = st; }
     }
 
-    // Reclaim group's old class names so base class can take clean `{prefix}{bestStem}`!
+    // Reclaim group's old temporary class names
     for (let g = 0; g < group.length; g++) {
       usedClassNames.delete(group[g].entry.className);
       replacedNames.add(group[g].entry.className);
@@ -5650,13 +6784,13 @@ function splitComponentModifiers(synth, bands, options, reportData) {
     const baseFin = makeSubsetFin(group[0].entry.fin, bands, fam => sharedSet.has(fam));
     addedEntries.push({
       className: baseClassName,
+      semantic: sanitizeSemantic(bestStem) || 'component',
       fin: baseFin,
       signature: 'comp:' + baseClassName,
       firstOrder: group[0].entry.firstOrder,
       isComponentBase: true
     });
 
-    let modCounter = 1;
     for (let g = 0; g < group.length; g++) {
       const oldEntry = group[g].entry;
       const modFin = makeSubsetFin(oldEntry.fin, bands, fam => !sharedSet.has(fam));
@@ -5673,23 +6807,25 @@ function splitComponentModifiers(synth, bands, options, reportData) {
       const modSig = canonicalStringify(modFin.compressedBands.map(tm => serializeTargetMap(tm, null)));
       let modClassName = modSigToClass.get(modSig);
       if (!modClassName) {
-        // Name modifier nicely when only 1 property differs (e.g. `ohc-reveal--delay-2`)
-        let modSuffix = String(++modCounter);
+        // Name modifier nicely when only 1 property differs (e.g. `card-base--delay`), hashed later
+        let modSuffix = 'mod';
         if (modFin.declCount === 1 && modFin.compressedBands[0].has('self')) {
           const onlyProp = Array.from(modFin.compressedBands[0].get('self').keys())[0];
           const shortProp = onlyProp.replace(/^transition-/, '').replace(/^animation-/, '').replace(/^background-/, 'bg-').replace(/^border-/, 'bd-');
-          modSuffix = sanitizeSemantic(shortProp) || modSuffix;
+          modSuffix = sanitizeSemantic(shortProp) || 'mod';
         }
-        let cand = baseClassName + '--' + modSuffix;
-        let bump = 2;
-        while (usedClassNames.has(cand)) {
-          cand = baseClassName + '--' + modSuffix + '-' + (bump++);
+        const modSemantic = (sanitizeSemantic(bestStem) || 'component') + '--' + modSuffix;
+        let cand = baseClassName + '--' + modSuffix + '-' + hashBase36(modSig, 5);
+        let bump = 6;
+        while (usedClassNames.has(cand) && bump <= 10) {
+          cand = baseClassName + '--' + modSuffix + '-' + hashBase36(modSig, bump++);
         }
         usedClassNames.add(cand);
         modClassName = cand;
         modSigToClass.set(modSig, modClassName);
         addedEntries.push({
           className: modClassName,
+          semantic: modSemantic,
           fin: modFin,
           signature: 'mod:' + modSig,
           firstOrder: oldEntry.firstOrder + 0.001,
@@ -5855,13 +6991,18 @@ function extractDesignTokens(rootFin, synth, bands, options, reportData) {
     }
   }
 
-  function allocVarName(desired) {
-    let cand = '--' + prefix + desired;
-    let n = 2;
-    while (existingVars.has(cand)) {
-      cand = '--' + prefix + desired + '-' + (n++);
+  const existingVarValues = new Map();
+  function allocVarName(desired, canonicalVal) {
+    const clean = sanitizeSemantic(desired) || 'tok';
+    const fullHash = hashBase36(canonicalVal, 10);
+    let len = 5;
+    let cand = '--' + prefix + clean + '-' + fullHash.slice(0, len);
+    while (existingVars.has(cand) && existingVarValues.get(cand) !== canonicalVal && len < fullHash.length) {
+      len++;
+      cand = '--' + prefix + clean + '-' + fullHash.slice(0, len);
     }
     existingVars.add(cand);
+    existingVarValues.set(cand, canonicalVal);
     return cand;
   }
 
@@ -5871,9 +7012,11 @@ function extractDesignTokens(rootFin, synth, bands, options, reportData) {
   const radiusTokenByKey = new Map();
   const tokenDefs = []; // { name, value }
 
-  // 1. Font tokens (ALL multi-family stacks used >= 1 time to prevent Oxygen stack truncation (C4 M3), plus single fonts >= 3)
+  // 1. Font tokens (ALL concrete font-family values used >= 1 time to prevent Oxygen stack truncation,
+  //    single-family `, sans-serif` mutation, and unintended Google variable-font auto-loading)
+  const GENERIC_OR_KW_FONT_RE = /^(?:inherit|initial|unset|revert|revert-layer|sans-serif|serif|monospace|cursive|fantasy|system-ui|emoji|math|fangsong)$/i;
   const sortedFonts = Array.from(fontCounts.entries())
-    .filter(([, rec]) => rec.isStack || rec.count >= 3)
+    .filter(([, rec]) => rec.isStack || !GENERIC_OR_KW_FONT_RE.test(rec.raw.trim()))
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
   for (let i = 0; i < sortedFonts.length; i++) {
     const [key, rec] = sortedFonts[i];
@@ -5881,55 +7024,52 @@ function extractDesignTokens(rootFin, synth, bands, options, reportData) {
     const desired = srcName
       ? (srcName.startsWith('font-') ? sanitizeSemantic(srcName) : 'font-' + sanitizeSemantic(srcName))
       : ('font-' + slugFromFontStack(rec.raw));
-    const varName = allocVarName(desired || ('font-' + (i + 1)));
+    const varName = allocVarName(desired || 'font', 'font:' + key);
     fontTokenByKey.set(key, varName);
     tokenDefs.push({ name: varName, value: rec.raw });
   }
 
-  // 2. Color tokens (used 3+ times across distinct rules, ordered by frequency)
+  // 2. Color tokens (used 3+ times across distinct rules, deterministic content-hashed names)
   const sortedColors = Array.from(colorCounts.entries())
     .filter(([, rec]) => rec.count >= 3)
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
-  let colorSeq = 1;
   for (let i = 0; i < sortedColors.length; i++) {
     const [key, rec] = sortedColors[i];
     const srcName = sourceVarNames.get(key);
-    let desired;
+    let desired = 'color';
     if (srcName) {
       const cleaned = sanitizeSemantic(srcName);
-      desired = cleaned && cleaned.startsWith('color-') ? cleaned : ('color-' + cleaned);
-    } else {
-      desired = 'color-' + (colorSeq++);
+      if (cleaned) desired = cleaned.startsWith('color-') ? cleaned : ('color-' + cleaned);
     }
-    const varName = allocVarName(desired);
+    const varName = allocVarName(desired, 'color:' + key);
     colorTokenByKey.set(key, varName);
     tokenDefs.push({ name: varName, value: rec.raw });
   }
 
-  // 3. Spacing tokens (used 3+ times across distinct rules, ordered by frequency)
+  // 3. Spacing tokens (used 3+ times across distinct rules, deterministic content-hashed names)
   const sortedSpace = Array.from(spaceCounts.entries())
     .filter(([, rec]) => rec.count >= 3)
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
-  let spaceSeq = 1;
   for (let i = 0; i < sortedSpace.length; i++) {
     const [key, rec] = sortedSpace[i];
     const srcName = sourceVarNames.get(key);
-    const desired = srcName ? ('space-' + sanitizeSemantic(srcName)) : ('space-' + (spaceSeq++));
-    const varName = allocVarName(desired);
+    const cleanSrc = srcName ? sanitizeSemantic(srcName) : '';
+    const desired = cleanSrc ? (cleanSrc.startsWith('space-') ? cleanSrc : 'space-' + cleanSrc) : 'space';
+    const varName = allocVarName(desired, 'space:' + key);
     spaceTokenByKey.set(key, varName);
     tokenDefs.push({ name: varName, value: rec.raw });
   }
 
-  // 4. Radius tokens (used 3+ times across distinct rules, ordered by frequency)
+  // 4. Radius tokens (used 3+ times across distinct rules, deterministic content-hashed names)
   const sortedRadii = Array.from(radiusCounts.entries())
     .filter(([, rec]) => rec.count >= 3)
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
-  let radSeq = 1;
   for (let i = 0; i < sortedRadii.length; i++) {
     const [key, rec] = sortedRadii[i];
     const srcName = sourceVarNames.get(key);
-    const desired = srcName ? ('radius-' + sanitizeSemantic(srcName)) : ('radius-' + (radSeq++));
-    const varName = allocVarName(desired);
+    const cleanSrc = srcName ? sanitizeSemantic(srcName) : '';
+    const desired = cleanSrc ? (cleanSrc.startsWith('radius-') ? cleanSrc : 'radius-' + cleanSrc) : 'radius';
+    const varName = allocVarName(desired, 'radius:' + key);
     radiusTokenByKey.set(key, varName);
     tokenDefs.push({ name: varName, value: rec.raw });
   }
@@ -6062,16 +7202,26 @@ function rewriteKeyframesInDeclarations(rootFin, allFins, keyframes, prefix) {
 
   const renameMap = new Map();
   const usedKfList = [];
+  const usedKfByName = new Map(); // newName -> bodyOnly
   const sortedNames = Array.from(referencedKf).sort();
 
   for (let i = 0; i < sortedNames.length; i++) {
     const oldName = sortedNames[i];
     const kf = keyframes.get(oldName);
     const bodyOnly = kf.cssText.replace(/^@(?:-webkit-|-moz-|-o-)?keyframes\s+[^\s{]+/i, '').trim();
-    const newName = prefix + 'kf-' + hashBase36(bodyOnly, 5);
+    const fullHash = hashBase36(bodyOnly, 10);
+    let len = 5;
+    let newName = prefix + 'kf-' + fullHash.slice(0, len);
+    while (usedKfByName.has(newName) && usedKfByName.get(newName) !== bodyOnly && len < fullHash.length) {
+      len++;
+      newName = prefix + 'kf-' + fullHash.slice(0, len);
+    }
     renameMap.set(oldName, newName);
-    const rewrittenCss = '@keyframes ' + newName + ' ' + bodyOnly;
-    usedKfList.push({ oldName, newName, cssText: rewrittenCss });
+    if (!usedKfByName.has(newName)) {
+      usedKfByName.set(newName, bodyOnly);
+      const rewrittenCss = '@keyframes ' + newName + ' ' + bodyOnly;
+      usedKfList.push({ oldName, newName, cssText: rewrittenCss });
+    }
   }
 
   function rewriteVal(val) {
@@ -6233,7 +7383,8 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
       const sigObj = {
         b: fin.compressedBands.map(tm => serializeTargetMap(tm, resolveCtxKey)),
         l: null,
-        m: hasMarkers ? Array.from(markers).sort() : null
+        m: hasMarkers ? Array.from(markers).sort() : null,
+        f: fin.needsFormControlWrapperContents ? 1 : null
       };
 
       if (fin.compressedLeftover && fin.compressedLeftover.length > 0) {
@@ -6251,16 +7402,19 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
       let cls = sigToClass.get(sigStr);
       if (!cls) {
         const semantic = deriveContextSemanticName(fin.el, fin);
-        let candidate = prefix + semantic;
-        let suffix = 2;
-        while (usedNames.has(candidate) && usedNames.get(candidate) !== sigStr) {
-          candidate = prefix + semantic + '-' + (suffix++);
+        const hFull = hashBase36(sigStr, 10);
+        let len = 5;
+        let candidate = prefix + semantic + '-' + hFull.slice(0, len);
+        while (usedNames.has(candidate) && usedNames.get(candidate) !== sigStr && len < hFull.length) {
+          len++;
+          candidate = prefix + semantic + '-' + hFull.slice(0, len);
         }
         cls = candidate;
         sigToClass.set(sigStr, cls);
         usedNames.set(cls, sigStr);
         classRegistry.set(cls, {
           className: cls,
+          semantic,
           fin,
           signature: sigStr,
           firstOrder: fin.docOrder,
@@ -6331,6 +7485,245 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
     orderedClasses,
     svgDescClasses: Array.from(svgDescClasses.values())
   };
+}
+
+function canonicalFinOwnSig(fin, bands) {
+  const bArr = [];
+  for (let b = 0; b < bands.length; b++) {
+    const tm = fin.compressedBands[b];
+    if (!tm || tm.size === 0) {
+      bArr.push(null);
+      continue;
+    }
+    const keys = Array.from(tm.keys()).filter(k => !k.startsWith('ctx:')).sort(compareTargetKeysForEmit);
+    if (keys.length === 0) {
+      bArr.push(null);
+      continue;
+    }
+    const obj = {};
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const decl = formatDeclList(tm.get(k));
+      if (decl) obj[k] = decl;
+    }
+    bArr.push(Object.keys(obj).length > 0 ? obj : null);
+  }
+  const lArr = [];
+  if (fin.compressedLeftover && fin.compressedLeftover.length > 0) {
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.targetKey && it.targetKey.startsWith('ctx:')) continue;
+      lArr.push([it.mediaKey || '', it.targetKey || 'self', it.prop, it.important ? it.value + '!' : it.value]);
+    }
+  }
+  return canonicalStringify({ b: bArr, l: lArr.length > 0 ? lArr : null, f: fin.needsFormControlWrapperContents ? 1 : null });
+}
+
+function formatCleanSemanticStem(entry) {
+  const raw = entry.semantic || 'el';
+  if (entry.isModifier && raw.indexOf('--') !== -1) {
+    const idx = raw.indexOf('--');
+    const left = sanitizeSemantic(raw.slice(0, idx)) || 'comp';
+    const right = sanitizeSemantic(raw.slice(idx + 2)) || 'mod';
+    return left + '--' + right;
+  }
+  return sanitizeSemantic(raw) || 'el';
+}
+
+function finalizeContentHashedNames(synth, bands, options) {
+  const prefix = (options && options.prefix) || 'ohc-';
+  const ordered = synth.orderedClasses || [];
+  const svgDescs = synth.svgDescClasses || [];
+
+  const ownSigByOld = new Map();
+  const ownHashByOld = new Map();
+  ownHashByOld.set(synth.tempRootClass, 'ROOT');
+
+  for (let i = 0; i < ordered.length; i++) {
+    const entry = ordered[i];
+    const sig = canonicalFinOwnSig(entry.fin, bands);
+    ownSigByOld.set(entry.className, sig);
+    ownHashByOld.set(entry.className, hashBase36(sig, 8));
+  }
+
+  // Index incoming & outgoing ctx rules per old class name
+  const incomingCtxByOld = new Map(); // oldSubjName -> Array<string>
+  const outgoingCtxByOldAnc = new Map(); // oldAncName -> Array<{ subjOldName, keyPrefix, declSig }>
+
+  for (let i = 0; i < ordered.length; i++) {
+    const entry = ordered[i];
+    const fin = entry.fin;
+    if (!fin.ctxMeta || fin.ctxMeta.size === 0) continue;
+
+    const inList = [];
+    for (let b = 0; b < bands.length; b++) {
+      const tm = fin.compressedBands[b];
+      if (!tm) continue;
+      for (const [tKey, pMap] of tm.entries()) {
+        if (!tKey.startsWith('ctx:')) continue;
+        const meta = fin.ctxMeta.get(tKey);
+        if (!meta) continue;
+        const rawAnc = synth.elToClass.get(meta.ancEl);
+        if (!rawAnc) continue;
+        const ancOld = rawAnc.split(/\s+/)[0];
+        const declSig = formatDeclList(pMap);
+        if (!declSig) continue;
+        const ancOwnHash = ownHashByOld.get(ancOld) || ancOld;
+        inList.push('b' + b + '|' + ancOwnHash + '|' + meta.ancDyn + '|' + meta.comb + '|' + (meta.subjectSuffix || '') + '|' + declSig);
+        let outArr = outgoingCtxByOldAnc.get(ancOld);
+        if (!outArr) { outArr = []; outgoingCtxByOldAnc.set(ancOld, outArr); }
+        outArr.push({
+          subjOldName: entry.className,
+          keyPrefix: 'b' + b + '|' + meta.ancDyn + '|' + meta.comb + '|' + (meta.subjectSuffix || ''),
+          declSig
+        });
+      }
+    }
+    if (fin.compressedLeftover && fin.compressedLeftover.length > 0) {
+      for (let k = 0; k < fin.compressedLeftover.length; k++) {
+        const it = fin.compressedLeftover[k];
+        if (!it.targetKey || !it.targetKey.startsWith('ctx:')) continue;
+        const meta = fin.ctxMeta.get(it.targetKey);
+        if (!meta) continue;
+        const rawAnc = synth.elToClass.get(meta.ancEl);
+        if (!rawAnc) continue;
+        const ancOld = rawAnc.split(/\s+/)[0];
+        const ancOwnHash = ownHashByOld.get(ancOld) || ancOld;
+        const valSig = it.prop + ':' + (it.important ? it.value + '!' : it.value);
+        inList.push('l|' + (it.mediaKey || '') + '|' + ancOwnHash + '|' + meta.ancDyn + '|' + meta.comb + '|' + (meta.subjectSuffix || '') + '|' + valSig);
+        let outArr = outgoingCtxByOldAnc.get(ancOld);
+        if (!outArr) { outArr = []; outgoingCtxByOldAnc.set(ancOld, outArr); }
+        outArr.push({
+          subjOldName: entry.className,
+          keyPrefix: 'l|' + (it.mediaKey || '') + '|' + meta.ancDyn + '|' + meta.comb + '|' + (meta.subjectSuffix || ''),
+          declSig: valSig
+        });
+      }
+    }
+    if (inList.length > 0) {
+      inList.sort();
+      incomingCtxByOld.set(entry.className, inList);
+    }
+  }
+
+  // Finalize SVG descendant class names first and index them under their owning SVG class
+  const svgDescFinalByOld = new Map();
+  const outgoingSvgByOldSvg = new Map();
+  const usedSvgDescNames = new Map(); // finalDescName -> sig
+
+  for (let i = 0; i < svgDescs.length; i++) {
+    const item = svgDescs[i];
+    const svgOwnHash = ownHashByOld.get(item.svgClass) || '';
+    const descSig = canonicalFinOwnSig(item.fin, bands) + '|svg:' + svgOwnHash;
+    const hFull = hashBase36(descSig, 10);
+    let len = 5;
+    let finalDesc = prefix + 'svgp-' + hFull.slice(0, len);
+    while (usedSvgDescNames.has(finalDesc) && usedSvgDescNames.get(finalDesc) !== descSig && len < hFull.length) {
+      len++;
+      finalDesc = prefix + 'svgp-' + hFull.slice(0, len);
+    }
+    usedSvgDescNames.set(finalDesc, descSig);
+    svgDescFinalByOld.set(item.className, finalDesc);
+    let outSvg = outgoingSvgByOldSvg.get(item.svgClass);
+    if (!outSvg) { outSvg = []; outgoingSvgByOldSvg.set(item.svgClass, outSvg); }
+    outSvg.push(finalDesc + '|' + descSig);
+  }
+
+  // Stabilize final content-hashed class names (DAG fixpoint: leaf subjects -> ancestors)
+  let finalNameByOld = new Map();
+  let fullSigByOld = new Map();
+  for (let pass = 0; pass < 6; pass++) {
+    const nextFinal = new Map();
+    const nextFullSig = new Map();
+    const usedBySig = new Map(); // candidateName -> fullSig
+    let changed = false;
+
+    for (let i = 0; i < ordered.length; i++) {
+      const entry = ordered[i];
+      const oldName = entry.className;
+      const inCtx = incomingCtxByOld.get(oldName) || null;
+      const rawOutCtx = outgoingCtxByOldAnc.get(oldName);
+      let outCtx = null;
+      if (rawOutCtx && rawOutCtx.length > 0) {
+        outCtx = rawOutCtx.map(x => {
+          const subjFinal = finalNameByOld.get(x.subjOldName) || ownHashByOld.get(x.subjOldName) || x.subjOldName;
+          return x.keyPrefix + '|' + subjFinal + '|' + x.declSig;
+        }).sort();
+      }
+      const rawOutSvg = outgoingSvgByOldSvg.get(oldName);
+      const outSvg = rawOutSvg && rawOutSvg.length > 0 ? rawOutSvg.slice().sort() : null;
+
+      const fullSig = canonicalStringify({
+        o: ownSigByOld.get(oldName),
+        i: inCtx,
+        x: outCtx,
+        s: outSvg
+      });
+
+      const stem = formatCleanSemanticStem(entry);
+      const hFull = hashBase36(fullSig, 10);
+      let len = 5;
+      let cand = prefix + stem + '-' + hFull.slice(0, len);
+      while (usedBySig.has(cand) && usedBySig.get(cand) !== fullSig && len < hFull.length) {
+        len++;
+        cand = prefix + stem + '-' + hFull.slice(0, len);
+      }
+      usedBySig.set(cand, fullSig);
+      nextFinal.set(oldName, cand);
+      nextFullSig.set(oldName, fullSig);
+      if (finalNameByOld.get(oldName) !== cand) {
+        changed = true;
+      }
+    }
+
+    finalNameByOld = nextFinal;
+    fullSigByOld = nextFullSig;
+    if (!changed) break;
+  }
+
+  // Apply final names & deduplicate identical classes (keep earliest firstOrder)
+  const deduped = [];
+  const seenFinal = new Set();
+  for (let i = 0; i < ordered.length; i++) {
+    const entry = ordered[i];
+    const oldName = entry.className;
+    const finalName = finalNameByOld.get(oldName) || oldName;
+    entry.className = finalName;
+    entry.signature = fullSigByOld.get(oldName) || entry.signature;
+    if (!seenFinal.has(finalName)) {
+      seenFinal.add(finalName);
+      deduped.push(entry);
+    }
+  }
+  synth.orderedClasses = deduped;
+
+  // Remap elToClass (handles single classes, split "base mod" pairs, and SVG descendant classes)
+  for (const [el, rawCls] of Array.from(synth.elToClass.entries())) {
+    if (!rawCls || rawCls === synth.tempRootClass) continue;
+    const parts = rawCls.split(/\s+/).filter(Boolean);
+    const mapped = [];
+    for (let i = 0; i < parts.length; i++) {
+      const tok = parts[i];
+      const next = finalNameByOld.get(tok) || svgDescFinalByOld.get(tok) || tok;
+      if (mapped.indexOf(next) === -1) mapped.push(next);
+    }
+    synth.elToClass.set(el, mapped.join(' '));
+  }
+
+  // Remap svgDescClasses
+  const dedupedSvg = [];
+  const seenSvgKey = new Set();
+  for (let i = 0; i < svgDescs.length; i++) {
+    const item = svgDescs[i];
+    item.className = svgDescFinalByOld.get(item.className) || item.className;
+    item.svgClass = finalNameByOld.get(item.svgClass) || item.svgClass;
+    const k = item.svgClass + '::' + item.className;
+    if (!seenSvgKey.has(k)) {
+      seenSvgKey.add(k);
+      dedupedSvg.push(item);
+    }
+  }
+  synth.svgDescClasses = dedupedSvg;
 }
 
 // ===== emit-css.js =====
@@ -6459,6 +7852,22 @@ function compactBorders(pMap) {
   }
 }
 
+function sanitizeCssValueForEmit(val) {
+  if (!val || (val.indexOf('<') === -1 && val.indexOf('</') === -1)) return val;
+  let out = val.replace(
+    /url\(\s*("data:image\/svg\+xml[^"]*"|'data:image\/svg\+xml[^']*'|data:image\/svg\+xml[^)\s]*)\s*\)/gi,
+    (m, inner) => {
+      if (/;base64,/i.test(inner)) return m;
+      const encoded = inner.replace(/</g, '%3C').replace(/>/g, '%3E');
+      return 'url(' + encoded + ')';
+    }
+  );
+  if (out.indexOf('</') !== -1) {
+    out = out.replace(/<\//g, '\\3c /');
+  }
+  return out;
+}
+
 function formatDeclList(rawMap) {
   const pMap = new Map(rawMap);
   if (!pMap.has('padding')) compactFourSides(pMap, 'padding-', '', 'padding');
@@ -6486,7 +7895,7 @@ function formatDeclList(rawMap) {
   const parts = [];
   for (let i = 0; i < entries.length; i++) {
     const [prop, entry] = entries[i];
-    parts.push(prop + ':' + entry.value + (entry.important ? '!important' : ''));
+    parts.push(prop + ':' + sanitizeCssValueForEmit(entry.value) + (entry.important ? '!important' : ''));
   }
   return parts.join(';');
 }
@@ -6502,6 +7911,10 @@ function buildSelectorForTarget(className, tKey, fin, elToClass) {
     const ancClass = elToClass.get(meta.ancEl);
     if (!ancClass) return null;
     const combStr = meta.comb === ' ' ? ' ' : (' ' + meta.comb + ' ');
+    if (meta.wrapFormControlSibling) {
+      const ancSel = '.' + ancClass + meta.ancDyn;
+      return ':is(' + ancSel + ', div:has(> ' + ancSel + '))' + combStr + '.' + className + (meta.subjectSuffix || '');
+    }
     return '.' + ancClass + meta.ancDyn + combStr + '.' + className + (meta.subjectSuffix || '');
   }
   return null;
@@ -6599,12 +8012,7 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
     dialectLines.push(usedKeyframes[i].cssText);
   }
 
-  // Compute deterministic final root class name from whole dialect CSS
   const rawDialect = dialectLines.join('\n');
-  const rootHash = hashBase36(rawDialect || 'empty', 5);
-  const finalRootClass = prefix + 'page-' + rootHash;
-
-  const finalDialectCss = rawDialect.split(synth.tempRootClass).join(finalRootClass);
 
   // Build leftover CSS:
   // 1. @import for Google Fonts
@@ -6646,6 +8054,23 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
   }
 
   function emitLeftoverFor(className, fin) {
+    if (fin.needsFormControlWrapperContents) {
+      const childSels = [];
+      const ctrls = fin.wrappedFormControlChildren || [];
+      for (let c = 0; c < ctrls.length; c++) {
+        const cCls = synth.elToClass.get(ctrls[c]);
+        if (cCls) {
+          const first = '.' + cCls.split(/\s+/)[0];
+          if (childSels.indexOf('> ' + first) === -1) childSels.push('> ' + first);
+        } else {
+          const tag = (ctrls[c].tagName || '').toLowerCase();
+          if (tag && childSels.indexOf('> ' + tag) === -1) childSels.push('> ' + tag);
+        }
+      }
+      if (childSels.length > 0) {
+        leftoverLines.push('.' + className + '>div:has(' + childSels.join(',') + '){display:contents}');
+      }
+    }
     if (!fin.compressedLeftover || fin.compressedLeftover.length === 0) return;
     // Coalesce consecutive entries sharing the exact same (mediaKey, selector) without reordering across priorities
     const runs = [];
@@ -6699,7 +8124,21 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
     verbatimReport.push({ media: mKey, rules: ruleCount });
   }
 
-  const finalLeftoverCss = leftoverLines.join('\n').split(synth.tempRootClass).join(finalRootClass);
+  const rawLeftover = leftoverLines.join('\n');
+
+  // Compute deterministic final root class name from whole page CSS (dialect + leftover)
+  const usedClassSet = new Set(synth.orderedClasses.map(e => e.className));
+  const rootSeed = (rawDialect || 'empty') + '\n/*L*/\n' + rawLeftover;
+  const fullRootHash = hashBase36(rootSeed, 10);
+  let rootHashLen = 5;
+  let finalRootClass = prefix + 'page-' + fullRootHash.slice(0, rootHashLen);
+  while (usedClassSet.has(finalRootClass) && rootHashLen < fullRootHash.length) {
+    rootHashLen++;
+    finalRootClass = prefix + 'page-' + fullRootHash.slice(0, rootHashLen);
+  }
+
+  const finalDialectCss = rawDialect.split(synth.tempRootClass).join(finalRootClass);
+  const finalLeftoverCss = rawLeftover.split(synth.tempRootClass).join(finalRootClass);
 
   // Update report metrics
   reportData.breakpoints.verbatim = verbatimReport;
@@ -6817,7 +8256,77 @@ function isExternalSvgUseEl(el) {
   return false;
 }
 
-function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview) {
+const BLOCK_HTML_TAGS = new Set([
+  'address', 'article', 'aside', 'blockquote', 'details', 'dialog', 'dd', 'div',
+  'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main',
+  'nav', 'ol', 'p', 'pre', 'section', 'table', 'tbody', 'thead', 'tfoot', 'tr', 'ul'
+]);
+
+function finHasFlexOrGridDisplay(fin) {
+  if (!fin || !fin.bandMaps) return false;
+  for (let b = 0; b < fin.bandMaps.length; b++) {
+    const sm = fin.bandMaps[b].get('self');
+    const d = sm ? sm.get('display') : null;
+    if (d && (d.value === 'flex' || d.value === 'inline-flex' || d.value === 'grid' || d.value === 'inline-grid')) {
+      return true;
+    }
+  }
+  if (fin.compressedLeftover) {
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.targetKey === 'self' && it.prop === 'display' &&
+          (it.value === 'flex' || it.value === 'inline-flex' || it.value === 'grid' || it.value === 'inline-grid')) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function finHasNonPositionedPseudo(fin) {
+  if (!fin || !fin.bandMaps) return false;
+  for (let b = 0; b < fin.bandMaps.length; b++) {
+    for (const [tKey, pMap] of fin.bandMaps[b].entries()) {
+      if (!tKey.endsWith('::before') && !tKey.endsWith('::after')) continue;
+      const c = pMap.get('content');
+      if (!c || !c.value || c.value === 'none' || c.value === 'normal') continue;
+      const pos = pMap.get('position');
+      if (pos && (pos.value === 'absolute' || pos.value === 'fixed')) continue;
+      return true;
+    }
+  }
+  if (fin.compressedLeftover) {
+    const pseudoContent = new Set();
+    const pseudoAbs = new Set();
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (!it.targetKey || (!it.targetKey.endsWith('::before') && !it.targetKey.endsWith('::after'))) continue;
+      if (it.prop === 'content' && it.value && it.value !== 'none' && it.value !== 'normal') pseudoContent.add(it.targetKey);
+      if (it.prop === 'position' && (it.value === 'absolute' || it.value === 'fixed')) pseudoAbs.add(it.targetKey);
+    }
+    for (const tk of pseudoContent) {
+      if (!pseudoAbs.has(tk)) return true;
+    }
+  }
+  return false;
+}
+
+function finNeedsListInlineWrap(fin) {
+  if (!fin || !fin.bandMaps) return false;
+  if (finHasNonPositionedPseudo(fin)) return true;
+  for (let b = 0; b < fin.bandMaps.length; b++) {
+    const sm = fin.bandMaps[b].get('self');
+    if (!sm) continue;
+    const lsp = sm.get('list-style-position');
+    if (lsp && lsp.value === 'inside') return true;
+    const to = sm.get('text-overflow');
+    if (to && to.value && to.value !== 'clip' && to.value !== 'initial') return true;
+  }
+  return false;
+}
+
+function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxes) {
   const tagName = el.tagName; // preserve SVG case (linearGradient, clipPath, etc.)
   const tagLower = (tagName || '').toLowerCase();
   if (UNSAFE_REMOVE_TAGS.has(tagLower) || SKIP_TAGS.has(tagLower)) return '';
@@ -6862,20 +8371,28 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview) {
     }
   }
 
+  if (isSvgRoot && !forPreview && svgBoxes) {
+    const box = svgBoxes.get(el);
+    if (box && box.needsBlackFill && !emittedAttrNames.has('fill')) {
+      attrs.push('fill="rgb(0, 0, 0)"');
+      emittedAttrNames.add('fill');
+    }
+  }
+
   let out = '<' + tagName + (attrs.length ? ' ' + attrs.join(' ') : '') + '>';
   for (let i = 0; i < el.childNodes.length; i++) {
     const child = el.childNodes[i];
     if (child.nodeType === 3) {
       out += escapeHtmlText(child.nodeValue);
     } else if (child.nodeType === 1) {
-      out += serializeSvgNode(child, finByEl, elToClass, false, forPreview);
+      out += serializeSvgNode(child, finByEl, elToClass, false, forPreview, svgBoxes);
     }
   }
   out += '</' + tagName + '>';
   return out;
 }
 
-function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPreview) {
+function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPreview, svgBoxes) {
   const body = document.body;
   if (!body) return '<div class="' + escapeHtmlAttr(rootClass) + '"></div>';
 
@@ -6901,11 +8418,11 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
     if (tagLower === 'svg') {
       const svgCls = elToClass.get(node) || '';
       if (forPreview) {
-        const innerSvg = serializeSvgNode(node, finByEl, elToClass, true, true);
+        const innerSvg = serializeSvgNode(node, finByEl, elToClass, true, true, svgBoxes);
         const wrapCls = svgCls ? (svgCls + ' ohc-svg') : 'ohc-svg';
         return '<div class="' + escapeHtmlAttr(wrapCls) + '"' + srcIdxAttr + '>' + innerSvg + '</div>';
       }
-      return serializeSvgNode(node, finByEl, elToClass, true, false);
+      return serializeSvgNode(node, finByEl, elToClass, true, false, svgBoxes);
     }
 
     const attrs = [];
@@ -6953,9 +8470,72 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
       return '<' + tagLower + (attrs.length ? ' ' + attrs.join(' ') : '') + '>';
     }
 
+    // C.5: Oxygen wraps bare text inside <li> and mixed element+text containers in a block <div class="oxy-text">,
+    // breaking inline ::before/::after bullets and flex/grid item counts/blockification.
+    // Emit surgical explicit <span> wrappers in dialect HTML so Oxygen maps them to inline <span class="oxy-text">.
     let inner = '';
-    for (let i = 0; i < node.childNodes.length; i++) {
-      inner += walkNode(node.childNodes[i]);
+    if (!forPreview && fin) {
+      const isFlexOrGrid = finHasFlexOrGridDisplay(fin);
+      const visibleElemChildren = [];
+      let hasNonWsText = false;
+      for (let i = 0; i < node.childNodes.length; i++) {
+        const ch = node.childNodes[i];
+        if (ch.nodeType === 3 && ch.nodeValue && ch.nodeValue.trim() !== '') {
+          hasNonWsText = true;
+        } else if (ch.nodeType === 1) {
+          const ct = (ch.tagName || '').toLowerCase();
+          if (!UNSAFE_REMOVE_TAGS.has(ct) && !SKIP_TAGS.has(ct) &&
+              !(ch.hasAttribute && (ch.hasAttribute('data-ohc-host') || ch.hasAttribute('data-ohc-harness')))) {
+            visibleElemChildren.push(ch);
+          }
+        }
+      }
+
+      if (isFlexOrGrid && hasNonWsText && visibleElemChildren.length > 0) {
+        // Wrap each direct non-whitespace text node in <span> so it stays an independent flex/grid item
+        for (let i = 0; i < node.childNodes.length; i++) {
+          const ch = node.childNodes[i];
+          if (ch.nodeType === 3) {
+            const trimmed = ch.nodeValue ? ch.nodeValue.trim() : '';
+            if (trimmed) inner += '<span>' + escapeHtmlText(trimmed) + '</span>';
+          } else {
+            inner += walkNode(ch);
+          }
+        }
+      } else if (tagLower === 'li' && !isFlexOrGrid && finNeedsListInlineWrap(fin)) {
+        const hasBlockChild = visibleElemChildren.some(c => BLOCK_HTML_TAGS.has((c.tagName || '').toLowerCase()));
+        const isAlreadySingleSpan = !hasNonWsText && visibleElemChildren.length === 1 &&
+          (visibleElemChildren[0].tagName || '').toLowerCase() === 'span';
+        if (!hasBlockChild && !isAlreadySingleSpan) {
+          const hasClassedChild = visibleElemChildren.some(c => Boolean(elToClass.get(c)));
+          if (!hasClassedChild) {
+            // Inline phrasing only (e.g. "Bare text" or "Prefix <strong>Bold</strong> suffix") -> single <span>
+            let rawInner = '';
+            for (let i = 0; i < node.childNodes.length; i++) rawInner += walkNode(node.childNodes[i]);
+            inner = rawInner.trim() ? '<span>' + rawInner + '</span>' : rawInner;
+          } else if (hasNonWsText) {
+            // Mix of classed inline children + direct text -> wrap direct non-ws text nodes individually
+            for (let i = 0; i < node.childNodes.length; i++) {
+              const ch = node.childNodes[i];
+              if (ch.nodeType === 3 && ch.nodeValue && ch.nodeValue.trim() !== '') {
+                inner += '<span>' + escapeHtmlText(ch.nodeValue) + '</span>';
+              } else {
+                inner += walkNode(ch);
+              }
+            }
+          } else {
+            for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+          }
+        } else {
+          for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+        }
+      } else {
+        for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+      }
+    } else {
+      for (let i = 0; i < node.childNodes.length; i++) {
+        inner += walkNode(node.childNodes[i]);
+      }
     }
     return '<' + tagLower + (attrs.length ? ' ' + attrs.join(' ') : '') + '>' + inner + '</' + tagLower + '>';
   }
@@ -6987,10 +8567,12 @@ function captureSvgBoxes() {
     if (svg.parentElement && svg.parentElement.closest('svg')) continue;
     const rect = svg.getBoundingClientRect();
     const cs = window.getComputedStyle(svg);
+    const hasFillAttr = svg.hasAttribute('fill');
     boxes.set(svg, {
       width: rect.width,
       height: rect.height,
-      display: cs.display || ''
+      display: cs.display || '',
+      needsBlackFill: !hasFillAttr && cs.fill === 'rgb(0, 0, 0)' && cs.color !== 'rgb(0, 0, 0)'
     });
   }
   return boxes;
@@ -7055,6 +8637,19 @@ async function compile(userOptions) {
   options.sourceHtmlFontSizePx = document.documentElement
     ? (parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16)
     : 16;
+  options.sourceBodyTopCollapsed = false;
+  if (document.body) {
+    const bcs = window.getComputedStyle(document.body);
+    const bmTop = parseFloat(bcs.marginTop) || 0;
+    const bpTop = parseFloat(bcs.paddingTop) || 0;
+    const bbTop = parseFloat(bcs.borderTopWidth) || 0;
+    if (bmTop > 0 && bpTop === 0 && bbTop === 0) {
+      const bRectTop = document.body.getBoundingClientRect().top + window.scrollY;
+      if (bRectTop > bmTop + 0.5) {
+        options.sourceBodyTopCollapsed = true;
+      }
+    }
+  }
 
   // Step 1: Collect rules
   const tCollect = performance.now();
@@ -7148,6 +8743,8 @@ async function compile(userOptions) {
   splitComponentModifiers(synth, bands, options, reportData);
   // Output quality Pass (c): extract page-scoped design tokens (fonts, colors, spacing, radii) onto root class
   extractDesignTokens(resolved.rootFin, synth, bands, options, reportData);
+  // Finalize collision-safe deterministic content-hashed class names (after splitting & token extraction)
+  finalizeContentHashedNames(synth, bands, options);
   timings.synthesizeMs = Math.round(performance.now() - tSynth);
 
   // Step 12 & 14: Emit CSS and HTML (both dialect and preview variants)
@@ -7170,7 +8767,8 @@ async function compile(userOptions) {
     synth.elToClass,
     options,
     reportData,
-    false
+    false,
+    svgBoxes
   );
   const previewHtml = emitBodyHtml(
     emittedCss.rootClass,
@@ -7178,7 +8776,8 @@ async function compile(userOptions) {
     synth.elToClass,
     options,
     null,
-    true
+    true,
+    svgBoxes
   );
   timings.emitMs = Math.round(performance.now() - tEmit);
   timings.totalMs = Math.round(performance.now() - t0);

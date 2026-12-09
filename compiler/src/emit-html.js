@@ -100,7 +100,77 @@ function isExternalSvgUseEl(el) {
   return false;
 }
 
-function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview) {
+const BLOCK_HTML_TAGS = new Set([
+  'address', 'article', 'aside', 'blockquote', 'details', 'dialog', 'dd', 'div',
+  'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form',
+  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main',
+  'nav', 'ol', 'p', 'pre', 'section', 'table', 'tbody', 'thead', 'tfoot', 'tr', 'ul'
+]);
+
+function finHasFlexOrGridDisplay(fin) {
+  if (!fin || !fin.bandMaps) return false;
+  for (let b = 0; b < fin.bandMaps.length; b++) {
+    const sm = fin.bandMaps[b].get('self');
+    const d = sm ? sm.get('display') : null;
+    if (d && (d.value === 'flex' || d.value === 'inline-flex' || d.value === 'grid' || d.value === 'inline-grid')) {
+      return true;
+    }
+  }
+  if (fin.compressedLeftover) {
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.targetKey === 'self' && it.prop === 'display' &&
+          (it.value === 'flex' || it.value === 'inline-flex' || it.value === 'grid' || it.value === 'inline-grid')) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function finHasNonPositionedPseudo(fin) {
+  if (!fin || !fin.bandMaps) return false;
+  for (let b = 0; b < fin.bandMaps.length; b++) {
+    for (const [tKey, pMap] of fin.bandMaps[b].entries()) {
+      if (!tKey.endsWith('::before') && !tKey.endsWith('::after')) continue;
+      const c = pMap.get('content');
+      if (!c || !c.value || c.value === 'none' || c.value === 'normal') continue;
+      const pos = pMap.get('position');
+      if (pos && (pos.value === 'absolute' || pos.value === 'fixed')) continue;
+      return true;
+    }
+  }
+  if (fin.compressedLeftover) {
+    const pseudoContent = new Set();
+    const pseudoAbs = new Set();
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (!it.targetKey || (!it.targetKey.endsWith('::before') && !it.targetKey.endsWith('::after'))) continue;
+      if (it.prop === 'content' && it.value && it.value !== 'none' && it.value !== 'normal') pseudoContent.add(it.targetKey);
+      if (it.prop === 'position' && (it.value === 'absolute' || it.value === 'fixed')) pseudoAbs.add(it.targetKey);
+    }
+    for (const tk of pseudoContent) {
+      if (!pseudoAbs.has(tk)) return true;
+    }
+  }
+  return false;
+}
+
+function finNeedsListInlineWrap(fin) {
+  if (!fin || !fin.bandMaps) return false;
+  if (finHasNonPositionedPseudo(fin)) return true;
+  for (let b = 0; b < fin.bandMaps.length; b++) {
+    const sm = fin.bandMaps[b].get('self');
+    if (!sm) continue;
+    const lsp = sm.get('list-style-position');
+    if (lsp && lsp.value === 'inside') return true;
+    const to = sm.get('text-overflow');
+    if (to && to.value && to.value !== 'clip' && to.value !== 'initial') return true;
+  }
+  return false;
+}
+
+function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxes) {
   const tagName = el.tagName; // preserve SVG case (linearGradient, clipPath, etc.)
   const tagLower = (tagName || '').toLowerCase();
   if (UNSAFE_REMOVE_TAGS.has(tagLower) || SKIP_TAGS.has(tagLower)) return '';
@@ -145,20 +215,28 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview) {
     }
   }
 
+  if (isSvgRoot && !forPreview && svgBoxes) {
+    const box = svgBoxes.get(el);
+    if (box && box.needsBlackFill && !emittedAttrNames.has('fill')) {
+      attrs.push('fill="rgb(0, 0, 0)"');
+      emittedAttrNames.add('fill');
+    }
+  }
+
   let out = '<' + tagName + (attrs.length ? ' ' + attrs.join(' ') : '') + '>';
   for (let i = 0; i < el.childNodes.length; i++) {
     const child = el.childNodes[i];
     if (child.nodeType === 3) {
       out += escapeHtmlText(child.nodeValue);
     } else if (child.nodeType === 1) {
-      out += serializeSvgNode(child, finByEl, elToClass, false, forPreview);
+      out += serializeSvgNode(child, finByEl, elToClass, false, forPreview, svgBoxes);
     }
   }
   out += '</' + tagName + '>';
   return out;
 }
 
-function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPreview) {
+function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPreview, svgBoxes) {
   const body = document.body;
   if (!body) return '<div class="' + escapeHtmlAttr(rootClass) + '"></div>';
 
@@ -184,11 +262,11 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
     if (tagLower === 'svg') {
       const svgCls = elToClass.get(node) || '';
       if (forPreview) {
-        const innerSvg = serializeSvgNode(node, finByEl, elToClass, true, true);
+        const innerSvg = serializeSvgNode(node, finByEl, elToClass, true, true, svgBoxes);
         const wrapCls = svgCls ? (svgCls + ' ohc-svg') : 'ohc-svg';
         return '<div class="' + escapeHtmlAttr(wrapCls) + '"' + srcIdxAttr + '>' + innerSvg + '</div>';
       }
-      return serializeSvgNode(node, finByEl, elToClass, true, false);
+      return serializeSvgNode(node, finByEl, elToClass, true, false, svgBoxes);
     }
 
     const attrs = [];
@@ -236,9 +314,72 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
       return '<' + tagLower + (attrs.length ? ' ' + attrs.join(' ') : '') + '>';
     }
 
+    // C.5: Oxygen wraps bare text inside <li> and mixed element+text containers in a block <div class="oxy-text">,
+    // breaking inline ::before/::after bullets and flex/grid item counts/blockification.
+    // Emit surgical explicit <span> wrappers in dialect HTML so Oxygen maps them to inline <span class="oxy-text">.
     let inner = '';
-    for (let i = 0; i < node.childNodes.length; i++) {
-      inner += walkNode(node.childNodes[i]);
+    if (!forPreview && fin) {
+      const isFlexOrGrid = finHasFlexOrGridDisplay(fin);
+      const visibleElemChildren = [];
+      let hasNonWsText = false;
+      for (let i = 0; i < node.childNodes.length; i++) {
+        const ch = node.childNodes[i];
+        if (ch.nodeType === 3 && ch.nodeValue && ch.nodeValue.trim() !== '') {
+          hasNonWsText = true;
+        } else if (ch.nodeType === 1) {
+          const ct = (ch.tagName || '').toLowerCase();
+          if (!UNSAFE_REMOVE_TAGS.has(ct) && !SKIP_TAGS.has(ct) &&
+              !(ch.hasAttribute && (ch.hasAttribute('data-ohc-host') || ch.hasAttribute('data-ohc-harness')))) {
+            visibleElemChildren.push(ch);
+          }
+        }
+      }
+
+      if (isFlexOrGrid && hasNonWsText && visibleElemChildren.length > 0) {
+        // Wrap each direct non-whitespace text node in <span> so it stays an independent flex/grid item
+        for (let i = 0; i < node.childNodes.length; i++) {
+          const ch = node.childNodes[i];
+          if (ch.nodeType === 3) {
+            const trimmed = ch.nodeValue ? ch.nodeValue.trim() : '';
+            if (trimmed) inner += '<span>' + escapeHtmlText(trimmed) + '</span>';
+          } else {
+            inner += walkNode(ch);
+          }
+        }
+      } else if (tagLower === 'li' && !isFlexOrGrid && finNeedsListInlineWrap(fin)) {
+        const hasBlockChild = visibleElemChildren.some(c => BLOCK_HTML_TAGS.has((c.tagName || '').toLowerCase()));
+        const isAlreadySingleSpan = !hasNonWsText && visibleElemChildren.length === 1 &&
+          (visibleElemChildren[0].tagName || '').toLowerCase() === 'span';
+        if (!hasBlockChild && !isAlreadySingleSpan) {
+          const hasClassedChild = visibleElemChildren.some(c => Boolean(elToClass.get(c)));
+          if (!hasClassedChild) {
+            // Inline phrasing only (e.g. "Bare text" or "Prefix <strong>Bold</strong> suffix") -> single <span>
+            let rawInner = '';
+            for (let i = 0; i < node.childNodes.length; i++) rawInner += walkNode(node.childNodes[i]);
+            inner = rawInner.trim() ? '<span>' + rawInner + '</span>' : rawInner;
+          } else if (hasNonWsText) {
+            // Mix of classed inline children + direct text -> wrap direct non-ws text nodes individually
+            for (let i = 0; i < node.childNodes.length; i++) {
+              const ch = node.childNodes[i];
+              if (ch.nodeType === 3 && ch.nodeValue && ch.nodeValue.trim() !== '') {
+                inner += '<span>' + escapeHtmlText(ch.nodeValue) + '</span>';
+              } else {
+                inner += walkNode(ch);
+              }
+            }
+          } else {
+            for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+          }
+        } else {
+          for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+        }
+      } else {
+        for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+      }
+    } else {
+      for (let i = 0; i < node.childNodes.length; i++) {
+        inner += walkNode(node.childNodes[i]);
+      }
     }
     return '<' + tagLower + (attrs.length ? ' ' + attrs.join(' ') : '') + '>' + inner + '</' + tagLower + '>';
   }

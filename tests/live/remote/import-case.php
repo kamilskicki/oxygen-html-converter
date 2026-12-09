@@ -51,7 +51,13 @@ try {
 }
 
 $target = ImportTarget::createDraft($title, 'page');
-$options = ['replace' => false];
+$prefix = isset($data['prefix']) && is_string($data['prefix']) && trim($data['prefix']) !== ''
+    ? trim($data['prefix'])
+    : 'ohc-';
+$options = [
+    'replace' => false,
+    'prefix' => $prefix,
+];
 if (isset($data['collection']) && is_string($data['collection']) && trim($data['collection']) !== '') {
     $options['collection'] = trim($data['collection']);
 }

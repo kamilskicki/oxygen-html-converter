@@ -84,13 +84,39 @@ async function run() {
     assert(res.css.includes('border:1px solid var(--ohc-color-'), '4 identical border sides must fold to single border shorthand');
     assert(res.css.includes('overflow:hidden'), 'equal overflow-x/y must fold to overflow');
 
-    // (e) Clean semantic names without random hashes or generic box-*
+    // (e) Collision-safe content-hashed semantic names (no generic box-*, no sequential -2/-3)
     assert(!/\bohc-box-/.test(res.html), 'must not emit generic ohc-box-* names');
-    assert(res.html.includes('ohc-card-base'), 'authored semantic class name must be preserved without hash');
+    assert(/\bohc-card-base-[a-z0-9]{5,6}\b/.test(res.html), 'authored semantic class name must include deterministic content hash');
+    const allClassMatches = Array.from(res.html.matchAll(/class="([^"]+)"/g))
+      .flatMap(m => m[1].trim().split(/\s+/))
+      .filter(Boolean);
+    for (const cls of allClassMatches) {
+      assert(/^ohc-[a-z0-9_-]+-[a-z0-9]{5,6}$/.test(cls), `every generated class must end with deterministic 5-6 char content hash, got: ${cls}`);
+      assert(!/-[2-9]$/.test(cls), `must not use sequential numeric suffixes, got: ${cls}`);
+    }
 
     // (f) Component + modifier split on the 3 card-base variants
     assert(res.report.optimizations && res.report.optimizations.componentSplits >= 1, '3 card-base variants must split into shared component + modifiers');
-    assert(/class="ohc-card-base ohc-card-base--/.test(res.html), 'split component elements must carry shared class + modifier class');
+    assert(/class="ohc-card-base-[a-z0-9]{5,6} ohc-card-base--[a-z0-9-]+-[a-z0-9]{5,6}"/.test(res.html), 'split component elements must carry hashed shared class + hashed modifier class');
+
+    // Cross-page collision safety: identical signature => identical class name; different signature with same semantic => different class name
+    const pageA = `<!doctype html><html><head><style>
+      .nav-link { color: rgb(10, 20, 30); font-weight: 600; padding: 8px 12px; }
+      .hero-btn { background-color: rgb(200, 30, 30); color: rgb(255, 255, 255); padding: 12px 20px; }
+    </style></head><body><a class="nav-link" href="#a">A</a><a class="hero-btn" href="#b">Go</a></body></html>`;
+    const pageB = `<!doctype html><html><head><style>
+      .nav-link { color: rgb(10, 20, 30); font-weight: 600; padding: 8px 12px; }
+      .hero-btn { background-color: rgb(20, 90, 220); color: rgb(255, 255, 255); padding: 12px 20px; }
+    </style></head><body><a class="nav-link" href="#a">B</a><a class="hero-btn" href="#b">Go</a></body></html>`;
+    const resPageA = await compileHtmlWithBrowser(browser, pageA, { scripts: 'none', hostReset: 'modern' });
+    const resPageB = await compileHtmlWithBrowser(browser, pageB, { scripts: 'none', hostReset: 'modern' });
+    const navA = (resPageA.html.match(/ohc-nav-link-[a-z0-9]{5,6}/) || [])[0];
+    const navB = (resPageB.html.match(/ohc-nav-link-[a-z0-9]{5,6}/) || [])[0];
+    const btnA = (resPageA.html.match(/ohc-hero-btn-[a-z0-9]{5,6}/) || [])[0];
+    const btnB = (resPageB.html.match(/ohc-hero-btn-[a-z0-9]{5,6}/) || [])[0];
+    assert(navA && navA === navB, `identical .nav-link across pages must share class name (${navA} vs ${navB})`);
+    assert(btnA && btnB && btnA !== btnB, `different .hero-btn styles across pages must get different hashed class names (${btnA} vs ${btnB})`);
+    assert(resPageA.rootClass !== resPageB.rootClass, 'different pages must get different root class hashes');
 
     // Invariant check: 0 computed-style diffs across all 79 props + Oxygen reverse-order independence!
     await assertFullComputedParity(browser, html, res.compiledHtml, [1440, 900, 390], 'output-quality-modern');

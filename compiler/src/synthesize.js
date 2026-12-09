@@ -64,16 +64,26 @@ function rewriteKeyframesInDeclarations(rootFin, allFins, keyframes, prefix) {
 
   const renameMap = new Map();
   const usedKfList = [];
+  const usedKfByName = new Map(); // newName -> bodyOnly
   const sortedNames = Array.from(referencedKf).sort();
 
   for (let i = 0; i < sortedNames.length; i++) {
     const oldName = sortedNames[i];
     const kf = keyframes.get(oldName);
     const bodyOnly = kf.cssText.replace(/^@(?:-webkit-|-moz-|-o-)?keyframes\s+[^\s{]+/i, '').trim();
-    const newName = prefix + 'kf-' + hashBase36(bodyOnly, 5);
+    const fullHash = hashBase36(bodyOnly, 10);
+    let len = 5;
+    let newName = prefix + 'kf-' + fullHash.slice(0, len);
+    while (usedKfByName.has(newName) && usedKfByName.get(newName) !== bodyOnly && len < fullHash.length) {
+      len++;
+      newName = prefix + 'kf-' + fullHash.slice(0, len);
+    }
     renameMap.set(oldName, newName);
-    const rewrittenCss = '@keyframes ' + newName + ' ' + bodyOnly;
-    usedKfList.push({ oldName, newName, cssText: rewrittenCss });
+    if (!usedKfByName.has(newName)) {
+      usedKfByName.set(newName, bodyOnly);
+      const rewrittenCss = '@keyframes ' + newName + ' ' + bodyOnly;
+      usedKfList.push({ oldName, newName, cssText: rewrittenCss });
+    }
   }
 
   function rewriteVal(val) {
@@ -235,7 +245,8 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
       const sigObj = {
         b: fin.compressedBands.map(tm => serializeTargetMap(tm, resolveCtxKey)),
         l: null,
-        m: hasMarkers ? Array.from(markers).sort() : null
+        m: hasMarkers ? Array.from(markers).sort() : null,
+        f: fin.needsFormControlWrapperContents ? 1 : null
       };
 
       if (fin.compressedLeftover && fin.compressedLeftover.length > 0) {
@@ -253,16 +264,19 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
       let cls = sigToClass.get(sigStr);
       if (!cls) {
         const semantic = deriveContextSemanticName(fin.el, fin);
-        let candidate = prefix + semantic;
-        let suffix = 2;
-        while (usedNames.has(candidate) && usedNames.get(candidate) !== sigStr) {
-          candidate = prefix + semantic + '-' + (suffix++);
+        const hFull = hashBase36(sigStr, 10);
+        let len = 5;
+        let candidate = prefix + semantic + '-' + hFull.slice(0, len);
+        while (usedNames.has(candidate) && usedNames.get(candidate) !== sigStr && len < hFull.length) {
+          len++;
+          candidate = prefix + semantic + '-' + hFull.slice(0, len);
         }
         cls = candidate;
         sigToClass.set(sigStr, cls);
         usedNames.set(cls, sigStr);
         classRegistry.set(cls, {
           className: cls,
+          semantic,
           fin,
           signature: sigStr,
           firstOrder: fin.docOrder,
@@ -333,4 +347,243 @@ function synthesizeClasses(rootFin, allFins, finByEl, rootSentinel, options) {
     orderedClasses,
     svgDescClasses: Array.from(svgDescClasses.values())
   };
+}
+
+function canonicalFinOwnSig(fin, bands) {
+  const bArr = [];
+  for (let b = 0; b < bands.length; b++) {
+    const tm = fin.compressedBands[b];
+    if (!tm || tm.size === 0) {
+      bArr.push(null);
+      continue;
+    }
+    const keys = Array.from(tm.keys()).filter(k => !k.startsWith('ctx:')).sort(compareTargetKeysForEmit);
+    if (keys.length === 0) {
+      bArr.push(null);
+      continue;
+    }
+    const obj = {};
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const decl = formatDeclList(tm.get(k));
+      if (decl) obj[k] = decl;
+    }
+    bArr.push(Object.keys(obj).length > 0 ? obj : null);
+  }
+  const lArr = [];
+  if (fin.compressedLeftover && fin.compressedLeftover.length > 0) {
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.targetKey && it.targetKey.startsWith('ctx:')) continue;
+      lArr.push([it.mediaKey || '', it.targetKey || 'self', it.prop, it.important ? it.value + '!' : it.value]);
+    }
+  }
+  return canonicalStringify({ b: bArr, l: lArr.length > 0 ? lArr : null, f: fin.needsFormControlWrapperContents ? 1 : null });
+}
+
+function formatCleanSemanticStem(entry) {
+  const raw = entry.semantic || 'el';
+  if (entry.isModifier && raw.indexOf('--') !== -1) {
+    const idx = raw.indexOf('--');
+    const left = sanitizeSemantic(raw.slice(0, idx)) || 'comp';
+    const right = sanitizeSemantic(raw.slice(idx + 2)) || 'mod';
+    return left + '--' + right;
+  }
+  return sanitizeSemantic(raw) || 'el';
+}
+
+function finalizeContentHashedNames(synth, bands, options) {
+  const prefix = (options && options.prefix) || 'ohc-';
+  const ordered = synth.orderedClasses || [];
+  const svgDescs = synth.svgDescClasses || [];
+
+  const ownSigByOld = new Map();
+  const ownHashByOld = new Map();
+  ownHashByOld.set(synth.tempRootClass, 'ROOT');
+
+  for (let i = 0; i < ordered.length; i++) {
+    const entry = ordered[i];
+    const sig = canonicalFinOwnSig(entry.fin, bands);
+    ownSigByOld.set(entry.className, sig);
+    ownHashByOld.set(entry.className, hashBase36(sig, 8));
+  }
+
+  // Index incoming & outgoing ctx rules per old class name
+  const incomingCtxByOld = new Map(); // oldSubjName -> Array<string>
+  const outgoingCtxByOldAnc = new Map(); // oldAncName -> Array<{ subjOldName, keyPrefix, declSig }>
+
+  for (let i = 0; i < ordered.length; i++) {
+    const entry = ordered[i];
+    const fin = entry.fin;
+    if (!fin.ctxMeta || fin.ctxMeta.size === 0) continue;
+
+    const inList = [];
+    for (let b = 0; b < bands.length; b++) {
+      const tm = fin.compressedBands[b];
+      if (!tm) continue;
+      for (const [tKey, pMap] of tm.entries()) {
+        if (!tKey.startsWith('ctx:')) continue;
+        const meta = fin.ctxMeta.get(tKey);
+        if (!meta) continue;
+        const rawAnc = synth.elToClass.get(meta.ancEl);
+        if (!rawAnc) continue;
+        const ancOld = rawAnc.split(/\s+/)[0];
+        const declSig = formatDeclList(pMap);
+        if (!declSig) continue;
+        const ancOwnHash = ownHashByOld.get(ancOld) || ancOld;
+        inList.push('b' + b + '|' + ancOwnHash + '|' + meta.ancDyn + '|' + meta.comb + '|' + (meta.subjectSuffix || '') + '|' + declSig);
+        let outArr = outgoingCtxByOldAnc.get(ancOld);
+        if (!outArr) { outArr = []; outgoingCtxByOldAnc.set(ancOld, outArr); }
+        outArr.push({
+          subjOldName: entry.className,
+          keyPrefix: 'b' + b + '|' + meta.ancDyn + '|' + meta.comb + '|' + (meta.subjectSuffix || ''),
+          declSig
+        });
+      }
+    }
+    if (fin.compressedLeftover && fin.compressedLeftover.length > 0) {
+      for (let k = 0; k < fin.compressedLeftover.length; k++) {
+        const it = fin.compressedLeftover[k];
+        if (!it.targetKey || !it.targetKey.startsWith('ctx:')) continue;
+        const meta = fin.ctxMeta.get(it.targetKey);
+        if (!meta) continue;
+        const rawAnc = synth.elToClass.get(meta.ancEl);
+        if (!rawAnc) continue;
+        const ancOld = rawAnc.split(/\s+/)[0];
+        const ancOwnHash = ownHashByOld.get(ancOld) || ancOld;
+        const valSig = it.prop + ':' + (it.important ? it.value + '!' : it.value);
+        inList.push('l|' + (it.mediaKey || '') + '|' + ancOwnHash + '|' + meta.ancDyn + '|' + meta.comb + '|' + (meta.subjectSuffix || '') + '|' + valSig);
+        let outArr = outgoingCtxByOldAnc.get(ancOld);
+        if (!outArr) { outArr = []; outgoingCtxByOldAnc.set(ancOld, outArr); }
+        outArr.push({
+          subjOldName: entry.className,
+          keyPrefix: 'l|' + (it.mediaKey || '') + '|' + meta.ancDyn + '|' + meta.comb + '|' + (meta.subjectSuffix || ''),
+          declSig: valSig
+        });
+      }
+    }
+    if (inList.length > 0) {
+      inList.sort();
+      incomingCtxByOld.set(entry.className, inList);
+    }
+  }
+
+  // Finalize SVG descendant class names first and index them under their owning SVG class
+  const svgDescFinalByOld = new Map();
+  const outgoingSvgByOldSvg = new Map();
+  const usedSvgDescNames = new Map(); // finalDescName -> sig
+
+  for (let i = 0; i < svgDescs.length; i++) {
+    const item = svgDescs[i];
+    const svgOwnHash = ownHashByOld.get(item.svgClass) || '';
+    const descSig = canonicalFinOwnSig(item.fin, bands) + '|svg:' + svgOwnHash;
+    const hFull = hashBase36(descSig, 10);
+    let len = 5;
+    let finalDesc = prefix + 'svgp-' + hFull.slice(0, len);
+    while (usedSvgDescNames.has(finalDesc) && usedSvgDescNames.get(finalDesc) !== descSig && len < hFull.length) {
+      len++;
+      finalDesc = prefix + 'svgp-' + hFull.slice(0, len);
+    }
+    usedSvgDescNames.set(finalDesc, descSig);
+    svgDescFinalByOld.set(item.className, finalDesc);
+    let outSvg = outgoingSvgByOldSvg.get(item.svgClass);
+    if (!outSvg) { outSvg = []; outgoingSvgByOldSvg.set(item.svgClass, outSvg); }
+    outSvg.push(finalDesc + '|' + descSig);
+  }
+
+  // Stabilize final content-hashed class names (DAG fixpoint: leaf subjects -> ancestors)
+  let finalNameByOld = new Map();
+  let fullSigByOld = new Map();
+  for (let pass = 0; pass < 6; pass++) {
+    const nextFinal = new Map();
+    const nextFullSig = new Map();
+    const usedBySig = new Map(); // candidateName -> fullSig
+    let changed = false;
+
+    for (let i = 0; i < ordered.length; i++) {
+      const entry = ordered[i];
+      const oldName = entry.className;
+      const inCtx = incomingCtxByOld.get(oldName) || null;
+      const rawOutCtx = outgoingCtxByOldAnc.get(oldName);
+      let outCtx = null;
+      if (rawOutCtx && rawOutCtx.length > 0) {
+        outCtx = rawOutCtx.map(x => {
+          const subjFinal = finalNameByOld.get(x.subjOldName) || ownHashByOld.get(x.subjOldName) || x.subjOldName;
+          return x.keyPrefix + '|' + subjFinal + '|' + x.declSig;
+        }).sort();
+      }
+      const rawOutSvg = outgoingSvgByOldSvg.get(oldName);
+      const outSvg = rawOutSvg && rawOutSvg.length > 0 ? rawOutSvg.slice().sort() : null;
+
+      const fullSig = canonicalStringify({
+        o: ownSigByOld.get(oldName),
+        i: inCtx,
+        x: outCtx,
+        s: outSvg
+      });
+
+      const stem = formatCleanSemanticStem(entry);
+      const hFull = hashBase36(fullSig, 10);
+      let len = 5;
+      let cand = prefix + stem + '-' + hFull.slice(0, len);
+      while (usedBySig.has(cand) && usedBySig.get(cand) !== fullSig && len < hFull.length) {
+        len++;
+        cand = prefix + stem + '-' + hFull.slice(0, len);
+      }
+      usedBySig.set(cand, fullSig);
+      nextFinal.set(oldName, cand);
+      nextFullSig.set(oldName, fullSig);
+      if (finalNameByOld.get(oldName) !== cand) {
+        changed = true;
+      }
+    }
+
+    finalNameByOld = nextFinal;
+    fullSigByOld = nextFullSig;
+    if (!changed) break;
+  }
+
+  // Apply final names & deduplicate identical classes (keep earliest firstOrder)
+  const deduped = [];
+  const seenFinal = new Set();
+  for (let i = 0; i < ordered.length; i++) {
+    const entry = ordered[i];
+    const oldName = entry.className;
+    const finalName = finalNameByOld.get(oldName) || oldName;
+    entry.className = finalName;
+    entry.signature = fullSigByOld.get(oldName) || entry.signature;
+    if (!seenFinal.has(finalName)) {
+      seenFinal.add(finalName);
+      deduped.push(entry);
+    }
+  }
+  synth.orderedClasses = deduped;
+
+  // Remap elToClass (handles single classes, split "base mod" pairs, and SVG descendant classes)
+  for (const [el, rawCls] of Array.from(synth.elToClass.entries())) {
+    if (!rawCls || rawCls === synth.tempRootClass) continue;
+    const parts = rawCls.split(/\s+/).filter(Boolean);
+    const mapped = [];
+    for (let i = 0; i < parts.length; i++) {
+      const tok = parts[i];
+      const next = finalNameByOld.get(tok) || svgDescFinalByOld.get(tok) || tok;
+      if (mapped.indexOf(next) === -1) mapped.push(next);
+    }
+    synth.elToClass.set(el, mapped.join(' '));
+  }
+
+  // Remap svgDescClasses
+  const dedupedSvg = [];
+  const seenSvgKey = new Set();
+  for (let i = 0; i < svgDescs.length; i++) {
+    const item = svgDescs[i];
+    item.className = svgDescFinalByOld.get(item.className) || item.className;
+    item.svgClass = finalNameByOld.get(item.svgClass) || item.svgClass;
+    const k = item.svgClass + '::' + item.className;
+    if (!seenSvgKey.has(k)) {
+      seenSvgKey.add(k);
+      dedupedSvg.push(item);
+    }
+  }
+  synth.svgDescClasses = dedupedSvg;
 }

@@ -50,33 +50,152 @@ const INH_PROBE_STYLE = [
 
 const COLOR_PROBE_RGB = 'rgb(123, 45, 67)';
 
-function rewriteRootTagsForShadow(cssText) {
+function rewriteSelectorForShadow(sel) {
+  let out = '';
+  let i = 0;
+  const len = sel.length;
+  let inBracket = 0;
+  while (i < len) {
+    const ch = sel[i];
+    if (ch === '"' || ch === "'") {
+      const end = skipString(sel, i);
+      out += sel.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '[') { inBracket++; out += ch; i++; continue; }
+    if (ch === ']') { if (inBracket > 0) inBracket--; out += ch; i++; continue; }
+    if (inBracket > 0) { out += ch; i++; continue; }
+
+    if (ch === ':' && /^:root(?![a-zA-Z0-9_-])/i.test(sel.slice(i))) {
+      out += '.ohc-probe-root';
+      i += 5;
+      continue;
+    }
+
+    if ((ch === 'h' || ch === 'H' || ch === 'b' || ch === 'B') &&
+        (i === 0 || !/[a-zA-Z0-9_.\-#:*]/.test(sel[i - 1]))) {
+      const m = /^(html|body)(?![a-zA-Z0-9_-])/i.exec(sel.slice(i));
+      if (m) {
+        out += m[1].toLowerCase() === 'html' ? 'ohc-probe-html' : 'ohc-probe-body';
+        i += 4;
+        continue;
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function rewriteRootTagsForShadow(cssText, outerRootFontSizePx) {
   if (!cssText) return '';
-  return String(cssText)
-    .replace(/(^|[},\s])html(?=\s*[{,:])/gi, '$1.ohc-probe-html')
-    .replace(/(^|[},\s])body(?=\s*[{,:])/gi, '$1.ohc-probe-body');
+  let src = String(cssText);
+
+  // If outer page changed html font-size away from 16px, convert rem in hostResetCss
+  // so shadow probe evaluates rem relative to a clean 16px iframe root.
+  if (Number.isFinite(outerRootFontSizePx) && Math.abs(outerRootFontSizePx - 16) > 0.05 && /rem\b/i.test(src)) {
+    src = src.replace(/(?<![a-zA-Z0-9_.])([+-]?(?:\d+\.?\d*|\.\d+))rem(?![a-zA-Z0-9_-])/gi, (_, n) => {
+      const val = parseFloat(n);
+      return Number.isFinite(val) ? formatNum(val * 16) + 'px' : _ ;
+    });
+  }
+
+  let out = '';
+  let i = 0;
+  const len = src.length;
+  const NESTED_AT = new Set(['media', 'supports', 'layer', 'container', 'document']);
+
+  function scanRules(endChar) {
+    let preludeStart = i;
+    while (i < len) {
+      const ch = src[i];
+      if (ch === '/' && src[i + 1] === '*') {
+        const end = src.indexOf('*/', i + 2);
+        i = end === -1 ? len : end + 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        i = skipString(src, i);
+        continue;
+      }
+      if (endChar && ch === endChar) {
+        out += src.slice(preludeStart, i);
+        i++;
+        return;
+      }
+      if (ch === ';') {
+        out += src.slice(preludeStart, i + 1);
+        i++;
+        preludeStart = i;
+        continue;
+      }
+      if (ch === '{') {
+        const prelude = src.slice(preludeStart, i);
+        const trimmed = prelude.trim();
+        i++; // skip '{'
+        if (trimmed.startsWith('@')) {
+          const atMatch = /^@([a-zA-Z-]+)/.exec(trimmed);
+          const atName = atMatch ? atMatch[1].toLowerCase() : '';
+          out += prelude + '{';
+          if (NESTED_AT.has(atName)) {
+            scanRules('}');
+            out += '}';
+          } else {
+            const closeIdx = skipBalanced(src, i - 1, '{', '}');
+            out += src.slice(i, closeIdx);
+            i = closeIdx;
+          }
+        } else {
+          out += rewriteSelectorForShadow(prelude) + '{';
+          const closeIdx = skipBalanced(src, i - 1, '{', '}');
+          out += src.slice(i, closeIdx);
+          i = closeIdx;
+        }
+        preludeStart = i;
+        continue;
+      }
+      i++;
+    }
+    if (preludeStart < len) out += src.slice(preludeStart);
+  }
+
+  scanRules(null);
+  return out;
 }
 
 function createShadowProbe(cssText) {
+  const outerRootFs = document.documentElement
+    ? (parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16)
+    : 16;
+
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
-  host.style.cssText = 'all:initial!important;position:fixed!important;left:0!important;top:0!important;width:1024px!important;height:600px!important;opacity:0!important;pointer-events:none!important;z-index:-1!important;';
+  host.style.cssText = 'all:initial!important;position:fixed!important;left:-99999px!important;top:-99999px!important;width:1024px!important;height:600px!important;opacity:0!important;z-index:-1!important;';
   document.documentElement.appendChild(host);
   const shadow = host.attachShadow({ mode: 'open' });
   const styleEl = document.createElement('style');
-  styleEl.textContent = ':host{all:initial;display:block;font-size:16px;line-height:normal;letter-spacing:normal;color:#000;}\n' + rewriteRootTagsForShadow(cssText || '');
+  styleEl.textContent =
+    ':host{all:initial;display:block;font-size:16px;line-height:normal;letter-spacing:normal;color:#000;pointer-events:auto;}\n' +
+    ':where(ohc-probe-html){display:block;}\n' +
+    ':where(ohc-probe-body){display:block;margin:8px;}\n' +
+    rewriteRootTagsForShadow(cssText || '', outerRootFs);
   shadow.appendChild(styleEl);
 
-  const htmlEl = document.createElement('div');
-  htmlEl.className = 'ohc-probe-html';
-  const bodyEl = document.createElement('div');
-  bodyEl.className = 'ohc-probe-body';
+  const htmlEl = document.createElement('ohc-probe-html');
+  htmlEl.className = 'ohc-probe-root';
+  const bodyEl = document.createElement('ohc-probe-body');
   const mainEl = document.createElement('main');
   mainEl.id = 'oxy-main';
+  const fs32El = document.createElement('div');
+  fs32El.id = 'oxy-fs32';
+  fs32El.style.fontSize = '32px';
   const inhEl = document.createElement('div');
   inhEl.id = 'oxy-inh';
-  inhEl.style.cssText = 'line-height:2.345;letter-spacing:3px';
+  inhEl.style.cssText = INH_PROBE_STYLE;
   bodyEl.appendChild(mainEl);
+  bodyEl.appendChild(fs32El);
   bodyEl.appendChild(inhEl);
   htmlEl.appendChild(bodyEl);
   shadow.appendChild(htmlEl);
@@ -85,8 +204,10 @@ function createShadowProbe(cssText) {
     node: host,
     doc: document,
     docEl: htmlEl,
+    body: bodyEl,
     win: window,
     root: mainEl,
+    fs32Root: fs32El,
     inhRoot: inhEl
   };
 }
@@ -96,36 +217,45 @@ function createProbeIframe(cssText) {
   iframe.setAttribute('aria-hidden', 'true');
   iframe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1024px;height:600px;visibility:hidden;pointer-events:none;border:0;';
   document.documentElement.appendChild(iframe);
-  let doc = null;
   try {
-    doc = iframe.contentDocument;
+    const doc = iframe.contentDocument;
+    const win = iframe.contentWindow;
+    if (!doc || !win) {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      return createShadowProbe(cssText);
+    }
+    doc.open();
+    doc.write(
+      '<!doctype html><html><head><meta charset="utf-8"><style>' +
+      (cssText || '') +
+      '</style></head><body>' +
+      '<main id="oxy-main"></main>' +
+      '<div id="oxy-fs32" style="font-size:32px"></div>' +
+      '<div id="oxy-inh" style="' + INH_PROBE_STYLE + '"></div>' +
+      '</body></html>'
+    );
+    doc.close();
+    const root = doc.getElementById('oxy-main');
+    const fs32Root = doc.getElementById('oxy-fs32');
+    const inhRoot = doc.getElementById('oxy-inh');
+    if (!doc.body || !root || !fs32Root || !inhRoot) {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      return createShadowProbe(cssText);
+    }
+    return {
+      node: iframe,
+      doc,
+      docEl: doc.documentElement,
+      body: doc.body,
+      win,
+      root,
+      fs32Root,
+      inhRoot
+    };
   } catch (e) {
-    doc = null;
-  }
-  if (!doc) {
     if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
     return createShadowProbe(cssText);
   }
-  doc.open();
-  doc.write(
-    '<!doctype html><html><head><meta charset="utf-8"><style>' +
-    (cssText || '') +
-    '</style></head><body>' +
-    '<main id="oxy-main"></main>' +
-    '<div id="oxy-fs32" style="font-size:32px"></div>' +
-    '<div id="oxy-inh" style="' + INH_PROBE_STYLE + '"></div>' +
-    '</body></html>'
-  );
-  doc.close();
-  return {
-    node: iframe,
-    doc,
-    docEl: doc.documentElement,
-    win: iframe.contentWindow,
-    root: doc.getElementById('oxy-main'),
-    fs32Root: doc.getElementById('oxy-fs32'),
-    inhRoot: doc.getElementById('oxy-inh')
-  };
 }
 
 function formatNum(n) {
@@ -139,8 +269,8 @@ function createHostDefaultInspector(hostResetCss) {
   const uaCache = new Map();
   const diffCache = new Map();
 
-  const hostBodyCs = hostFrame.win.getComputedStyle(hostFrame.doc.body);
-  const uaBodyCs = uaFrame.win.getComputedStyle(uaFrame.doc.body);
+  const hostBodyCs = hostFrame.win.getComputedStyle(hostFrame.body);
+  const uaBodyCs = uaFrame.win.getComputedStyle(uaFrame.body);
   const hostRootCs = hostFrame.win.getComputedStyle(hostFrame.root);
   const hostInhParentCs = hostFrame.win.getComputedStyle(hostFrame.inhRoot);
   const uaInhParentCs = uaFrame.win.getComputedStyle(uaFrame.inhRoot);
@@ -425,6 +555,20 @@ function createHostDefaultInspector(hostResetCss) {
     return hostRootCs.getPropertyValue(prop);
   }
 
+  function getBodyMarginDelta() {
+    const sides = ['top', 'right', 'bottom', 'left'];
+    const out = {};
+    for (let i = 0; i < sides.length; i++) {
+      const s = sides[i];
+      const prop = 'margin-' + s;
+      out[s] = {
+        uaVal: uaBodyCs.getPropertyValue(prop) || '0px',
+        hostVal: hostBodyCs.getPropertyValue(prop) || '0px'
+      };
+    }
+    return out;
+  }
+
   function getRootUaDiffs() {
     const diffs = new Map();
     const rootProps = ['font-family', 'line-height', 'font-size', 'color', 'tab-size'];
@@ -517,6 +661,7 @@ function createHostDefaultInspector(hostResetCss) {
     hostPropTracksCurrentColor,
     getHostVsUaDiffs,
     getHostRootComputed,
+    getBodyMarginDelta,
     getRootUaDiffs,
     matchesHostDefault,
     normalizePropValueForCompare,

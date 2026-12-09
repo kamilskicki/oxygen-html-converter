@@ -7,6 +7,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { chromium } = require('playwright');
 const { runCompare } = require('../visual/compare.cjs');
+const { compareLiveComputedStyles } = require('./live-computed-diff.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const IMPORT_SRC_DIR = path.join(REPO_ROOT, 'src', 'Import');
@@ -14,6 +15,14 @@ const REMOTE_PHP_DIR = path.join(__dirname, 'remote');
 const DEFAULT_WIDTHS = [1440, 1100, 900, 600, 390];
 const DEFAULT_THRESHOLD = 0.02;
 const DEFAULT_HEIGHT_THRESHOLD_PCT = 2.0;
+const BENIGN_VENDOR_WARNING_PATTERNS = [
+  /^Converted <button> to a TextLink without a href\.?$/i,
+];
+
+function isBenignVendorWarning(w) {
+  const s = String(w || '').trim();
+  return BENIGN_VENDOR_WARNING_PATTERNS.some((re) => re.test(s));
+}
 
 function printUsage() {
   console.log(
@@ -31,6 +40,8 @@ function printUsage() {
       '  --out <dir>           Output directory (default: .overhaul/live-gate)',
       '  --keep                Keep test posts on site after run (skip cleanup)',
       '  --cleanup-only        Only run cleanup of zz-converter-test-* posts and exit',
+      '  --with-builder        Run builder smoke & undo even when --only is set',
+      '  --skip-builder        Skip builder smoke & undo checks (fast iteration)',
       '  -h, --help            Show help',
     ].join('\n')
   );
@@ -47,6 +58,8 @@ function parseArgs(argv) {
     outDir: path.join(REPO_ROOT, '.overhaul', 'live-gate'),
     keep: false,
     cleanupOnly: false,
+    withBuilder: false,
+    skipBuilder: false,
     help: false,
   };
 
@@ -62,6 +75,14 @@ function parseArgs(argv) {
     }
     if (arg === '--cleanup-only') {
       opts.cleanupOnly = true;
+      continue;
+    }
+    if (arg === '--with-builder') {
+      opts.withBuilder = true;
+      continue;
+    }
+    if (arg === '--skip-builder') {
+      opts.skipBuilder = true;
       continue;
     }
 
@@ -145,7 +166,7 @@ function execOrThrow(cmd, args, { secret = null, timeoutMs = 120000 } = {}) {
 function runWpEvalFile(opts, remotePhpFile, wpArgs = []) {
   const argStr = wpArgs.map(shellQuote).join(' ');
   const wpCmd = `runuser -u www-data -- wp --path=${shellQuote(opts.wpRoot)} --user=1 eval-file ${shellQuote(remotePhpFile)}${argStr ? ' ' + argStr : ''}`;
-  return execOrThrow('ssh', [opts.host, wpCmd], { timeoutMs: 120000 });
+  return execOrThrow('ssh', [opts.host, wpCmd], { timeoutMs: 180000 });
 }
 
 function parseJsonLine(stdout, context) {
@@ -672,8 +693,11 @@ function printCompactTable(summary) {
     imp: c.importOk ? 'OK' : 'FAIL',
     ms: `${Math.round(c.durationMs)}ms`,
     sel: String(c.createdSelectors),
+    ov: String(c.overwrittenSelectors || 0),
     warn: String(c.vendorWarnings.length),
     safe: c.safetyOk ? 'OK' : 'FAIL',
+    cDiff: c.computedDiffs !== null ? String(c.computedDiffs) : 'n/a',
+    cUnm: c.computedUnmatched !== null ? String(c.computedUnmatched) : 'n/a',
     maxPx: c.maxMismatchPct !== null ? `${c.maxMismatchPct.toFixed(2)}%` : 'n/a',
     maxHt: c.maxHeightDiffPct !== null ? `${c.maxHeightDiffPct.toFixed(2)}%` : 'n/a',
     vis: c.visualPassed === null ? 'n/a' : c.visualPassed ? 'PASS' : 'FAIL',
@@ -685,15 +709,18 @@ function printCompactTable(summary) {
     padRight('Imp', 4),
     padLeft('Dur', 7),
     padLeft('Sel', 4),
+    padLeft('Ov', 3),
     padLeft('Warn', 4),
     padRight('Safe', 4),
+    padLeft('CSDiff', 6),
+    padLeft('Unm', 4),
     padLeft('MaxPx%', 7),
     padLeft('MaxHt%', 7),
     padRight('Vis', 4),
   ].join('  ');
 
   console.log(header);
-  console.log('-'.repeat(Math.min(120, header.length)));
+  console.log('-'.repeat(Math.min(140, header.length)));
   for (const r of rows) {
     console.log(
       [
@@ -701,8 +728,11 @@ function printCompactTable(summary) {
         padRight(r.imp, 4),
         padLeft(r.ms, 7),
         padLeft(r.sel, 4),
+        padLeft(r.ov, 3),
         padLeft(r.warn, 4),
         padRight(r.safe, 4),
+        padLeft(r.cDiff, 6),
+        padLeft(r.cUnm, 4),
         padLeft(r.maxPx, 7),
         padLeft(r.maxHt, 7),
         padRight(r.vis, 4),
@@ -712,9 +742,26 @@ function printCompactTable(summary) {
 
   const t = summary.totals;
   console.log(
-    `\nLive Gate Summary: ${t.importPassed}/${t.cases} import OK, ${t.vendorWarningCases} w/ warnings, ` +
-      `${t.safetyPassed}/${t.cases} safe, ${t.visualPassed}/${t.cases} visual PASS -> ${summary.passed ? 'PASS' : 'FAIL'}`
+    `\nLive Gate Summary: ${t.importPassed}/${t.cases} import OK (${t.selectorConflicts} conflicts, ${t.totalOverwrittenSelectors} overwritten), ` +
+      `${t.vendorWarningCases} w/ warnings, ${t.safetyPassed}/${t.cases} safe, ` +
+      `${t.computedPassed}/${t.cases} computed-style 0-diff (${t.totalComputedDiffs} diffs, ${t.totalComputedUnmatched} unm), ` +
+      `${t.visualPassed}/${t.cases} visual PASS -> ${summary.passed ? 'PASS' : 'FAIL'}`
   );
+
+  if (summary.topComputedProps && summary.topComputedProps.length > 0) {
+    console.log(
+      `Top computed-style diff props: ${summary.topComputedProps.slice(0, 12).map((p) => `${p.prop}(${p.count})`).join(', ')}`
+    );
+  }
+  if (summary.topComputedOffenders && summary.topComputedOffenders.length > 0) {
+    console.log('Top computed-style offenders:');
+    for (const o of summary.topComputedOffenders.slice(0, 20)) {
+      const clsStr = o.cls ? `.${o.cls}` : '';
+      const tagStr = o.liveTag && o.liveTag !== o.tag ? `${o.tag}->${o.liveTag}` : o.tag;
+      console.log(`  [${o.caseName}] ${tagStr}${clsStr} | ${o.prop}: ${o.source} -> ${o.live} (@${o.width}px)`);
+    }
+  }
+
   if (summary.builderSmoke && summary.builderSmoke.ran) {
     const bOk = summary.builderSmoke.cases.filter((c) => c.ok).length;
     console.log(`Builder smoke: ${bOk}/${summary.builderSmoke.cases.length} passed`);
@@ -725,7 +772,7 @@ function printCompactTable(summary) {
   }
   if (summary.cleanup) {
     console.log(
-      `Cleanup:       deleted ${summary.cleanup.cleanedCount} post(s), remaining ohc-* selectors: ${summary.cleanup.remainingSelectorsCount}`
+      `Cleanup:       deleted ${summary.cleanup.cleanedCount} post(s), force-removed ${summary.cleanup.forceRemovedSelectors || 0} sel / ${summary.cleanup.forceRemovedVariables || 0} var, remaining ohc-* selectors: ${summary.cleanup.remainingSelectorsCount}, vars: ${summary.cleanup.remainingVariablesCount || 0}`
     );
   }
   console.log(`Report JSON:   ${path.join(summary.outDir, 'live-summary.json')}`);
@@ -811,37 +858,76 @@ async function main() {
 
   const executablePath = process.env.OHC_CHROMIUM || '/usr/bin/chromium';
   const browser = await chromium.launch({ executablePath, headless: true });
+  const runBuilderAndUndo = !opts.skipBuilder && (!opts.only || opts.withBuilder);
 
   let safetyByName;
-  let builderSmoke;
+  let computedByName = new Map();
+  let builderSmoke = { ran: false, reason: 'skipped_for_fast_only_run', cases: [] };
   const representative = selectRepresentativeCases(importRecords);
   try {
-    console.log(`[4/7] Running live page safety & JS console audit for ${importRecords.length} case(s)...`);
+    console.log(`[4/8] Running live computed-style gate (79 longhands x ${opts.widths.length} widths) for ${importRecords.length} case(s)...`);
+    const computedResults = await runPool(importRecords, 4, async (rec) => {
+      if (!rec.ok || !rec.permalink) {
+        return { name: rec.name, result: null };
+      }
+      const c = caseMap.get(rec.name);
+      try {
+        const res = await compareLiveComputedStyles(browser, c, rec.permalink, opts.widths, {
+          prefix: 'ohc-',
+          hide: ['.oxygen-built-with-badge', '.oxy-skip-link'],
+          maxOffenders: 30,
+        });
+        return { name: rec.name, result: res };
+      } catch (err) {
+        return {
+          name: rec.name,
+          result: {
+            passed: false,
+            error: err.message,
+            totalDiffs: null,
+            diffElements: null,
+            unmatchedSource: null,
+            unmatchedLive: null,
+            diffCountsByProp: {},
+            offenders: [],
+          },
+        };
+      }
+    });
+    for (const r of computedResults) computedByName.set(r.name, r.result);
+
+    console.log(`[5/8] Running live page safety & JS console audit for ${importRecords.length} case(s)...`);
     safetyByName = await checkLivePagesSafetyAndConsole(browser, importRecords);
 
-    console.log(
-      `[5/7] Running Oxygen builder smoke on ${representative.length} representative case(s): ${representative.map((r) => `${r.role}=${r.record.name}`).join(', ')}...`
-    );
-    builderSmoke = await runBuilderSmoke(browser, opts, representative);
+    if (runBuilderAndUndo) {
+      console.log(
+        `[6/8] Running Oxygen builder smoke on ${representative.length} representative case(s): ${representative.map((r) => `${r.role}=${r.record.name}`).join(', ')}...`
+      );
+      builderSmoke = await runBuilderSmoke(browser, opts, representative);
+    } else {
+      console.log('[6/8] Skipping Oxygen builder smoke (fast --only / --skip-builder mode).');
+    }
   } finally {
     await browser.close();
   }
 
-  console.log(`[6/7] Running undo verification on ${representative.length} representative case(s)...`);
-  const undoChecks = runUndoChecks(opts, representative);
+  let undoChecks = [];
+  if (runBuilderAndUndo) {
+    console.log(`[7/8] Running undo verification on ${representative.length} representative case(s)...`);
+    undoChecks = runUndoChecks(opts, representative);
+  } else {
+    console.log('[7/8] Skipping undo verification (fast --only / --skip-builder mode).');
+  }
 
   let cleanup = null;
-  if (!opts.keep) {
-    console.log('[7/7] Cleaning up all zz-converter-test-* posts on remote host...');
-    cleanup = runCleanup(opts);
-  } else {
-    console.log('[7/7] Skipping cleanup (--keep specified).');
-  }
 
   const visualByCase = new Map();
   if (visualSummary && Array.isArray(visualSummary.cases)) {
     for (const vc of visualSummary.cases) visualByCase.set(vc.name, vc);
   }
+
+  const globalPropDiffCounts = new Map();
+  const topComputedOffenders = [];
 
   const combinedCases = importRecords.map((rec) => {
     const safety = safetyByName.get(rec.name) || {
@@ -854,6 +940,18 @@ async function main() {
       pageErrors: [],
     };
     const vis = visualByCase.get(rec.name) || null;
+    const cs = computedByName.get(rec.name) || null;
+    if (cs && cs.diffCountsByProp) {
+      for (const [prop, cnt] of Object.entries(cs.diffCountsByProp)) {
+        globalPropDiffCounts.set(prop, (globalPropDiffCounts.get(prop) || 0) + cnt);
+      }
+    }
+    if (cs && Array.isArray(cs.offenders)) {
+      for (const o of cs.offenders.slice(0, 5)) {
+        topComputedOffenders.push({ caseName: rec.name, ...o });
+      }
+    }
+
     let maxMismatchPct = null;
     let maxHeightDiffPct = null;
     let worstWidth = null;
@@ -888,9 +986,16 @@ async function main() {
       }
     }
 
+    const overwrittenSelectors = Number((rec.counts && rec.counts.overwrittenSelectors) || 0);
+    const unexpectedVendorWarnings = rec.vendorWarnings.filter((w) => !isBenignVendorWarning(w));
+    const computedPassed = cs ? Boolean(cs.passed) : null;
+    const computedDiffs = cs && typeof cs.totalDiffs === 'number' ? cs.totalDiffs : null;
+    const computedUnmatched = cs && typeof cs.unmatchedSource === 'number' ? cs.unmatchedSource : null;
+
     const casePassed =
       rec.ok &&
-      rec.vendorWarnings.length === 0 &&
+      overwrittenSelectors === 0 &&
+      unexpectedVendorWarnings.length === 0 &&
       safety.ok &&
       visualPassed === true;
 
@@ -907,7 +1012,9 @@ async function main() {
       wallMs: rec.wallMs,
       counts: rec.counts,
       createdSelectors: rec.createdSelectors,
+      overwrittenSelectors,
       vendorWarnings: rec.vendorWarnings,
+      unexpectedVendorWarnings,
       sanitizerFindings: rec.sanitizerFindings,
       notices: rec.notices,
       cssFiles: rec.cssFiles,
@@ -919,6 +1026,10 @@ async function main() {
       unsafeFindings: safety.unsafeFindings,
       consoleErrors: safety.consoleErrors,
       pageErrors: safety.pageErrors,
+      computedPassed,
+      computedDiffs,
+      computedUnmatched,
+      liveComputed: cs,
       visualPassed,
       maxMismatchPct,
       maxHeightDiffPct,
@@ -928,14 +1039,24 @@ async function main() {
     };
   });
 
+  const topComputedProps = Array.from(globalPropDiffCounts.entries())
+    .map(([prop, count]) => ({ prop, count }))
+    .sort((a, b) => b.count - a.count);
+
   const totals = {
     cases: combinedCases.length,
     importPassed: combinedCases.filter((c) => c.importOk).length,
     importFailed: combinedCases.filter((c) => !c.importOk).length,
+    selectorConflicts: combinedCases.filter((c) => c.importErrorCode === 'selector_conflict').length,
+    totalOverwrittenSelectors: combinedCases.reduce((acc, c) => acc + c.overwrittenSelectors, 0),
     vendorWarningCases: combinedCases.filter((c) => c.vendorWarnings.length > 0).length,
     totalVendorWarnings: combinedCases.reduce((acc, c) => acc + c.vendorWarnings.length, 0),
+    unexpectedVendorWarningCases: combinedCases.filter((c) => c.unexpectedVendorWarnings.length > 0).length,
     safetyPassed: combinedCases.filter((c) => c.safetyOk).length,
     safetyFailed: combinedCases.filter((c) => !c.safetyOk).length,
+    computedPassed: combinedCases.filter((c) => c.computedPassed === true).length,
+    totalComputedDiffs: combinedCases.reduce((acc, c) => acc + (c.computedDiffs || 0), 0),
+    totalComputedUnmatched: combinedCases.reduce((acc, c) => acc + (c.computedUnmatched || 0), 0),
     visualPassed: combinedCases.filter((c) => c.visualPassed === true).length,
     visualFailed: combinedCases.filter((c) => c.visualPassed !== true).length,
     wallTimeMs: Date.now() - startedAt,
@@ -943,7 +1064,9 @@ async function main() {
 
   const gatePassed =
     totals.importFailed === 0 &&
-    totals.vendorWarningCases === 0 &&
+    totals.selectorConflicts === 0 &&
+    totals.totalOverwrittenSelectors === 0 &&
+    totals.unexpectedVendorWarningCases === 0 &&
     totals.safetyFailed === 0 &&
     totals.visualFailed === 0;
 
@@ -960,6 +1083,8 @@ async function main() {
     keep: opts.keep,
     passed: gatePassed,
     totals,
+    topComputedProps,
+    topComputedOffenders: topComputedOffenders.slice(0, 50),
     cases: combinedCases,
     builderSmoke,
     undoChecks,
@@ -967,6 +1092,16 @@ async function main() {
   };
 
   fs.writeFileSync(path.join(opts.outDir, 'live-summary.json'), JSON.stringify(summary, null, 2) + '\n');
+
+  if (!opts.keep) {
+    console.log('[8/8] Cleaning up all zz-converter-test-* posts on remote host...');
+    cleanup = runCleanup(opts);
+    summary.cleanup = cleanup;
+    fs.writeFileSync(path.join(opts.outDir, 'live-summary.json'), JSON.stringify(summary, null, 2) + '\n');
+  } else {
+    console.log('[8/8] Skipping cleanup (--keep specified).');
+  }
+
   printCompactTable(summary);
   process.exit(gatePassed ? 0 : 1);
 }

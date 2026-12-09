@@ -51,8 +51,9 @@ async function run() {
     assert(!res.css.includes('::-webkit-datetime-edit'), 'non-form elements must not get ::-webkit-datetime-edit');
     // Static --tw-grayscale + empty --tw-blur collapses cleanly to `filter:grayscale(100%)`
     assert(res.css.includes('filter:grayscale(100%)'), 'static --tw-blur + --tw-grayscale must substitute to filter:grayscale(100%)');
-    // Dynamic hover --tw-blur must preserve valid-empty single-space value so hover blur still works
-    assert(res.css.includes('--tw-blur: '), 'dynamic hover --tw-blur must preserve valid-empty single-space value');
+    // Dynamic hover --tw-blur must resolve directly to literal :hover { filter: blur(4px) } with zero empty --tw-* vars (Oxygen drops empty custom props)
+    assert(!res.css.includes('--tw-blur'), 'dynamic hover --tw-blur must be resolved away (Oxygen drops empty custom props)');
+    assert(/:hover\{[^}]*filter:blur\(4px\)/.test(res.css), 'dynamic hover --tw-blur must emit concrete :hover{filter:blur(4px)}');
     // Reveal fixup must NOT be blocked by :hover::before
     assert.strictEqual(res.report.scripts.revealFixups, 1, ':hover::before must not block reveal fixup');
 

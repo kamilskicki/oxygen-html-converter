@@ -122,6 +122,22 @@ function compactBorders(pMap) {
   }
 }
 
+function sanitizeCssValueForEmit(val) {
+  if (!val || (val.indexOf('<') === -1 && val.indexOf('</') === -1)) return val;
+  let out = val.replace(
+    /url\(\s*("data:image\/svg\+xml[^"]*"|'data:image\/svg\+xml[^']*'|data:image\/svg\+xml[^)\s]*)\s*\)/gi,
+    (m, inner) => {
+      if (/;base64,/i.test(inner)) return m;
+      const encoded = inner.replace(/</g, '%3C').replace(/>/g, '%3E');
+      return 'url(' + encoded + ')';
+    }
+  );
+  if (out.indexOf('</') !== -1) {
+    out = out.replace(/<\//g, '\\3c /');
+  }
+  return out;
+}
+
 function formatDeclList(rawMap) {
   const pMap = new Map(rawMap);
   if (!pMap.has('padding')) compactFourSides(pMap, 'padding-', '', 'padding');
@@ -149,7 +165,7 @@ function formatDeclList(rawMap) {
   const parts = [];
   for (let i = 0; i < entries.length; i++) {
     const [prop, entry] = entries[i];
-    parts.push(prop + ':' + entry.value + (entry.important ? '!important' : ''));
+    parts.push(prop + ':' + sanitizeCssValueForEmit(entry.value) + (entry.important ? '!important' : ''));
   }
   return parts.join(';');
 }
@@ -165,6 +181,10 @@ function buildSelectorForTarget(className, tKey, fin, elToClass) {
     const ancClass = elToClass.get(meta.ancEl);
     if (!ancClass) return null;
     const combStr = meta.comb === ' ' ? ' ' : (' ' + meta.comb + ' ');
+    if (meta.wrapFormControlSibling) {
+      const ancSel = '.' + ancClass + meta.ancDyn;
+      return ':is(' + ancSel + ', div:has(> ' + ancSel + '))' + combStr + '.' + className + (meta.subjectSuffix || '');
+    }
     return '.' + ancClass + meta.ancDyn + combStr + '.' + className + (meta.subjectSuffix || '');
   }
   return null;
@@ -262,12 +282,7 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
     dialectLines.push(usedKeyframes[i].cssText);
   }
 
-  // Compute deterministic final root class name from whole dialect CSS
   const rawDialect = dialectLines.join('\n');
-  const rootHash = hashBase36(rawDialect || 'empty', 5);
-  const finalRootClass = prefix + 'page-' + rootHash;
-
-  const finalDialectCss = rawDialect.split(synth.tempRootClass).join(finalRootClass);
 
   // Build leftover CSS:
   // 1. @import for Google Fonts
@@ -309,6 +324,23 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
   }
 
   function emitLeftoverFor(className, fin) {
+    if (fin.needsFormControlWrapperContents) {
+      const childSels = [];
+      const ctrls = fin.wrappedFormControlChildren || [];
+      for (let c = 0; c < ctrls.length; c++) {
+        const cCls = synth.elToClass.get(ctrls[c]);
+        if (cCls) {
+          const first = '.' + cCls.split(/\s+/)[0];
+          if (childSels.indexOf('> ' + first) === -1) childSels.push('> ' + first);
+        } else {
+          const tag = (ctrls[c].tagName || '').toLowerCase();
+          if (tag && childSels.indexOf('> ' + tag) === -1) childSels.push('> ' + tag);
+        }
+      }
+      if (childSels.length > 0) {
+        leftoverLines.push('.' + className + '>div:has(' + childSels.join(',') + '){display:contents}');
+      }
+    }
     if (!fin.compressedLeftover || fin.compressedLeftover.length === 0) return;
     // Coalesce consecutive entries sharing the exact same (mediaKey, selector) without reordering across priorities
     const runs = [];
@@ -362,7 +394,21 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
     verbatimReport.push({ media: mKey, rules: ruleCount });
   }
 
-  const finalLeftoverCss = leftoverLines.join('\n').split(synth.tempRootClass).join(finalRootClass);
+  const rawLeftover = leftoverLines.join('\n');
+
+  // Compute deterministic final root class name from whole page CSS (dialect + leftover)
+  const usedClassSet = new Set(synth.orderedClasses.map(e => e.className));
+  const rootSeed = (rawDialect || 'empty') + '\n/*L*/\n' + rawLeftover;
+  const fullRootHash = hashBase36(rootSeed, 10);
+  let rootHashLen = 5;
+  let finalRootClass = prefix + 'page-' + fullRootHash.slice(0, rootHashLen);
+  while (usedClassSet.has(finalRootClass) && rootHashLen < fullRootHash.length) {
+    rootHashLen++;
+    finalRootClass = prefix + 'page-' + fullRootHash.slice(0, rootHashLen);
+  }
+
+  const finalDialectCss = rawDialect.split(synth.tempRootClass).join(finalRootClass);
+  const finalLeftoverCss = rawLeftover.split(synth.tempRootClass).join(finalRootClass);
 
   // Update report metrics
   reportData.breakpoints.verbatim = verbatimReport;

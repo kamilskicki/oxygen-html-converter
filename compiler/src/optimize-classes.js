@@ -223,6 +223,7 @@ function isClassEligibleForSplit(entry) {
   const fin = entry.fin;
   if (!fin || fin.isRoot || fin.isSvgDescendant) return false;
   if (fin.compressedLeftover && fin.compressedLeftover.length > 0) return false;
+  if (fin.needsFormControlWrapperContents) return false;
   if (entry.hasAncMarkers) return false;
 
   let declCount = 0;
@@ -414,12 +415,13 @@ function splitComponentModifiers(synth, bands, options, reportData) {
     // Sort group by document order of first use
     group.sort((a, b) => a.entry.firstOrder - b.entry.firstOrder);
 
-    // Derive shared base class name from the most common stem (stripping trailing -N suffix)
+    // Derive shared base semantic stem from the most common semantic in group
     const stemCounts = new Map();
     for (let g = 0; g < group.length; g++) {
-      const rawName = group[g].entry.className;
-      const withoutPrefix = rawName.startsWith(prefix) ? rawName.slice(prefix.length) : rawName;
-      const stem = withoutPrefix.replace(/-\d+$/, '');
+      const rawSem = group[g].entry.semantic || '';
+      const fallbackName = group[g].entry.className;
+      const withoutPrefix = fallbackName.startsWith(prefix) ? fallbackName.slice(prefix.length) : fallbackName;
+      const stem = rawSem || withoutPrefix.replace(/-[a-z0-9]{4,8}$/, '');
       stemCounts.set(stem, (stemCounts.get(stem) || 0) + 1);
     }
     let bestStem = 'component';
@@ -428,7 +430,7 @@ function splitComponentModifiers(synth, bands, options, reportData) {
       if (cnt > bestCount) { bestCount = cnt; bestStem = st; }
     }
 
-    // Reclaim group's old class names so base class can take clean `{prefix}{bestStem}`!
+    // Reclaim group's old temporary class names
     for (let g = 0; g < group.length; g++) {
       usedClassNames.delete(group[g].entry.className);
       replacedNames.add(group[g].entry.className);
@@ -438,13 +440,13 @@ function splitComponentModifiers(synth, bands, options, reportData) {
     const baseFin = makeSubsetFin(group[0].entry.fin, bands, fam => sharedSet.has(fam));
     addedEntries.push({
       className: baseClassName,
+      semantic: sanitizeSemantic(bestStem) || 'component',
       fin: baseFin,
       signature: 'comp:' + baseClassName,
       firstOrder: group[0].entry.firstOrder,
       isComponentBase: true
     });
 
-    let modCounter = 1;
     for (let g = 0; g < group.length; g++) {
       const oldEntry = group[g].entry;
       const modFin = makeSubsetFin(oldEntry.fin, bands, fam => !sharedSet.has(fam));
@@ -461,23 +463,25 @@ function splitComponentModifiers(synth, bands, options, reportData) {
       const modSig = canonicalStringify(modFin.compressedBands.map(tm => serializeTargetMap(tm, null)));
       let modClassName = modSigToClass.get(modSig);
       if (!modClassName) {
-        // Name modifier nicely when only 1 property differs (e.g. `ohc-reveal--delay-2`)
-        let modSuffix = String(++modCounter);
+        // Name modifier nicely when only 1 property differs (e.g. `card-base--delay`), hashed later
+        let modSuffix = 'mod';
         if (modFin.declCount === 1 && modFin.compressedBands[0].has('self')) {
           const onlyProp = Array.from(modFin.compressedBands[0].get('self').keys())[0];
           const shortProp = onlyProp.replace(/^transition-/, '').replace(/^animation-/, '').replace(/^background-/, 'bg-').replace(/^border-/, 'bd-');
-          modSuffix = sanitizeSemantic(shortProp) || modSuffix;
+          modSuffix = sanitizeSemantic(shortProp) || 'mod';
         }
-        let cand = baseClassName + '--' + modSuffix;
-        let bump = 2;
-        while (usedClassNames.has(cand)) {
-          cand = baseClassName + '--' + modSuffix + '-' + (bump++);
+        const modSemantic = (sanitizeSemantic(bestStem) || 'component') + '--' + modSuffix;
+        let cand = baseClassName + '--' + modSuffix + '-' + hashBase36(modSig, 5);
+        let bump = 6;
+        while (usedClassNames.has(cand) && bump <= 10) {
+          cand = baseClassName + '--' + modSuffix + '-' + hashBase36(modSig, bump++);
         }
         usedClassNames.add(cand);
         modClassName = cand;
         modSigToClass.set(modSig, modClassName);
         addedEntries.push({
           className: modClassName,
+          semantic: modSemantic,
           fin: modFin,
           signature: 'mod:' + modSig,
           firstOrder: oldEntry.firstOrder + 0.001,
@@ -643,13 +647,18 @@ function extractDesignTokens(rootFin, synth, bands, options, reportData) {
     }
   }
 
-  function allocVarName(desired) {
-    let cand = '--' + prefix + desired;
-    let n = 2;
-    while (existingVars.has(cand)) {
-      cand = '--' + prefix + desired + '-' + (n++);
+  const existingVarValues = new Map();
+  function allocVarName(desired, canonicalVal) {
+    const clean = sanitizeSemantic(desired) || 'tok';
+    const fullHash = hashBase36(canonicalVal, 10);
+    let len = 5;
+    let cand = '--' + prefix + clean + '-' + fullHash.slice(0, len);
+    while (existingVars.has(cand) && existingVarValues.get(cand) !== canonicalVal && len < fullHash.length) {
+      len++;
+      cand = '--' + prefix + clean + '-' + fullHash.slice(0, len);
     }
     existingVars.add(cand);
+    existingVarValues.set(cand, canonicalVal);
     return cand;
   }
 
@@ -659,9 +668,11 @@ function extractDesignTokens(rootFin, synth, bands, options, reportData) {
   const radiusTokenByKey = new Map();
   const tokenDefs = []; // { name, value }
 
-  // 1. Font tokens (ALL multi-family stacks used >= 1 time to prevent Oxygen stack truncation (C4 M3), plus single fonts >= 3)
+  // 1. Font tokens (ALL concrete font-family values used >= 1 time to prevent Oxygen stack truncation,
+  //    single-family `, sans-serif` mutation, and unintended Google variable-font auto-loading)
+  const GENERIC_OR_KW_FONT_RE = /^(?:inherit|initial|unset|revert|revert-layer|sans-serif|serif|monospace|cursive|fantasy|system-ui|emoji|math|fangsong)$/i;
   const sortedFonts = Array.from(fontCounts.entries())
-    .filter(([, rec]) => rec.isStack || rec.count >= 3)
+    .filter(([, rec]) => rec.isStack || !GENERIC_OR_KW_FONT_RE.test(rec.raw.trim()))
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
   for (let i = 0; i < sortedFonts.length; i++) {
     const [key, rec] = sortedFonts[i];
@@ -669,55 +680,52 @@ function extractDesignTokens(rootFin, synth, bands, options, reportData) {
     const desired = srcName
       ? (srcName.startsWith('font-') ? sanitizeSemantic(srcName) : 'font-' + sanitizeSemantic(srcName))
       : ('font-' + slugFromFontStack(rec.raw));
-    const varName = allocVarName(desired || ('font-' + (i + 1)));
+    const varName = allocVarName(desired || 'font', 'font:' + key);
     fontTokenByKey.set(key, varName);
     tokenDefs.push({ name: varName, value: rec.raw });
   }
 
-  // 2. Color tokens (used 3+ times across distinct rules, ordered by frequency)
+  // 2. Color tokens (used 3+ times across distinct rules, deterministic content-hashed names)
   const sortedColors = Array.from(colorCounts.entries())
     .filter(([, rec]) => rec.count >= 3)
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
-  let colorSeq = 1;
   for (let i = 0; i < sortedColors.length; i++) {
     const [key, rec] = sortedColors[i];
     const srcName = sourceVarNames.get(key);
-    let desired;
+    let desired = 'color';
     if (srcName) {
       const cleaned = sanitizeSemantic(srcName);
-      desired = cleaned && cleaned.startsWith('color-') ? cleaned : ('color-' + cleaned);
-    } else {
-      desired = 'color-' + (colorSeq++);
+      if (cleaned) desired = cleaned.startsWith('color-') ? cleaned : ('color-' + cleaned);
     }
-    const varName = allocVarName(desired);
+    const varName = allocVarName(desired, 'color:' + key);
     colorTokenByKey.set(key, varName);
     tokenDefs.push({ name: varName, value: rec.raw });
   }
 
-  // 3. Spacing tokens (used 3+ times across distinct rules, ordered by frequency)
+  // 3. Spacing tokens (used 3+ times across distinct rules, deterministic content-hashed names)
   const sortedSpace = Array.from(spaceCounts.entries())
     .filter(([, rec]) => rec.count >= 3)
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
-  let spaceSeq = 1;
   for (let i = 0; i < sortedSpace.length; i++) {
     const [key, rec] = sortedSpace[i];
     const srcName = sourceVarNames.get(key);
-    const desired = srcName ? ('space-' + sanitizeSemantic(srcName)) : ('space-' + (spaceSeq++));
-    const varName = allocVarName(desired);
+    const cleanSrc = srcName ? sanitizeSemantic(srcName) : '';
+    const desired = cleanSrc ? (cleanSrc.startsWith('space-') ? cleanSrc : 'space-' + cleanSrc) : 'space';
+    const varName = allocVarName(desired, 'space:' + key);
     spaceTokenByKey.set(key, varName);
     tokenDefs.push({ name: varName, value: rec.raw });
   }
 
-  // 4. Radius tokens (used 3+ times across distinct rules, ordered by frequency)
+  // 4. Radius tokens (used 3+ times across distinct rules, deterministic content-hashed names)
   const sortedRadii = Array.from(radiusCounts.entries())
     .filter(([, rec]) => rec.count >= 3)
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
-  let radSeq = 1;
   for (let i = 0; i < sortedRadii.length; i++) {
     const [key, rec] = sortedRadii[i];
     const srcName = sourceVarNames.get(key);
-    const desired = srcName ? ('radius-' + sanitizeSemantic(srcName)) : ('radius-' + (radSeq++));
-    const varName = allocVarName(desired);
+    const cleanSrc = srcName ? sanitizeSemantic(srcName) : '';
+    const desired = cleanSrc ? (cleanSrc.startsWith('radius-') ? cleanSrc : 'radius-' + cleanSrc) : 'radius';
+    const varName = allocVarName(desired, 'radius:' + key);
     radiusTokenByKey.set(key, varName);
     tokenDefs.push({ name: varName, value: rec.raw });
   }

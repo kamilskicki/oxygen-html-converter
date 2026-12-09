@@ -11,10 +11,12 @@ function captureSvgBoxes() {
     if (svg.parentElement && svg.parentElement.closest('svg')) continue;
     const rect = svg.getBoundingClientRect();
     const cs = window.getComputedStyle(svg);
+    const hasFillAttr = svg.hasAttribute('fill');
     boxes.set(svg, {
       width: rect.width,
       height: rect.height,
-      display: cs.display || ''
+      display: cs.display || '',
+      needsBlackFill: !hasFillAttr && cs.fill === 'rgb(0, 0, 0)' && cs.color !== 'rgb(0, 0, 0)'
     });
   }
   return boxes;
@@ -79,6 +81,19 @@ async function compile(userOptions) {
   options.sourceHtmlFontSizePx = document.documentElement
     ? (parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16)
     : 16;
+  options.sourceBodyTopCollapsed = false;
+  if (document.body) {
+    const bcs = window.getComputedStyle(document.body);
+    const bmTop = parseFloat(bcs.marginTop) || 0;
+    const bpTop = parseFloat(bcs.paddingTop) || 0;
+    const bbTop = parseFloat(bcs.borderTopWidth) || 0;
+    if (bmTop > 0 && bpTop === 0 && bbTop === 0) {
+      const bRectTop = document.body.getBoundingClientRect().top + window.scrollY;
+      if (bRectTop > bmTop + 0.5) {
+        options.sourceBodyTopCollapsed = true;
+      }
+    }
+  }
 
   // Step 1: Collect rules
   const tCollect = performance.now();
@@ -172,6 +187,8 @@ async function compile(userOptions) {
   splitComponentModifiers(synth, bands, options, reportData);
   // Output quality Pass (c): extract page-scoped design tokens (fonts, colors, spacing, radii) onto root class
   extractDesignTokens(resolved.rootFin, synth, bands, options, reportData);
+  // Finalize collision-safe deterministic content-hashed class names (after splitting & token extraction)
+  finalizeContentHashedNames(synth, bands, options);
   timings.synthesizeMs = Math.round(performance.now() - tSynth);
 
   // Step 12 & 14: Emit CSS and HTML (both dialect and preview variants)
@@ -194,7 +211,8 @@ async function compile(userOptions) {
     synth.elToClass,
     options,
     reportData,
-    false
+    false,
+    svgBoxes
   );
   const previewHtml = emitBodyHtml(
     emittedCss.rootClass,
@@ -202,7 +220,8 @@ async function compile(userOptions) {
     synth.elToClass,
     options,
     null,
-    true
+    true,
+    svgBoxes
   );
   timings.emitMs = Math.round(performance.now() - tEmit);
   timings.totalMs = Math.round(performance.now() - t0);

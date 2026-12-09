@@ -70,7 +70,25 @@ function finalizeRecord(rec, bands) {
   };
 }
 
-function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportData) {
+function isZeroCssLength(val) {
+  if (!val) return true;
+  const t = val.trim().toLowerCase();
+  return t === '0' || t === '0px' || t === '0em' || t === '0rem' || t === '0%' || t === 'initial' || t === 'none';
+}
+
+function addCssLengths(a, b) {
+  if (!a || isZeroCssLength(a)) return b || '0px';
+  if (!b || isZeroCssLength(b)) return a;
+  const ma = /^(-?\d*\.?\d+)(px|rem|em|%|vw|vh)$/i.exec(a.trim());
+  const mb = /^(-?\d*\.?\d+)(px|rem|em|%|vw|vh)$/i.exec(b.trim());
+  if (ma && mb && ma[2].toLowerCase() === mb[2].toLowerCase()) {
+    const sum = parseFloat((parseFloat(ma[1]) + parseFloat(mb[1])).toFixed(4));
+    return sum + ma[2].toLowerCase();
+  }
+  return 'calc(' + a.trim() + ' + ' + b.trim() + ')';
+}
+
+function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefaults, options, reportData) {
   const rootFin = {
     el: rootSentinel,
     docOrder: -1,
@@ -88,16 +106,85 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportDat
     compressedLeftover: null
   };
 
-  let droppedNonZeroBodyMargin = false;
-  function isNonZeroMargin(val) {
-    if (!val) return false;
-    const t = val.trim();
-    return t !== '0' && t !== '0px' && t !== '0em' && t !== '0rem' && t !== 'initial';
+  const bodyMarginDelta = hostDefaults && hostDefaults.getBodyMarginDelta ? hostDefaults.getBodyMarginDelta() : null;
+  let preservedBodyMarginAsPadding = false;
+
+  // Check if html or body defines a visible non-white background (if so, always keep top padding so bg fills edge-to-edge)
+  function rootHasVisibleBgInB0() {
+    const h0 = htmlFin.bandMaps[0] ? htmlFin.bandMaps[0].get('self') : null;
+    const b0 = bodyFin.bandMaps[0] ? bodyFin.bandMaps[0].get('self') : null;
+    for (const m of [h0, b0]) {
+      if (!m) continue;
+      if (m.has('background')) return true;
+      const bgi = m.get('background-image');
+      if (bgi && bgi.value !== 'none' && bgi.value !== 'initial') return true;
+      const bgc = m.get('background-color');
+      if (bgc) {
+        const bgv = bgc.value.replace(/\s+/g, '').toLowerCase();
+        if (bgv && bgv !== 'transparent' && bgv !== 'rgba(0,0,0,0)' && bgv !== 'initial' &&
+            bgv !== '#fff' && bgv !== '#ffffff' && bgv !== 'white' && bgv !== 'rgb(255,255,255)') {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  const skipCollapsedTopMargin = Boolean(options && options.sourceBodyTopCollapsed && !rootHasVisibleBgInB0());
+
+  function applyBodyMarginsToRootPadding(bProps, out, includeUaDelta) {
+    const hasMarginSh = bProps && isCoveredByVarShorthand(bProps, 'margin-top');
+    for (let s = 0; s < BORDER_SIDES.length; s++) {
+      const side = BORDER_SIDES[s];
+      const mProp = 'margin-' + side;
+      const pProp = 'padding-' + side;
+      const bEntry = bProps ? bProps.get(mProp) : null;
+      let marginToAdd = null;
+      let important = false;
+      let prio = [-1, 0, 0, 0, 0, 0, 0];
+
+      if (bEntry) {
+        const mv = (bEntry.value || '').trim();
+        if (mv.toLowerCase() === 'auto') {
+          // Keep margin: auto on root wrapper (e.g. centered max-width body); padding cannot be auto
+          out.set(mProp, { ...bEntry, fromHtml: false });
+          continue;
+        }
+        if (!isZeroCssLength(mv) && mv !== 'inherit' && mv !== 'unset') {
+          marginToAdd = mv;
+          important = Boolean(bEntry.important);
+          prio = bEntry.prio || prio;
+        }
+      } else if (includeUaDelta && !hasMarginSh && bodyMarginDelta && bodyMarginDelta[side]) {
+        const d = bodyMarginDelta[side];
+        if (!isZeroCssLength(d.uaVal) && isZeroCssLength(d.hostVal)) {
+          marginToAdd = d.uaVal;
+        }
+      }
+
+      if (side === 'top' && skipCollapsedTopMargin) {
+        // First in-flow child's larger margin-top already collapsed with body's margin-top in source
+        continue;
+      }
+
+      if (marginToAdd) {
+        const existingPad = out.get(pProp);
+        const combined = existingPad && existingPad.value
+          ? addCssLengths(existingPad.value, marginToAdd)
+          : marginToAdd;
+        out.set(pProp, {
+          value: combined,
+          important: important || Boolean(existingPad && existingPad.important),
+          prio: existingPad && existingPad.prio ? existingPad.prio : prio,
+          fromHtml: false
+        });
+        preservedBodyMarginAsPadding = true;
+      }
+    }
   }
 
   for (let b = 0; b < bands.length; b++) {
     const mergedT = new Map();
-    const allTargets = new Set();
+    const allTargets = new Set(['self']);
     for (const k of htmlFin.bandMaps[b].keys()) allTargets.add(k);
     for (const k of bodyFin.bandMaps[b].keys()) allTargets.add(k);
 
@@ -115,7 +202,6 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportDat
       if (bProps) {
         for (const [p, entry] of bProps.entries()) {
           if (tKey === 'self' && ROOT_DROP_PROPS.has(p)) {
-            if (isNonZeroMargin(entry.value)) droppedNonZeroBodyMargin = true;
             continue;
           }
           // `body { prop: inherit }` (e.g. Tailwind preflight `body { line-height: inherit }`) inherits from `html`, NOT from Oxygen's host `<html>`!
@@ -125,6 +211,9 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportDat
           // Body wins over html for the same property
           out.set(p, { ...entry, fromHtml: false });
         }
+      }
+      if (tKey === 'self') {
+        applyBodyMarginsToRootPadding(bProps, out, true);
       }
       if (out.size > 0) mergedT.set(tKey, out);
     }
@@ -151,16 +240,19 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportDat
             out.set(p, { ...e, fromHtml: true });
           }
         }
-        if (bM && bM.has(tKey)) {
-          for (const [p, e] of bM.get(tKey).entries()) {
+        const bProps = bM && bM.has(tKey) ? bM.get(tKey) : null;
+        if (bProps) {
+          for (const [p, e] of bProps.entries()) {
             if (tKey === 'self' && ROOT_DROP_PROPS.has(p)) {
-              if (isNonZeroMargin(e.value)) droppedNonZeroBodyMargin = true;
               continue;
             }
             if (e.value === 'inherit' || (e.value === 'unset' && isInheritedProp(p))) {
               continue;
             }
             out.set(p, { ...e, fromHtml: false });
+          }
+          if (tKey === 'self') {
+            applyBodyMarginsToRootPadding(bProps, out, false);
           }
         }
         if (out.size > 0) outT.set(tKey, out);
@@ -172,8 +264,8 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, reportDat
   mergeMediaMapPair(htmlFin.verbatimMaps, bodyFin.verbatimMaps, rootFin.verbatimMaps);
   mergeMediaMapPair(htmlFin.byMedia, bodyFin.byMedia, rootFin.byMedia);
 
-  if (droppedNonZeroBodyMargin && reportData) {
-    reportData.warnings.push('Dropped author non-zero body margin on root wrapper (Oxygen page canvas manages outer margins)');
+  if (preservedBodyMarginAsPadding && reportData) {
+    reportData.bodyMarginPreservedAsPadding = true;
   }
 
   // If root has a visible non-white background in B0 and no min-height, add min-height: 100vh so viewport canvas matches body
@@ -444,6 +536,36 @@ function elideHostDefaults(fin, bands, hostDefaults) {
       for (let b = 0; b < bands.length; b++) {
         const sm = fin.bandMaps[b].get('self');
         if (sm) sm.delete(prop);
+      }
+    }
+  }
+
+  // Oxygen 6.2 border-mapper guard: Oxygen silently drops border-{side}-style and border-{side}-color
+  // unless border-{side}-width AND border-{side}-style are also present in the same rule.
+  // Ensure any side that still emits border-{side}-style or border-{side}-color also carries width & style.
+  for (let s = 0; s < BORDER_SIDES.length; s++) {
+    const side = BORDER_SIDES[s];
+    const wProp = 'border-' + side + '-width';
+    const sProp = 'border-' + side + '-style';
+    const cProp = 'border-' + side + '-color';
+    for (let b = 0; b < bands.length; b++) {
+      const sm = fin.bandMaps[b].get('self');
+      if (!sm) continue;
+      if (sm.has('border') || sm.has('border-' + side)) continue;
+      const hasS = sm.has(sProp);
+      const hasC = sm.has(cProp);
+      if (!hasS && !hasC) continue;
+      const hostW = hostDefaults.getHostComputed(fin.tag, fin.inputType, wProp);
+      const hostS = hostDefaults.getHostComputed(fin.tag, fin.inputType, sProp);
+      if (!sm.has(wProp)) {
+        if (hostW && hostW !== '0px') {
+          sm.set(wProp, { value: hostW, important: false, prio: [-1, 0, 0, 0, 0, 0, 0], isUaSeed: true });
+        }
+      }
+      if (!sm.has(sProp)) {
+        if (hostS && hostS !== 'none' && hostS !== 'hidden') {
+          sm.set(sProp, { value: hostS, important: false, prio: [-1, 0, 0, 0, 0, 0, 0], isUaSeed: true });
+        }
       }
     }
   }
@@ -737,7 +859,7 @@ function compressBandsForFin(fin, bands, hostDefaults, reportData) {
 function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframes, propertyRules, mediaEvalMap, options, reportData) {
   const htmlFin = finalizeRecord(cascadeData.htmlRec, bands);
   const bodyFin = finalizeRecord(cascadeData.bodyRec, bands);
-  const rootFin = mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, cascadeData.rootSentinel, reportData);
+  const rootFin = mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, cascadeData.rootSentinel, hostDefaults, options, reportData);
 
   // Seed document-level root UA deltas (e.g. font-family, line-height, tab-size) when host reset overrides UA defaults
   const rootUaDiffs = hostDefaults.getRootUaDiffs ? hostDefaults.getRootUaDiffs() : null;
@@ -842,6 +964,11 @@ function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframe
       }
       if (!hasStateReveal) hiddenEveryBandCount++;
     }
+  }
+
+  // Oxygen 6.2 round-trip compatibility pass (C.4 flex/grid on display:none & flex-wrap, C.7 complete borders, unsafe-prop fallback routing)
+  if (typeof applyOxygenRoundTripCompat === 'function') {
+    applyOxygenRoundTripCompat(rootFin, allFins, bands, hostDefaults, reportData);
   }
 
   reportData.hiddenElements = hiddenEveryBandCount;

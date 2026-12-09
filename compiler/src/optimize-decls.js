@@ -182,6 +182,193 @@ function simplifyTransformValue(val) {
   return { value: val, isAllIdentity: false };
 }
 
+function cleanTwEmptyHack(val) {
+  if (!val) return '';
+  if (val.indexOf('--tw-empty') !== -1) {
+    const cleaned = val.replace(/var\(\s*--tw-empty\s*,\s*(?:\/\*[\s\S]*?\*\/\s*)*\)/gi, '');
+    if (cleaned.trim() === '') return '';
+    return cleaned;
+  }
+  return val;
+}
+
+function unwrapNestedCalc(val) {
+  if (!val || val.indexOf('calc(') === -1) return val;
+  let out = '';
+  let i = 0;
+  const len = val.length;
+  let mathDepth = 0;
+  const parenKinds = [];
+
+  while (i < len) {
+    const ch = val[i];
+    if (ch === '"' || ch === "'") {
+      const end = skipString(val, i);
+      out += val.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (/[a-zA-Z-]/.test(ch)) {
+      let j = i;
+      while (j < len && /[a-zA-Z0-9_-]/.test(val[j])) j++;
+      const ident = val.slice(i, j);
+      if (j < len && val[j] === '(') {
+        const low = ident.toLowerCase();
+        const isMath = low === 'calc' || low === 'min' || low === 'max' || low === 'clamp';
+        if (low === 'calc' && mathDepth > 0) {
+          // Flatten nested calc( -> (
+          parenKinds.push(false);
+          out += '(';
+        } else {
+          parenKinds.push(isMath);
+          if (isMath) mathDepth++;
+          out += ident + '(';
+        }
+        i = j + 1;
+        continue;
+      }
+      out += ident;
+      i = j;
+      continue;
+    }
+    if (ch === '(') {
+      parenKinds.push(false);
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      const wasMath = parenKinds.pop();
+      if (wasMath && mathDepth > 0) mathDepth--;
+      out += ch;
+      i++;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function zeroForCssUnit(unit) {
+  const u = (unit || '').toLowerCase();
+  if (u === 'deg' || u === 'rad' || u === 'grad' || u === 'turn') return '0deg';
+  if (u === 's' || u === 'ms') return '0s';
+  if (u === '%') return '0%';
+  if (u === '') return '0';
+  return '0px';
+}
+
+function simplifyCalcExprBody(rawBody) {
+  let s = rawBody.replace(/\s+/g, ' ').trim();
+  const NUM = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))';
+  const DIM = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))(px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)';
+
+  for (let pass = 0; pass < 8; pass++) {
+    const prev = s;
+
+    // 1. Pure-number binary ops inside parens: (1 - 0) -> 1
+    s = s.replace(new RegExp('\\(\\s*' + NUM + '\\s*([+\\-*/])\\s*' + NUM + '\\s*\\)', 'g'), (m, a, op, b) => {
+      const na = parseFloat(a), nb = parseFloat(b);
+      if (!Number.isFinite(na) || !Number.isFinite(nb)) return m;
+      if (op === '/' && nb === 0) return m;
+      let res;
+      if (op === '+') res = na + nb;
+      else if (op === '-') res = na - nb;
+      else if (op === '*') res = na * nb;
+      else res = na / nb;
+      return String(parseFloat(res.toFixed(6)));
+    });
+
+    // 2. Single-token parens: (2rem) -> 2rem, (1) -> 1
+    s = s.replace(/\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[a-z%]+)?)\s*\)/gi, '$1');
+
+    // 3. Dimension * 0 or 0 * Dimension (only when isolated from other * or /)
+    s = s.replace(new RegExp('(^|[\\s(+-])' + DIM + '\\s*\\*\\s*0(?:\\.0+)?(?=$|[\\s)+-])', 'gi'), (_, pre, _n, unit) => {
+      return pre + zeroForCssUnit(unit);
+    });
+    s = s.replace(new RegExp('(^|[\\s(+-])0(?:\\.0+)?\\s*\\*\\s*' + DIM + '(?=$|[\\s)+-])', 'gi'), (_, pre, _n, unit) => {
+      return pre + zeroForCssUnit(unit);
+    });
+
+    // 4. Dimension * 1, 1 * Dimension, Dimension / 1
+    s = s.replace(new RegExp('(^|[\\s(+-])' + DIM + '\\s*[*/]\\s*1(?:\\.0+)?(?=$|[\\s)+-])', 'gi'), (_, pre, n, unit) => {
+      return pre + n + unit;
+    });
+    s = s.replace(new RegExp('(^|[\\s(+-])1(?:\\.0+)?\\s*\\*\\s*' + DIM + '(?=$|[\\s)+-])', 'gi'), (_, pre, n, unit) => {
+      return pre + n + unit;
+    });
+
+    // 5. Dimension * number or number * Dimension (when standalone in whole body or parens)
+    const wholeMul1 = new RegExp('^' + DIM + '\\s*\\*\\s*' + NUM + '$', 'i').exec(s);
+    if (wholeMul1) {
+      const prod = parseFloat(wholeMul1[1]) * parseFloat(wholeMul1[3]);
+      if (Number.isFinite(prod)) {
+        s = prod === 0 ? zeroForCssUnit(wholeMul1[2]) : (parseFloat(prod.toFixed(6)) + wholeMul1[2]);
+      }
+    }
+    const wholeMul2 = new RegExp('^' + NUM + '\\s*\\*\\s*' + DIM + '$', 'i').exec(s);
+    if (wholeMul2) {
+      const prod = parseFloat(wholeMul2[1]) * parseFloat(wholeMul2[2]);
+      if (Number.isFinite(prod)) {
+        s = prod === 0 ? zeroForCssUnit(wholeMul2[3]) : (parseFloat(prod.toFixed(6)) + wholeMul2[3]);
+      }
+    }
+
+    // 6. Pure-number binary op as whole body
+    const wholeNum = new RegExp('^' + NUM + '\\s*([+\\-*/])\\s*' + NUM + '$').exec(s);
+    if (wholeNum) {
+      const na = parseFloat(wholeNum[1]), nb = parseFloat(wholeNum[3]), op = wholeNum[2];
+      if (Number.isFinite(na) && Number.isFinite(nb) && !(op === '/' && nb === 0)) {
+        const res = op === '+' ? na + nb : (op === '-' ? na - nb : (op === '*' ? na * nb : na / nb));
+        s = String(parseFloat(res.toFixed(6)));
+      }
+    }
+
+    // 7. Addition/subtraction of zero: `2rem + 0px` -> `2rem`
+    s = s.replace(new RegExp('(^|[\\s(])' + DIM + '\\s+[+-]\\s+0(?:\\.0+)?(?:px|rem|em|%|deg|s)?(?=$|[\\s)])', 'gi'), (_, pre, n, unit) => {
+      return pre + n + unit;
+    });
+
+    if (s === prev) break;
+  }
+
+  return s.trim();
+}
+
+function simplifyCalcInValue(val) {
+  if (!val || val.indexOf('calc(') === -1) return val;
+  const flat = unwrapNestedCalc(val);
+  let out = '';
+  let i = 0;
+  const len = flat.length;
+  while (i < len) {
+    const ch = flat[i];
+    if (ch === '"' || ch === "'") {
+      const end = skipString(flat, i);
+      out += flat.slice(i, end);
+      i = end;
+      continue;
+    }
+    if ((ch === 'c' || ch === 'C') && flat.slice(i, i + 5).toLowerCase() === 'calc(' &&
+        (i === 0 || !/[a-zA-Z0-9_-]/.test(flat[i - 1]))) {
+      const end = skipBalanced(flat, i + 4, '(', ')');
+      const inner = flat.slice(i + 5, end - 1);
+      const simp = simplifyCalcExprBody(inner);
+      if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)?$/i.test(simp)) {
+        out += simp;
+      } else {
+        out += 'calc(' + simp + ')';
+      }
+      i = end;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, hostDefaults, keyframes, propertyRules, options, reportData) {
   const allWithRoot = [rootFin].concat(allFins);
   const scratchEl = document.createElement('div');
@@ -200,6 +387,7 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
 
   // 2. Analyze every custom property across all elements/bands/targets/leftover
   const allDefinedVars = new Set();
+  const emptySomewhereVars = new Set();
   const globalValByVar = new Map(); // varName -> string | Symbol('VARIES')
   const VARIES = Symbol('VARIES');
   const dynamicVarsPerEl = new Map(); // fin -> Set<varName>
@@ -213,6 +401,10 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
 
   function recordDef(fin, varName, val, selfValForCompare, isStaticSelf) {
     allDefinedVars.add(varName);
+    const cleaned = cleanTwEmptyHack(val);
+    if (!cleaned || cleaned.trim() === '') {
+      emptySomewhereVars.add(varName);
+    }
     if (!isStaticSelf && val !== selfValForCompare) {
       markDynamic(fin, varName);
     }
@@ -275,35 +467,121 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
     return rootFin;
   }
 
+  function isAutoResolvableDynamicVar(varName) {
+    if (animatedVars.has(varName)) return false;
+    return varName.startsWith('--tw-') || emptySomewhereVars.has(varName);
+  }
+
+  // 2b. C.1 target propagation: if a state/ctx target mutates a --tw-* or empty-somewhere custom prop
+  // consumed by a `self` property (e.g. :hover { --tw-blur: blur(4px) } with self { filter: var(--tw-blur) }),
+  // copy that consuming property into the state/ctx target so each target resolves to concrete literals!
+  function hasStrictAncestorDynamicVar(fin, varName) {
+    let cur = getParentFin(fin);
+    while (cur) {
+      const ds = dynamicVarsPerEl.get(cur);
+      if (ds && ds.has(varName)) return true;
+      cur = getParentFin(cur);
+    }
+    return false;
+  }
+
+  for (let i = 0; i < allWithRoot.length; i++) {
+    const fin = allWithRoot[i];
+    for (let b = 0; b < bands.length; b++) {
+      const selfMap = fin.bandMaps[b].get('self');
+      if (!selfMap || selfMap.size === 0) continue;
+
+      // Build transitive var-dep map for custom props visible on fin in band b
+      const localVarDeps = new Map();
+      for (const [, pMap] of fin.bandMaps[b].entries()) {
+        for (const [p, e] of pMap.entries()) {
+          if (p.startsWith('--') && e.value && e.value.indexOf('var(') !== -1) {
+            let ds = localVarDeps.get(p);
+            if (!ds) { ds = new Set(); localVarDeps.set(p, ds); }
+            extractVarRefs(e.value, ds);
+          }
+        }
+      }
+
+      // Compute transitive referenced auto-resolvable vars for each non-custom `self` prop
+      const selfConsumers = [];
+      for (const [prop, entry] of selfMap.entries()) {
+        if (prop.startsWith('--') || !entry.value || entry.value.indexOf('var(') === -1) continue;
+        const refs = new Set();
+        extractVarRefs(entry.value, refs);
+        const queue = Array.from(refs);
+        while (queue.length > 0) {
+          const v = queue.pop();
+          const deps = localVarDeps.get(v);
+          if (!deps) continue;
+          for (const d of deps) {
+            if (!refs.has(d)) { refs.add(d); queue.push(d); }
+          }
+        }
+        const autoRefs = [];
+        for (const v of refs) {
+          if (isAutoResolvableDynamicVar(v) && !hasStrictAncestorDynamicVar(fin, v)) {
+            autoRefs.push(v);
+          }
+        }
+        if (autoRefs.length > 0) {
+          selfConsumers.push({ prop, entry, autoRefs });
+        }
+      }
+      if (selfConsumers.length === 0) continue;
+
+      for (const [tKey, tMap] of fin.bandMaps[b].entries()) {
+        if (tKey === 'self' || tKey.indexOf('::') !== -1) continue;
+        const mutated = new Set();
+        for (const p of tMap.keys()) {
+          if (p.startsWith('--') && isAutoResolvableDynamicVar(p)) mutated.add(p);
+        }
+        if (mutated.size === 0) continue;
+        for (let c = 0; c < selfConsumers.length; c++) {
+          const cons = selfConsumers[c];
+          if (tMap.has(cons.prop)) continue;
+          if (cons.autoRefs.some(v => mutated.has(v))) {
+            tMap.set(cons.prop, { ...cons.entry });
+          }
+        }
+      }
+    }
+  }
+
   function makeBandResolver(fin, b, tKey) {
     // Resolve varName for element `fin` in band `b`, target `tKey`
     return function resolveFn(varName) {
       if (animatedVars.has(varName)) return null;
+      if (varName === '--tw-empty' && !allDefinedVars.has('--tw-empty')) {
+        return { status: 'value', value: '' };
+      }
       if (pageConstantVars.has(varName)) {
-        return { status: 'value', value: pageConstantVars.get(varName) };
+        return { status: 'value', value: cleanTwEmptyHack(pageConstantVars.get(varName)) };
       }
       if (!allDefinedVars.has(varName)) {
         return { status: 'undefined' };
       }
-      // Walk up [fin, parent, ..., rootFin] for static local/inherited custom property
+      const allowPerTarget = isAutoResolvableDynamicVar(varName);
+      // Walk up [fin, parent, ..., rootFin] for local/inherited custom property
       let cur = fin;
       let isSelfNode = true;
       while (cur) {
         const dynSet = dynamicVarsPerEl.get(cur);
         if (dynSet && dynSet.has(varName)) {
-          // If this node changes varName in a state/ctx/leftover, cannot statically substitute
-          return null;
+          if (!isSelfNode || !allowPerTarget) {
+            return null;
+          }
         }
         // Check target on self node first (only if tKey !== 'self'), then 'self'
         if (isSelfNode && tKey !== 'self') {
           const tm = cur.bandMaps[b].get(tKey);
           if (tm && tm.has(varName)) {
-            return { status: 'value', value: tm.get(varName).value };
+            return { status: 'value', value: cleanTwEmptyHack(tm.get(varName).value) };
           }
         }
         const sm = cur.bandMaps[b].get('self');
         if (sm && sm.has(varName)) {
-          return { status: 'value', value: sm.get(varName).value };
+          return { status: 'value', value: cleanTwEmptyHack(sm.get(varName).value) };
         }
         isSelfNode = false;
         cur = getParentFin(cur);
@@ -316,8 +594,11 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
     // Inside leftoverOrdered, only substitute strictly page-constant or globally-undefined vars
     return function resolveFn(varName) {
       if (animatedVars.has(varName)) return null;
+      if (varName === '--tw-empty' && !allDefinedVars.has('--tw-empty')) {
+        return { status: 'value', value: '' };
+      }
       if (pageConstantVars.has(varName)) {
-        return { status: 'value', value: pageConstantVars.get(varName) };
+        return { status: 'value', value: cleanTwEmptyHack(pageConstantVars.get(varName)) };
       }
       if (!allDefinedVars.has(varName)) {
         return { status: 'undefined' };
@@ -327,7 +608,9 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
   }
 
   function validateSubstituted(prop, rawNew) {
-    const collapsed = normalizeSubstitutedColorSyntax(rawNew.replace(/\s+/g, ' ').trim());
+    const noComments = stripCssComments(cleanTwEmptyHack(rawNew));
+    const calcSimp = simplifyCalcInValue(noComments);
+    const collapsed = normalizeSubstitutedColorSyntax(calcSimp.replace(/\s+/g, ' ').trim());
     if (collapsed === '') {
       if (prop === 'filter' || prop === 'backdrop-filter' || prop === '-webkit-backdrop-filter') {
         return 'none';
@@ -358,9 +641,34 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
         const resolver = makeBandResolver(fin, b, tKey);
         for (const [prop, entry] of Array.from(pMap.entries())) {
           if (prop.startsWith('--')) continue;
-          if (!entry.value || entry.value.indexOf('var(') === -1) continue;
+          if (!entry.value) continue;
+          if (entry.value.indexOf('var(') === -1) {
+            if (entry.value.indexOf('calc(') !== -1) {
+              const simplified = simplifyCalcInValue(entry.value);
+              if (simplified !== entry.value) {
+                const validated = validateSubstituted(prop, simplified);
+                if (validated !== null) {
+                  entry.value = validated;
+                  noOpsDropped++;
+                }
+              }
+            }
+            continue;
+          }
           const res = substituteVarsInValue(entry.value, resolver, 0);
-          if (!res.changed) continue;
+          if (!res.changed) {
+            if (entry.value.indexOf('calc(') !== -1) {
+              const simplified = simplifyCalcInValue(entry.value);
+              if (simplified !== entry.value) {
+                const validated = validateSubstituted(prop, simplified);
+                if (validated !== null) {
+                  entry.value = validated;
+                  noOpsDropped++;
+                }
+              }
+            }
+            continue;
+          }
           const validated = validateSubstituted(prop, res.value);
           if (validated !== null) {
             entry.value = validated;
@@ -404,7 +712,17 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
     for (let k = 0; k < fin.leftoverOrdered.length; k++) {
       const it = fin.leftoverOrdered[k];
       if (it.prop.startsWith('--')) continue;
-      if (!it.value || it.value.indexOf('var(') === -1) continue;
+      if (!it.value) continue;
+      if (it.value.indexOf('var(') === -1) {
+        if (it.value.indexOf('calc(') !== -1) {
+          const simplified = simplifyCalcInValue(it.value);
+          if (simplified !== it.value) {
+            const validated = validateSubstituted(it.prop, simplified);
+            if (validated !== null) it.value = validated;
+          }
+        }
+        continue;
+      }
       const res = substituteVarsInValue(it.value, leftoverResolver, 0);
       if (!res.changed) continue;
       const validated = validateSubstituted(it.prop, res.value);

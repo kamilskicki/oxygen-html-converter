@@ -141,16 +141,134 @@ function assignBandProbes(bands, extraWidths, strict) {
   return bandProbes.map(s => Array.from(s).sort((a, b) => a - b));
 }
 
+function parseMediaLengthPx(raw) {
+  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))\s*(px|em|rem|pt|cm|mm|in|pc)?$/i.exec(String(raw || '').trim());
+  if (!m) return null;
+  const val = parseFloat(m[1]);
+  if (!Number.isFinite(val)) return null;
+  const unit = (m[2] || 'px').toLowerCase();
+  if (unit === 'px') return val;
+  if (unit === 'em' || unit === 'rem') return val * 16;
+  if (unit === 'pt') return val * (96 / 72);
+  if (unit === 'pc') return val * 16;
+  if (unit === 'in') return val * 96;
+  if (unit === 'cm') return val * (96 / 2.54);
+  if (unit === 'mm') return val * (96 / 25.4);
+  return null;
+}
+
+function evalWidthFeatureAtPx(inner, w) {
+  const s = inner.trim().toLowerCase();
+  const classic = /^(min-|max-)?width\s*:\s*(.+)$/.exec(s);
+  if (classic) {
+    const px = parseMediaLengthPx(classic[2]);
+    if (px === null) return false;
+    if (classic[1] === 'min-') return w >= px;
+    if (classic[1] === 'max-') return w <= px;
+    return Math.abs(w - px) < 0.001;
+  }
+  function cmp(a, op, b) {
+    if (op === '<=') return a <= b;
+    if (op === '<') return a < b;
+    if (op === '>=') return a >= b;
+    if (op === '>') return a > b;
+    if (op === '=') return Math.abs(a - b) < 0.001;
+    return false;
+  }
+  const tri = /^(.+?)\s*(<=|>=|<|>|=)\s*width\s*(<=|>=|<|>|=)\s*(.+)$/.exec(s);
+  if (tri) {
+    const lo = parseMediaLengthPx(tri[1]);
+    const hi = parseMediaLengthPx(tri[4]);
+    return lo !== null && hi !== null && cmp(lo, tri[2], w) && cmp(w, tri[3], hi);
+  }
+  const lhs = /^width\s*(<=|>=|<|>|=)\s*(.+)$/.exec(s);
+  if (lhs) {
+    const px = parseMediaLengthPx(lhs[2]);
+    return px !== null && cmp(w, lhs[1], px);
+  }
+  const rhs = /^(.+?)\s*(<=|>=|<|>|=)\s*width$/.exec(s);
+  if (rhs) {
+    const px = parseMediaLengthPx(rhs[1]);
+    return px !== null && cmp(px, rhs[2], w);
+  }
+  return false;
+}
+
+function evalPureWidthMediaAtPx(cond, w) {
+  const branches = String(cond || '').split(',');
+  for (let b = 0; b < branches.length; b++) {
+    let br = branches[b].trim();
+    if (!br || /^(?:only\s+)?(?:all|screen)$/i.test(br)) return true;
+    let negate = false;
+    if (/^not\s+/i.test(br)) {
+      negate = true;
+      br = br.replace(/^not\s+/i, '').trim();
+    }
+    br = br.replace(/^only\s+/i, '').trim();
+    const parts = [];
+    let i = 0;
+    let ok = true;
+    while (i < br.length) {
+      while (i < br.length && /\s/.test(br[i])) i++;
+      if (i >= br.length) break;
+      if (br[i] === '(') {
+        const end = skipBalanced(br, i, '(', ')');
+        const inner = br.slice(i + 1, end - 1).trim();
+        parts.push(evalWidthFeatureAtPx(inner, w));
+        i = end;
+        continue;
+      }
+      const start = i;
+      while (i < br.length && !/[\s(]/.test(br[i])) i++;
+      const word = br.slice(start, i).toLowerCase();
+      if (word === 'all' || word === 'screen' || word === 'and') continue;
+      if (word === 'or') { parts.push('OR'); continue; }
+      ok = false;
+      break;
+    }
+    if (!ok) continue;
+    let res = true;
+    if (parts.indexOf('OR') !== -1) {
+      res = false;
+      let cur = true;
+      for (let k = 0; k < parts.length; k++) {
+        if (parts[k] === 'OR') {
+          res = res || cur;
+          cur = true;
+        } else {
+          cur = cur && Boolean(parts[k]);
+        }
+      }
+      res = res || cur;
+    } else {
+      for (let k = 0; k < parts.length; k++) res = res && Boolean(parts[k]);
+    }
+    if (negate) res = !res;
+    if (res) return true;
+  }
+  return false;
+}
+
 function createMediaProbeIframe() {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('aria-hidden', 'true');
   iframe.style.cssText = 'position:fixed;left:-99999px;top:-99999px;width:1440px;height:600px;visibility:hidden;pointer-events:none;border:0;';
   document.documentElement.appendChild(iframe);
-  const doc = iframe.contentDocument;
-  doc.open();
-  doc.write('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
-  doc.close();
-  return iframe;
+  try {
+    const doc = iframe.contentDocument;
+    const win = iframe.contentWindow;
+    if (!doc || !win) {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      return null;
+    }
+    doc.open();
+    doc.write('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
+    doc.close();
+    return iframe;
+  } catch (e) {
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    return null;
+  }
 }
 
 async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict) {
@@ -225,19 +343,21 @@ async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict
     evalMatrix.set(pureStacks[i].key, new Map());
   }
 
-  // Use offscreen iframe matchMedia for fast synchronous width probing (fallback to setViewportWidth)
+  // Use offscreen iframe matchMedia for fast synchronous width probing (fallback to setViewportWidth + window.matchMedia)
   let probeIframe = null;
   let useIframe = false;
   try {
     probeIframe = createMediaProbeIframe();
-    probeIframe.style.width = '500px';
-    void probeIframe.offsetWidth;
-    const m1 = probeIframe.contentWindow.matchMedia('(min-width: 600px)').matches;
-    probeIframe.style.width = '700px';
-    void probeIframe.offsetWidth;
-    const m2 = probeIframe.contentWindow.matchMedia('(min-width: 600px)').matches;
-    if (m1 === false && m2 === true) {
-      useIframe = true;
+    if (probeIframe && probeIframe.contentWindow) {
+      probeIframe.style.width = '500px';
+      void probeIframe.offsetWidth;
+      const m1 = probeIframe.contentWindow.matchMedia('(min-width: 600px)').matches;
+      probeIframe.style.width = '700px';
+      void probeIframe.offsetWidth;
+      const m2 = probeIframe.contentWindow.matchMedia('(min-width: 600px)').matches;
+      if (m1 === false && m2 === true) {
+        useIframe = true;
+      }
     }
   } catch (e) {
     useIframe = false;
@@ -247,12 +367,17 @@ async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict
     for (let wIdx = 0; wIdx < probeWidths.length; wIdx++) {
       const w = probeWidths[wIdx];
       let targetWin = window;
+      let canUseMatchMedia = true;
       if (useIframe) {
         probeIframe.style.width = w + 'px';
         void probeIframe.offsetWidth;
         targetWin = probeIframe.contentWindow;
-      } else if (typeof setViewportWidth === 'function') {
-        await setViewportWidth(w);
+      } else {
+        if (typeof setViewportWidth === 'function' && Math.abs((window.innerWidth || 0) - w) > 0.5) {
+          await setViewportWidth(w);
+        }
+        void document.documentElement.offsetWidth;
+        canUseMatchMedia = Math.abs((window.innerWidth || 0) - w) <= 1;
       }
       for (let i = 0; i < pureStacks.length; i++) {
         const item = pureStacks[i];
@@ -261,7 +386,10 @@ async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict
           const pq = item.probeQueries[q];
           if (pq === 'all' || pq === 'screen') continue;
           try {
-            if (!targetWin.matchMedia(pq).matches) {
+            const ok = canUseMatchMedia
+              ? targetWin.matchMedia(pq).matches
+              : evalPureWidthMediaAtPx(pq, w);
+            if (!ok) {
               matched = false;
               break;
             }

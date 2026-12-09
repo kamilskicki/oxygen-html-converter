@@ -78,22 +78,61 @@ function ohc_live_node_has_marker(array $node, ?string $importId = null): bool
 }
 
 /**
- * @return array{total: int, matchingCount: int, matchingNames: list<string>}
+ * @return array{
+ *   total: int,
+ *   matchingCount: int,
+ *   matchingNames: list<string>,
+ *   totalVariables: int,
+ *   matchingVariablesCount: int,
+ *   matchingVariableNames: list<string>
+ * }
  */
+function ohc_live_selector_matches_prefix(array $rec, string $prefix): bool
+{
+    if ($prefix === '') {
+        return false;
+    }
+    $name = trim((string) ($rec['name'] ?? ''));
+    $normalized = ltrim($name, '.');
+    if (strpos($normalized, $prefix) === 0) {
+        return true;
+    }
+    if (preg_match('/^@keyframes\s+' . preg_quote($prefix, '/') . '/i', $name) === 1) {
+        return true;
+    }
+    $css = trim((string) ($rec['css'] ?? ''));
+    if ($css !== '' && (strpos($css, '.' . $prefix) === 0 || preg_match('/^@keyframes\s+' . preg_quote($prefix, '/') . '/i', $css) === 1)) {
+        return true;
+    }
+    return false;
+}
+
 function ohc_live_inspect_selectors(OxygenRuntime $runtime, string $prefix = 'ohc-'): array
 {
     $store = $runtime->readDesignStore();
     $selectors = is_array($store['selectors'] ?? null) ? $store['selectors'] : [];
+    $variables = is_array($store['variables'] ?? null) ? $store['variables'] : [];
     $matching = [];
+    $matchingVars = [];
 
     foreach ($selectors as $rec) {
         if (!is_array($rec)) {
             continue;
         }
         $name = (string) ($rec['name'] ?? '');
-        $normalized = ltrim($name, '.');
+        if (ohc_live_selector_matches_prefix($rec, $prefix)) {
+            $matching[] = $name !== '' ? $name : substr(trim((string) ($rec['css'] ?? '')), 0, 48);
+        }
+    }
+
+    foreach ($variables as $rec) {
+        if (!is_array($rec)) {
+            continue;
+        }
+        $cssName = (string) ($rec['cssVariableName'] ?? ($rec['name'] ?? ''));
+        $normalized = ltrim($cssName, '-');
         if ($prefix !== '' && strpos($normalized, $prefix) === 0) {
-            $matching[] = $name;
+            $matchingVars[] = $cssName;
         }
     }
 
@@ -101,6 +140,9 @@ function ohc_live_inspect_selectors(OxygenRuntime $runtime, string $prefix = 'oh
         'total' => count($selectors),
         'matchingCount' => count($matching),
         'matchingNames' => $matching,
+        'totalVariables' => count($variables),
+        'matchingVariablesCount' => count($matchingVars),
+        'matchingVariableNames' => $matchingVars,
     ];
 }
 
