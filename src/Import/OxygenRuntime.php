@@ -24,6 +24,35 @@ final class OxygenRuntime implements OxygenRuntimeInterface
     /** @var list<int> */
     public const BUILTIN_BREAKPOINT_MAX_WIDTHS = [1119, 1023, 767, 479];
 
+    /** @var list<string> Real Oxygen 6.2.3 template/header/footer/block/popup/part post types. */
+    public const FALLBACK_OXYGEN_POST_TYPES = [
+        'oxygen_template',
+        'oxygen_header',
+        'oxygen_footer',
+        'oxygen_block',
+        'oxygen_part',
+        'breakdance_popup',
+        'breakdance_acf_block',
+    ];
+
+    /** @var array<string, true> System/non-editable post types never allowed as import targets. */
+    private const BANNED_TARGET_POST_TYPES = [
+        'attachment' => true,
+        'revision' => true,
+        'nav_menu_item' => true,
+        'wp_navigation' => true,
+        'wp_block' => true,
+        'wp_template' => true,
+        'wp_template_part' => true,
+        'wp_global_styles' => true,
+        'wp_font_family' => true,
+        'wp_font_face' => true,
+        'custom_css' => true,
+        'customize_changeset' => true,
+        'oembed_cache' => true,
+        'user_request' => true,
+    ];
+
     /** @var array<string, true> */
     private const CONTAINER_ELEMENT_TYPES = [
         'OxygenElements\\Container' => true,
@@ -140,6 +169,132 @@ final class OxygenRuntime implements OxygenRuntimeInterface
         }
         $prefix = breakdance_mcp_css_prefix();
         return is_string($prefix) && trim($prefix) !== '' ? trim($prefix) : null;
+    }
+
+    public function hostResetKind(): string
+    {
+        if (function_exists('\Breakdance\Themeless\modernNormalizeEnabled')) {
+            return \Breakdance\Themeless\modernNormalizeEnabled() ? 'modern' : 'classic';
+        }
+        if (function_exists('\Breakdance\Settings\get_bool_setting')) {
+            return \Breakdance\Settings\get_bool_setting('modern_normalize_enabled') ? 'modern' : 'classic';
+        }
+        return 'classic';
+    }
+
+    public function hostResetUrl(): ?string
+    {
+        $rel = $this->hostResetKind() === 'modern'
+            ? 'plugin/themeless/modern-normalize.min.css'
+            : 'plugin/themeless/normalize.min.css';
+
+        $url = null;
+        if (function_exists('\Breakdance\Themeless\getNormalizeCssUrl')) {
+            $candidate = (string) \Breakdance\Themeless\getNormalizeCssUrl();
+            if (trim($candidate) !== '') {
+                $url = trim($candidate);
+            }
+        }
+        if ($url === null && defined('BREAKDANCE_PLUGIN_URL') && is_string(BREAKDANCE_PLUGIN_URL) && trim(BREAKDANCE_PLUGIN_URL) !== '') {
+            $url = rtrim(trim(BREAKDANCE_PLUGIN_URL), '/') . '/' . $rel;
+        }
+        if ($url === null && defined('__BREAKDANCE_PLUGIN_FILE__') && is_string(__BREAKDANCE_PLUGIN_FILE__) && function_exists('plugins_url')) {
+            $url = (string) plugins_url($rel, __BREAKDANCE_PLUGIN_FILE__);
+        }
+        if ($url === null || $url === '') {
+            return null;
+        }
+
+        $verParts = [];
+        $oxyVer = $this->version();
+        if ($oxyVer !== null && $oxyVer !== '') {
+            $verParts[] = $oxyVer;
+        }
+        if (defined('__BREAKDANCE_PLUGIN_FILE__') && is_string(__BREAKDANCE_PLUGIN_FILE__)) {
+            $absPath = dirname(__BREAKDANCE_PLUGIN_FILE__) . '/' . $rel;
+            if (is_file($absPath) && is_readable($absPath)) {
+                $mtime = filemtime($absPath);
+                $hash = sha1_file($absPath);
+                if (is_int($mtime)) {
+                    $verParts[] = (string) $mtime;
+                }
+                if (is_string($hash)) {
+                    $verParts[] = substr($hash, 0, 8);
+                }
+            }
+        }
+        $ver = $verParts !== [] ? implode('-', $verParts) : (defined('OXY_HTML_CONVERTER_VERSION') ? (string) OXY_HTML_CONVERTER_VERSION : '1.0.0');
+
+        if (function_exists('add_query_arg')) {
+            return (string) add_query_arg('ver', $ver, $url);
+        }
+
+        return $url . (str_contains($url, '?') ? '&' : '?') . 'ver=' . rawurlencode($ver);
+    }
+
+    public function allowedTargetPostTypes(): array
+    {
+        $candidates = [];
+
+        if (function_exists('\Breakdance\Settings\get_allowed_post_types')) {
+            $vendorTypes = \Breakdance\Settings\get_allowed_post_types(true);
+            if (is_array($vendorTypes)) {
+                foreach ($vendorTypes as $type) {
+                    if (is_string($type) && $type !== '') {
+                        $candidates[] = $type;
+                    }
+                }
+            }
+        }
+
+        if (defined('BREAKDANCE_ALL_EDITABLE_POST_TYPES') && is_array(BREAKDANCE_ALL_EDITABLE_POST_TYPES)) {
+            foreach (BREAKDANCE_ALL_EDITABLE_POST_TYPES as $type) {
+                if (is_string($type) && $type !== '') {
+                    $candidates[] = $type;
+                }
+            }
+        }
+
+        if (defined('BREAKDANCE_POPUP_POST_TYPE') && is_string(BREAKDANCE_POPUP_POST_TYPE) && BREAKDANCE_POPUP_POST_TYPE !== '') {
+            $candidates[] = BREAKDANCE_POPUP_POST_TYPE;
+        }
+
+        if ($candidates === []) {
+            if (function_exists('get_post_types')) {
+                $publicTypes = get_post_types(['public' => true], 'names');
+                foreach ($publicTypes as $type) {
+                    if ($type !== '') {
+                        $candidates[] = $type;
+                    }
+                }
+            }
+            if ($candidates === []) {
+                $candidates = ['page', 'post'];
+            }
+            $candidates = array_merge($candidates, self::FALLBACK_OXYGEN_POST_TYPES);
+        }
+
+        $banned = self::BANNED_TARGET_POST_TYPES;
+        if (defined('BREAKDANCE_BANNED_POST_TYPES') && is_array(BREAKDANCE_BANNED_POST_TYPES)) {
+            foreach (BREAKDANCE_BANNED_POST_TYPES as $b) {
+                if (is_string($b) && $b !== '') {
+                    $banned[$b] = true;
+                }
+            }
+        }
+
+        $allowed = [];
+        foreach (array_values(array_unique($candidates)) as $type) {
+            if (isset($banned[$type])) {
+                continue;
+            }
+            if (function_exists('post_type_exists') && !post_type_exists($type)) {
+                continue;
+            }
+            $allowed[] = $type;
+        }
+
+        return $allowed !== [] ? $allowed : ['page', 'post'];
     }
 
     /**
@@ -361,6 +516,149 @@ final class OxygenRuntime implements OxygenRuntimeInterface
             ],
             'children' => [],
         ];
+    }
+
+    public function findReferencedDesignTokensInOtherTrees(
+        int $excludePostId,
+        array $selectorNeedles,
+        array $variableNeedles
+    ): array {
+        $remainingSelectors = [];
+        foreach ($selectorNeedles as $needle) {
+            if ($needle !== '') {
+                $remainingSelectors[$needle] = true;
+            }
+        }
+        $remainingVariables = [];
+        foreach ($variableNeedles as $needle) {
+            if ($needle !== '') {
+                $remainingVariables[$needle] = true;
+            }
+        }
+
+        $foundSelectors = [];
+        $foundVariables = [];
+
+        if ($remainingSelectors === [] && $remainingVariables === []) {
+            return ['selectors' => [], 'variables' => []];
+        }
+
+        $metaKey = $this->metaPrefix() . 'data';
+
+        global $wpdb;
+        if (is_object($wpdb) && isset($wpdb->postmeta) && method_exists($wpdb, 'prepare') && method_exists($wpdb, 'get_results')) {
+            $chunkSize = 100;
+            $lastMetaId = 0;
+
+            while ($remainingSelectors !== [] || $remainingVariables !== []) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Single-pass chunked scan of Oxygen trees for cross-post selector/variable references.
+                $rows = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT meta_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id != %d AND meta_id > %d ORDER BY meta_id ASC LIMIT %d",
+                        $metaKey,
+                        $excludePostId,
+                        $lastMetaId,
+                        $chunkSize
+                    ),
+                    'ARRAY_A'
+                );
+
+                if (!is_array($rows) || $rows === []) {
+                    break;
+                }
+
+                foreach ($rows as $row) {
+                    if (!is_array($row)) {
+                        continue;
+                    }
+                    $metaId = isset($row['meta_id']) ? (int) $row['meta_id'] : 0;
+                    if ($metaId > $lastMetaId) {
+                        $lastMetaId = $metaId;
+                    }
+                    $rawTree = is_string($row['meta_value'] ?? null) ? $row['meta_value'] : '';
+                    if ($rawTree === '') {
+                        continue;
+                    }
+                    self::scanRawTreeForDesignTokens($rawTree, $remainingSelectors, $remainingVariables, $foundSelectors, $foundVariables);
+                    if ($remainingSelectors === [] && $remainingVariables === []) {
+                        break 2;
+                    }
+                }
+
+                if (count($rows) < $chunkSize) {
+                    break;
+                }
+            }
+
+            return ['selectors' => $foundSelectors, 'variables' => $foundVariables];
+        }
+
+        if (isset($GLOBALS['__wp_post_meta']) && is_array($GLOBALS['__wp_post_meta'])) {
+            foreach ($GLOBALS['__wp_post_meta'] as $rawPostId => $meta) {
+                if (!is_numeric($rawPostId) || (int) $rawPostId === $excludePostId || !is_array($meta)) {
+                    continue;
+                }
+                $rawTree = $meta[$metaKey] ?? null;
+                if (is_array($rawTree)) {
+                    $encoded = wp_json_encode($rawTree);
+                    $rawTree = is_string($encoded) ? $encoded : '';
+                }
+                if (!is_string($rawTree) || $rawTree === '') {
+                    continue;
+                }
+                self::scanRawTreeForDesignTokens($rawTree, $remainingSelectors, $remainingVariables, $foundSelectors, $foundVariables);
+                if ($remainingSelectors === [] && $remainingVariables === []) {
+                    break;
+                }
+            }
+        }
+
+        return ['selectors' => $foundSelectors, 'variables' => $foundVariables];
+    }
+
+    /**
+     * Scan a single serialised Oxygen tree blob against remaining candidate selector and
+     * variable needles, moving any matches from `$remaining*` into `$found*`.
+     *
+     * @param array<string, true> $remainingSelectors
+     * @param array<string, true> $remainingVariables
+     * @param array<string, true> $foundSelectors
+     * @param array<string, true> $foundVariables
+     */
+    public static function scanRawTreeForDesignTokens(
+        string $rawTree,
+        array &$remainingSelectors,
+        array &$remainingVariables,
+        array &$foundSelectors,
+        array &$foundVariables
+    ): void {
+        foreach (array_keys($remainingSelectors) as $needle) {
+            if (!str_contains($rawTree, $needle)) {
+                continue;
+            }
+            if (preg_match('/^[A-Za-z0-9_-]+$/', $needle) === 1) {
+                if (preg_match('/(?<![A-Za-z0-9_-])' . preg_quote($needle, '/') . '(?![A-Za-z0-9_-])/', $rawTree) !== 1) {
+                    continue;
+                }
+            }
+            $foundSelectors[$needle] = true;
+            unset($remainingSelectors[$needle]);
+        }
+
+        foreach (array_keys($remainingVariables) as $needle) {
+            $cssVar = str_starts_with($needle, '--') ? $needle : '--' . $needle;
+            $matched = str_contains($rawTree, '{var-' . $needle . '}');
+            if (!$matched && str_contains($rawTree, $cssVar)) {
+                $matched = preg_match('/' . preg_quote($cssVar, '/') . '(?![A-Za-z0-9_-])/', $rawTree) === 1;
+            }
+            if (!$matched && str_contains($rawTree, '"' . $needle . '"')) {
+                $matched = true;
+            }
+            if ($matched) {
+                $foundVariables[$needle] = true;
+                unset($remainingVariables[$needle]);
+            }
+        }
     }
 
     private function hasAbilityEntryPoint(): bool

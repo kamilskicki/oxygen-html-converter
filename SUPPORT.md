@@ -1,38 +1,23 @@
 # Support
 
-Oxygen HTML Converter is a public beta focused on supported static marketing
-and landing-page HTML. Before reporting a problem, review
-[Supported Scope](docs/SUPPORTED_SCOPE.md) and the
-[Upgrade Guide](docs/UPGRADE.md).
+Before reporting an issue, review [README.md](README.md) and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Bugs
+## Reporting a Bug
 
-Use the [bug report form](https://github.com/kamilskicki/oxygen-html-converter/issues/new?template=bug_report.yml)
-and include:
+Include:
 
-- the plugin version or commit
-- WordPress, PHP, and Oxygen Builder versions
-- the smallest reproducible HTML sample
-- exact import, save, and reopen steps
-- relevant converted JSON, console output, screenshots, or failure artifacts
+- Plugin version or commit hash
+- WordPress, PHP, and Oxygen Builder versions (and confirm **Agents & MCP** is enabled)
+- Minimal reproducible HTML file
+- Compiler analysis report or Oxygen importer warnings
+- Expected vs actual behavior
 
-Remove credentials, cookies, customer data, private URLs, and database content
-before attaching evidence.
-
-## Feature requests
-
-Use the [feature request form](https://github.com/kamilskicki/oxygen-html-converter/issues/new?template=feature_request.yml).
-Describe the user outcome and whether the request belongs in Core, an extension,
-or a future integration.
+Remove credentials, cookies, private URLs, and customer data before attaching files.
 
 ## Security
 
-Do not report vulnerabilities in public issues. Follow
-[SECURITY.md](SECURITY.md) and use GitHub Private Vulnerability Reporting when
-available.
+Do not report security vulnerabilities in public issues. Follow [SECURITY.md](SECURITY.md).
 
-## Oxygen Builder support
+## Oxygen Builder Support
 
-This repository supports Oxygen HTML Converter itself. Questions about Oxygen
-Builder licensing, account access, or unrelated Builder behavior should be
-directed to the official Oxygen support channels.
+Questions about Oxygen Builder licensing or unrelated Oxygen Builder bugs belong in official Oxygen support channels.

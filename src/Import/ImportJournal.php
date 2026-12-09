@@ -119,11 +119,16 @@ final class ImportJournal
             'parentId' => is_int($record['parentId'] ?? null) && $record['parentId'] > 0 ? $record['parentId'] : null,
             'position' => is_int($record['position'] ?? null) && $record['position'] >= 0 ? $record['position'] : null,
             'createdSelectors' => $this->normalizeCreatedRecords($record['createdSelectors'] ?? []),
+            'usedSelectors' => $this->normalizeUsedRecords($record['usedSelectors'] ?? []),
             'overwrittenSelectors' => $this->normalizeOverwrittenRecords($record['overwrittenSelectors'] ?? []),
             'createdSelectorCollections' => $this->normalizeStringList($record['createdSelectorCollections'] ?? []),
             'createdVariables' => $this->normalizeCreatedRecords($record['createdVariables'] ?? []),
+            'usedVariables' => $this->normalizeUsedRecords($record['usedVariables'] ?? []),
             'overwrittenVariables' => $this->normalizeOverwrittenRecords($record['overwrittenVariables'] ?? []),
             'createdVariableCollections' => $this->normalizeStringList($record['createdVariableCollections'] ?? []),
+            'legacyPageStylesSnapshot' => is_string($record['legacyPageStylesSnapshot'] ?? null) && $record['legacyPageStylesSnapshot'] !== ''
+                ? $record['legacyPageStylesSnapshot']
+                : null,
         ]);
 
         $this->clearPendingEntry($postId);
@@ -142,6 +147,81 @@ final class ImportJournal
         }
         $record = $this->decodeStoredRecord(get_post_meta($postId, self::META_KEY, true));
         return ($record !== null && !empty($record['version'])) ? $record : null;
+    }
+
+    /**
+     * Read all completed per-post import journals across the site in bounded chunks.
+     *
+     * @return array<int, array<string, mixed>> Map of post ID => completed journal record.
+     */
+    public function readAllCompleted(): array
+    {
+        $completed = [];
+
+        global $wpdb;
+        if (is_object($wpdb) && isset($wpdb->postmeta) && method_exists($wpdb, 'prepare') && method_exists($wpdb, 'get_results')) {
+            $chunkSize = 100;
+            $lastMetaId = 0;
+
+            while (true) {
+                // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Chunked bounded-memory scan of plugin import journals.
+                $rows = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT meta_id, post_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s AND meta_id > %d ORDER BY meta_id ASC LIMIT %d",
+                        self::META_KEY,
+                        $lastMetaId,
+                        $chunkSize
+                    ),
+                    'ARRAY_A'
+                );
+
+                if (!is_array($rows) || $rows === []) {
+                    break;
+                }
+
+                foreach ($rows as $row) {
+                    if (!is_array($row)) {
+                        continue;
+                    }
+                    $metaId = isset($row['meta_id']) ? (int) $row['meta_id'] : 0;
+                    if ($metaId > $lastMetaId) {
+                        $lastMetaId = $metaId;
+                    }
+                    $postId = isset($row['post_id']) ? (int) $row['post_id'] : 0;
+                    if ($postId < 1) {
+                        continue;
+                    }
+                    $decoded = $this->decodeStoredRecord($row['meta_value'] ?? null);
+                    if ($decoded !== null && !empty($decoded['version']) && ($decoded['status'] ?? '') === self::STATUS_COMPLETED) {
+                        $completed[$postId] = $decoded;
+                    }
+                }
+
+                if (count($rows) < $chunkSize) {
+                    break;
+                }
+            }
+
+            return $completed;
+        }
+
+        if (isset($GLOBALS['__wp_post_meta']) && is_array($GLOBALS['__wp_post_meta'])) {
+            foreach ($GLOBALS['__wp_post_meta'] as $rawPostId => $meta) {
+                if (!is_numeric($rawPostId) || !is_array($meta) || !array_key_exists(self::META_KEY, $meta)) {
+                    continue;
+                }
+                $postId = (int) $rawPostId;
+                if ($postId < 1) {
+                    continue;
+                }
+                $decoded = $this->decodeStoredRecord($meta[self::META_KEY]);
+                if ($decoded !== null && !empty($decoded['version']) && ($decoded['status'] ?? '') === self::STATUS_COMPLETED) {
+                    $completed[$postId] = $decoded;
+                }
+            }
+        }
+
+        return $completed;
     }
 
     /**
@@ -268,7 +348,7 @@ final class ImportJournal
     }
 
     /**
-     * @return list<array{id: string, name: string, hash: string}>
+     * @return list<array{id: string, name: string, hash: string, cssHash?: string}>
      */
     private function normalizeCreatedRecords(mixed $items): array
     {
@@ -278,8 +358,45 @@ final class ImportJournal
         $out = [];
         foreach ($items as $item) {
             if (is_array($item) && is_string($item['id'] ?? null) && $item['id'] !== '' && is_string($item['hash'] ?? null) && $item['hash'] !== '') {
-                $out[] = ['id' => $item['id'], 'name' => is_string($item['name'] ?? null) ? $item['name'] : '', 'hash' => $item['hash']];
+                $entry = [
+                    'id' => $item['id'],
+                    'name' => is_string($item['name'] ?? null) ? $item['name'] : '',
+                    'hash' => $item['hash'],
+                ];
+                if (is_string($item['cssHash'] ?? null) && $item['cssHash'] !== '') {
+                    $entry['cssHash'] = $item['cssHash'];
+                }
+                $out[] = $entry;
             }
+        }
+        return $out;
+    }
+
+    /**
+     * @return list<array{id: string, name: string}>
+     */
+    private function normalizeUsedRecords(mixed $items): array
+    {
+        if (!is_array($items)) {
+            return [];
+        }
+        $out = [];
+        $seen = [];
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $id = is_string($item['id'] ?? null) ? $item['id'] : '';
+            $name = is_string($item['name'] ?? null) ? $item['name'] : '';
+            if ($id === '' && $name === '') {
+                continue;
+            }
+            $key = $id . "\0" . $name;
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $out[] = ['id' => $id, 'name' => $name];
         }
         return $out;
     }

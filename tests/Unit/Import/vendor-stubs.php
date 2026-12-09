@@ -14,6 +14,37 @@ namespace Breakdance\Admin\SettingsPage\AgentsAndMcpTab {
     }
 }
 
+namespace Breakdance\Themeless {
+    function modernNormalizeEnabled(): bool
+    {
+        return (bool) ($GLOBALS['__vendor_modern_normalize'] ?? false);
+    }
+
+    function getNormalizeCssUrl(): string
+    {
+        return modernNormalizeEnabled()
+            ? 'https://site.test/wp-content/plugins/oxygen/plugin/themeless/modern-normalize.min.css'
+            : 'https://site.test/wp-content/plugins/oxygen/plugin/themeless/normalize.min.css';
+    }
+}
+
+namespace Breakdance\Settings {
+    /** @return list<string> */
+    function get_allowed_post_types(bool $includeInternal = false): array
+    {
+        unset($includeInternal);
+        return $GLOBALS['__vendor_allowed_post_types'] ?? [
+            'page',
+            'post',
+            'oxygen_template',
+            'oxygen_header',
+            'oxygen_footer',
+            'oxygen_block',
+            'oxygen_part',
+        ];
+    }
+}
+
 namespace Breakdance\Config\Breakpoints {
     /** @return list<array<string, mixed>> */
     function get_breakpoints(): array
@@ -135,6 +166,15 @@ namespace {
     }
     if (!defined('BREAKDANCE_MODE')) {
         define('BREAKDANCE_MODE', 'oxygen');
+    }
+    if (!defined('BREAKDANCE_ALL_EDITABLE_POST_TYPES')) {
+        define('BREAKDANCE_ALL_EDITABLE_POST_TYPES', ['oxygen_template', 'oxygen_header', 'oxygen_footer', 'oxygen_block', 'oxygen_part']);
+    }
+    if (!defined('BREAKDANCE_POPUP_POST_TYPE')) {
+        define('BREAKDANCE_POPUP_POST_TYPE', 'breakdance_popup');
+    }
+    if (!defined('BREAKDANCE_BANNED_POST_TYPES')) {
+        define('BREAKDANCE_BANNED_POST_TYPES', ['attachment']);
     }
 
     function breakdance_mcp_with_design_lock(callable $callback): mixed

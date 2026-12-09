@@ -35,13 +35,24 @@ try {
     }
 
     $entries = release_zip_entries($zipPath);
-    $requiredEntry = 'oxygen-html-converter/oxygen-html-converter.php';
-    if (!in_array($requiredEntry, $entries, true)) {
-        throw new RuntimeException('Release ZIP is missing required bootstrap entry: ' . $requiredEntry);
+    $requiredEntries = [
+        'oxygen-html-converter/oxygen-html-converter.php',
+        'oxygen-html-converter/compiler/ohc-compiler.js',
+        'oxygen-html-converter/compiler/host/modern.css',
+        'oxygen-html-converter/compiler/host/classic.css',
+    ];
+    foreach ($requiredEntries as $requiredEntry) {
+        if (!in_array($requiredEntry, $entries, true)) {
+            throw new RuntimeException('Release ZIP is missing required entry: ' . $requiredEntry);
+        }
     }
 
     $forbiddenEntries = [
         'oxygen-html-converter/.gitattributes',
+        'oxygen-html-converter/.overhaul/',
+        'oxygen-html-converter/bin/',
+        'oxygen-html-converter/compiler/src/',
+        'oxygen-html-converter/fixtures/',
         'oxygen-html-converter/tests/',
         'oxygen-html-converter/docs/',
         'oxygen-html-converter/scripts/',
@@ -69,7 +80,7 @@ try {
         'ok' => true,
         'zipPath' => $zipPath,
         'entryCount' => count($entries),
-        'requiredEntry' => $requiredEntry,
+        'requiredEntries' => $requiredEntries,
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
     exit(0);
 } catch (Throwable $e) {

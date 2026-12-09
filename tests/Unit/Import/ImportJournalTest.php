@@ -51,7 +51,11 @@ final class ImportJournalTest extends TestCase
             'parentId' => 10,
             'position' => 1,
             'createdSelectors' => [
-                ['id' => 'sel-1', 'name' => 'md\\:flex', 'hash' => 'h1'],
+                ['id' => 'sel-1', 'name' => 'md\\:flex', 'hash' => 'h1', 'cssHash' => 'ch1'],
+            ],
+            'usedSelectors' => [
+                ['id' => 'sel-1', 'name' => 'md\\:flex'],
+                ['id' => 'sel-shared', 'name' => 'ohc-shared'],
             ],
             'overwrittenSelectors' => [
                 ['id' => 'sel-old', 'name' => 'btn', 'previous' => ['id' => 'sel-old', 'name' => 'btn'], 'afterHash' => 'h2'],
@@ -59,6 +63,9 @@ final class ImportJournalTest extends TestCase
             'createdSelectorCollections' => ['Imported HTML'],
             'createdVariables' => [
                 ['id' => 'var-1', 'name' => 'accent', 'hash' => 'hv1'],
+            ],
+            'usedVariables' => [
+                ['id' => 'var-1', 'name' => 'accent'],
             ],
             'createdVariableCollections' => ['Imported HTML'],
         ]);
@@ -71,8 +78,13 @@ final class ImportJournalTest extends TestCase
         $this->assertSame(10, $loaded['parentId']);
         $this->assertSame(1, $loaded['position']);
         $this->assertSame('md\\:flex', $loaded['createdSelectors'][0]['name']);
+        $this->assertSame('ch1', $loaded['createdSelectors'][0]['cssHash']);
+        $this->assertCount(2, $loaded['usedSelectors']);
+        $this->assertSame('ohc-shared', $loaded['usedSelectors'][1]['name']);
+        $this->assertCount(1, $loaded['usedVariables']);
         $this->assertSame('btn', $loaded['overwrittenSelectors'][0]['name']);
         $this->assertSame([], $journal->readPendingEntries());
+        $this->assertArrayHasKey(42, $journal->readAllCompleted());
         $this->assertArrayNotHasKey(ImportJournal::PENDING_OPTION_KEY, $GLOBALS['__wp_options']);
         $this->assertArrayNotHasKey(ImportJournal::legacySnapshotOptionKey(42), $GLOBALS['__wp_options']);
     }

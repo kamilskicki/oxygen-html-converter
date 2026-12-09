@@ -1,5 +1,7 @@
 vendor/
 .worktrees/
+.overhaul/
+.php
 .phpunit.cache/
 .phpstan/
 *.zip
@@ -8,9 +10,12 @@ node_modules/
 *.log
 artifacts/
 tmp/
+out/
+pairs/
 .screens/
 .tmp-*/
 .tmp-*.json
+tests/admin-ui/__screenshots__/
 docs/PRO_*.md
 
 # Local research/scratch files (keep outside canonical source tree)

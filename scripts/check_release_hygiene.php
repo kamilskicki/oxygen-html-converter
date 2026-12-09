@@ -8,7 +8,6 @@ try {
     $root = release_repo_root();
     $version = release_plugin_version();
     $headerVersion = release_plugin_header_version();
-    $docNames = release_version_doc_names($version);
 
     if ($version !== $headerVersion) {
         throw new RuntimeException(sprintf(
@@ -18,19 +17,15 @@ try {
         ));
     }
 
-    $readme = release_read_file($root . '/README.md');
-    if (!str_contains($readme, $docNames['readmeMarker'])) {
-        throw new RuntimeException('README does not mention current release line marker ' . $docNames['readmeMarker']);
-    }
-
-    $releaseNotesPath = $root . '/docs/' . $docNames['releaseNotes'];
-    if (!is_file($releaseNotesPath)) {
-        throw new RuntimeException('Missing release notes file: ' . basename($releaseNotesPath));
-    }
-
-    $dodPath = $root . '/docs/' . $docNames['dod'];
-    if (!is_file($dodPath)) {
-        throw new RuntimeException('Missing DOD file: ' . basename($dodPath));
+    $requiredRuntimeAssets = [
+        'compiler/ohc-compiler.js',
+        'compiler/host/modern.css',
+        'compiler/host/classic.css',
+    ];
+    foreach ($requiredRuntimeAssets as $asset) {
+        if (!is_file($root . '/' . $asset)) {
+            throw new RuntimeException('Missing required runtime compiler asset: ' . $asset);
+        }
     }
 
     if (!is_file($root . '/package-lock.json')) {
@@ -44,9 +39,12 @@ try {
         '.phpunit.cache',
         '.phpstan',
         '.screens',
+        '.overhaul',
+        '.php',
         '.tmp-*',
         'artifacts',
         '.worktrees',
+        'tests/admin-ui/__screenshots__',
         '*.zip',
     ];
 
@@ -73,6 +71,8 @@ try {
 
     $requiredDistignoreEntries = [
         '.gitattributes',
+        '.overhaul',
+        '.php',
         '.phpunit.cache',
         '.phpstan',
         '.worktrees',
@@ -81,6 +81,9 @@ try {
         '.tmp-*',
         '.tmp-*/',
         'artifacts',
+        'bin',
+        'compiler/src',
+        'fixtures',
         'vendor',
         'node_modules',
         'tests',
@@ -102,8 +105,7 @@ try {
     echo json_encode([
         'ok' => true,
         'version' => $version,
-        'releaseNotes' => basename($releaseNotesPath),
-        'dod' => basename($dodPath),
+        'checkedRuntimeAssets' => $requiredRuntimeAssets,
         'checkedDistignoreEntries' => $requiredDistignoreEntries,
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;
     exit(0);

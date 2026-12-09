@@ -43,6 +43,26 @@ interface OxygenRuntimeInterface
     public function cssPrefix(): ?string;
 
     /**
+     * Which host reset stylesheet the site loads ('modern' or 'classic').
+     */
+    public function hostResetKind(): string;
+
+    /**
+     * Versioned URL of Oxygen's active host reset stylesheet
+     * (`plugin/themeless/modern-normalize.min.css` or `plugin/themeless/normalize.min.css`),
+     * or null when Oxygen's plugin URL/file cannot be determined.
+     */
+    public function hostResetUrl(): ?string;
+
+    /**
+     * Authoritative allowlist of WordPress post types that can be targeted by imports
+     * (derived from Oxygen's runtime settings and editable template/block/popup types).
+     *
+     * @return list<string>
+     */
+    public function allowedTargetPostTypes(): array;
+
+    /**
      * Execute `$callback` while holding Oxygen's re-entrant site-wide design lock.
      *
      * @template T
@@ -130,4 +150,20 @@ interface OxygenRuntimeInterface
      * @return array<string, mixed>
      */
     public function makeCssCodeNode(int $id, string $cssCode, string $label): array;
+
+    /**
+     * Scan Oxygen tree post meta of all posts other than `$excludePostId` in bounded
+     * chunks (single pass for all candidates) to find which candidate selector or
+     * variable identifiers/names are still referenced elsewhere on the site.
+     *
+     * @param int          $excludePostId   Post ID to skip (0 scans every post).
+     * @param list<string> $selectorNeedles Candidate selector IDs and names.
+     * @param list<string> $variableNeedles Candidate variable IDs and CSS variable names.
+     * @return array{selectors: array<string, true>, variables: array<string, true>}
+     */
+    public function findReferencedDesignTokensInOtherTrees(
+        int $excludePostId,
+        array $selectorNeedles,
+        array $variableNeedles
+    ): array;
 }

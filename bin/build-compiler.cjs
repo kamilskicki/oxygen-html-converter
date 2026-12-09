@@ -25,7 +25,7 @@ const MODULE_ORDER = [
   'index.js'
 ];
 
-function build() {
+function build(outFile = OUT_FILE) {
   const chunks = [];
   chunks.push('/* OHC Compiler - Built from compiler/src/*.js. Do not edit directly. */');
   chunks.push('(function (global) {');
@@ -43,12 +43,19 @@ function build() {
 
   chunks.push('\n})(typeof window !== "undefined" ? window : globalThis);\n');
   const output = chunks.join('\n');
-  fs.writeFileSync(OUT_FILE, output, 'utf8');
-  console.log(`Built ${path.relative(ROOT, OUT_FILE)} (${Buffer.byteLength(output, 'utf8')} bytes, ${MODULE_ORDER.length} modules)`);
+  fs.writeFileSync(outFile, output, 'utf8');
+  return output;
 }
 
 if (require.main === module) {
-  build();
+  const args = process.argv.slice(2);
+  let target = OUT_FILE;
+  const outIdx = args.indexOf('--out');
+  if (outIdx !== -1 && args[outIdx + 1]) {
+    target = path.resolve(args[outIdx + 1]);
+  }
+  const output = build(target);
+  console.log(`Built ${path.relative(ROOT, target)} (${Buffer.byteLength(output, 'utf8')} bytes, ${MODULE_ORDER.length} modules)`);
 }
 
 module.exports = { build, OUT_FILE, MODULE_ORDER };

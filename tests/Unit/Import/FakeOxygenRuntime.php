@@ -26,6 +26,11 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public array $breakpoints = [1119, 1023, 767, 479];
 
     public ?string $prefix = 'ohc-';
+    public string $hostReset = 'modern';
+    public ?string $hostResetUrl = 'http://example.test/wp-content/plugins/oxygen/plugin/themeless/modern-normalize.min.css?ver=6.2.3';
+
+    /** @var list<string>|null */
+    public ?array $allowedPostTypes = null;
 
     /** @var array<int, array<string, mixed>> */
     public array $trees = [];
@@ -57,6 +62,7 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public int $saveTreeCallCount = 0;
     public int $saveSelectorsCallCount = 0;
     public int $saveVariablesCallCount = 0;
+    public int $unsupportedCheckCount = 0;
 
     // Design-lock instrumentation.
     public int $lockDepth = 0;
@@ -70,6 +76,9 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
 
     /** @var callable(array<string, mixed>, int, int): void|null */
     public $onSaveTree = null;
+
+    /** @var callable(list<array<string, mixed>>, list<string>, int): void|null */
+    public $onSaveVariables = null;
 
     /** @var callable(self): void|null */
     public $onBeforeLockRelease = null;
@@ -104,11 +113,13 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
 
     public function isSupported(): bool
     {
+        $this->unsupportedCheckCount++;
         return $this->supported;
     }
 
     public function unsupportedReason(): ?string
     {
+        $this->unsupportedCheckCount++;
         return $this->supported ? null : ($this->unsupportedReason ?? 'Oxygen runtime is not supported.');
     }
 
@@ -120,6 +131,40 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public function cssPrefix(): ?string
     {
         return $this->prefix;
+    }
+
+    public function hostResetKind(): string
+    {
+        return $this->hostReset;
+    }
+
+    public function hostResetUrl(): ?string
+    {
+        return $this->hostResetUrl;
+    }
+
+    public function allowedTargetPostTypes(): array
+    {
+        if ($this->allowedPostTypes !== null) {
+            return $this->allowedPostTypes;
+        }
+
+        $defaults = [
+            'page',
+            'post',
+            'oxygen_template',
+            'oxygen_header',
+            'oxygen_footer',
+            'oxygen_block',
+            'oxygen_part',
+            'breakdance_popup',
+            'breakdance_acf_block',
+        ];
+        if (!function_exists('post_type_exists')) {
+            return $defaults;
+        }
+        $filtered = array_values(array_filter($defaults, static fn (string $t): bool => post_type_exists($t)));
+        return $filtered !== [] ? $filtered : ['page', 'post'];
     }
 
     public function withDesignLock(callable $callback): mixed
@@ -339,6 +384,9 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public function saveVariables(array $variables, array $collections): void
     {
         $this->saveVariablesCallCount++;
+        if (is_callable($this->onSaveVariables)) {
+            ($this->onSaveVariables)($variables, $collections, $this->saveVariablesCallCount);
+        }
         $this->withDesignLock(function () use ($variables, $collections): void {
             /** @var list<array<string, mixed>> $v */
             $v = json_decode((string) json_encode(array_values($variables)), true);
@@ -378,6 +426,47 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
             ],
             'children' => [],
         ];
+    }
+
+    public function findReferencedDesignTokensInOtherTrees(
+        int $excludePostId,
+        array $selectorNeedles,
+        array $variableNeedles
+    ): array {
+        $remainingSelectors = [];
+        foreach ($selectorNeedles as $needle) {
+            if ($needle !== '') {
+                $remainingSelectors[$needle] = true;
+            }
+        }
+        $remainingVariables = [];
+        foreach ($variableNeedles as $needle) {
+            if ($needle !== '') {
+                $remainingVariables[$needle] = true;
+            }
+        }
+
+        $foundSelectors = [];
+        $foundVariables = [];
+        if ($remainingSelectors === [] && $remainingVariables === []) {
+            return ['selectors' => [], 'variables' => []];
+        }
+
+        foreach ($this->trees as $pid => $tree) {
+            if ($pid === $excludePostId) {
+                continue;
+            }
+            $rawTree = wp_json_encode($tree);
+            if (!is_string($rawTree) || $rawTree === '') {
+                continue;
+            }
+            OxygenRuntime::scanRawTreeForDesignTokens($rawTree, $remainingSelectors, $remainingVariables, $foundSelectors, $foundVariables);
+            if ($remainingSelectors === [] && $remainingVariables === []) {
+                break;
+            }
+        }
+
+        return ['selectors' => $foundSelectors, 'variables' => $foundVariables];
     }
 
     /**

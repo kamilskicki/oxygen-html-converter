@@ -2,23 +2,11 @@
 /**
  * Uninstall cleanup for Oxygen HTML Converter.
  *
- * This removes only plugin-owned options discovered in src/ under the
- * oxy_html_converter_* prefix.
+ * Removes ALL plugin-owned options, post meta, user meta, and transients from
+ * both 0.9.x and 1.0+ as enumerated in `OxyHtmlConverter\PluginStorage`.
  *
- * Imported content must survive uninstall. Do not delete Oxygen Builder or
- * Breakdance-owned data such as oxygen_oxy_selectors_json_string,
- * oxygen_oxy_selectors_collections_json_string, oxygen_variables_json_string,
- * oxygen_variables_collections_json_string, oxygen_global_settings_json_string,
- * breakdance_classes_json_string, _oxygen_data, Oxygen templates, imported
- * pages, or plugin import/rollback post meta. Those records represent user
- * content or host-builder storage, not disposable plugin settings.
- * Converter page CSS in _oxy_html_converter_page_styles is also retained, but
- * the plugin emits that CSS at runtime. Pages that rely on it can lose styling
- * after deactivation or uninstall unless the CSS is migrated first.
- *
- * No plugin-owned transients were found in src/ for this release. The
- * oxymade_selectors_option_cache transient is owned by the host/OxyMade
- * integration path and is intentionally retained here.
+ * Imported Oxygen pages, trees (`_oxygen_data`), selectors, variables, and
+ * templates are user content owned by Oxygen Builder and are NEVER touched.
  *
  * @package OxygenHtmlConverter
  */
@@ -27,24 +15,53 @@ if (!defined('WP_UNINSTALL_PLUGIN')) {
     exit;
 }
 
-$oxy_html_converter_delete_owned_data = static function (): void {
-    $oxy_html_converter_options = [
-        'oxy_html_converter_class_mode',
-        'oxy_html_converter_element_mapping_mode',
-        'oxy_html_converter_heuristics',
-        'oxy_html_converter_brand_library',
-        'oxy_html_converter_global_styles',
-        'oxy_html_converter_cache_refresh_notice',
-    ];
+require_once __DIR__ . '/src/PluginStorage.php';
 
-    foreach ($oxy_html_converter_options as $oxy_html_converter_option) {
+$oxy_html_converter_delete_owned_data = static function (): void {
+    foreach (\OxyHtmlConverter\PluginStorage::POST_META_KEYS as $oxy_html_converter_meta_key) {
+        if (function_exists('delete_post_meta_by_key')) {
+            delete_post_meta_by_key($oxy_html_converter_meta_key);
+        } elseif (function_exists('delete_metadata')) {
+            delete_metadata('post', 0, $oxy_html_converter_meta_key, '', true);
+        }
+    }
+
+    foreach (\OxyHtmlConverter\PluginStorage::USER_META_KEYS as $oxy_html_converter_user_meta_key) {
+        if (function_exists('delete_metadata')) {
+            delete_metadata('user', 0, $oxy_html_converter_user_meta_key, '', true);
+        }
+    }
+
+    foreach (\OxyHtmlConverter\PluginStorage::OPTIONS as $oxy_html_converter_option) {
         delete_option($oxy_html_converter_option);
     }
 
-    $oxy_html_converter_transients = [];
+    foreach (\OxyHtmlConverter\PluginStorage::TRANSIENTS as $oxy_html_converter_transient) {
+        if (function_exists('delete_transient')) {
+            delete_transient($oxy_html_converter_transient);
+        }
+    }
 
-    foreach ($oxy_html_converter_transients as $oxy_html_converter_transient) {
-        delete_transient($oxy_html_converter_transient);
+    global $wpdb;
+    if (is_object($wpdb) && isset($wpdb->options) && method_exists($wpdb, 'prepare') && method_exists($wpdb, 'query')) {
+        $oxy_html_converter_like_prefixes = \OxyHtmlConverter\PluginStorage::OPTION_PREFIXES;
+        foreach (\OxyHtmlConverter\PluginStorage::TRANSIENT_PREFIXES as $oxy_html_converter_tprefix) {
+            $oxy_html_converter_like_prefixes[] = '_transient_' . $oxy_html_converter_tprefix;
+            $oxy_html_converter_like_prefixes[] = '_transient_timeout_' . $oxy_html_converter_tprefix;
+        }
+
+        foreach ($oxy_html_converter_like_prefixes as $oxy_html_converter_prefix) {
+            $oxy_html_converter_like = method_exists($wpdb, 'esc_like')
+                ? $wpdb->esc_like($oxy_html_converter_prefix) . '%'
+                : $oxy_html_converter_prefix . '%';
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Uninstall cleanup of plugin-owned prefixed options and transients.
+            $wpdb->query(
+                $wpdb->prepare(
+                    "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
+                    $oxy_html_converter_like
+                )
+            );
+        }
     }
 };
 
