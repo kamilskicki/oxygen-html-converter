@@ -1,0 +1,427 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OxyHtmlConverter\Ajax;
+
+use InvalidArgumentException;
+use OxyHtmlConverter\Import\DialectPayload;
+use OxyHtmlConverter\Import\ImportJournal;
+use OxyHtmlConverter\Import\ImportResult;
+use OxyHtmlConverter\Import\ImportService;
+use OxyHtmlConverter\Import\ImportTarget;
+use OxyHtmlConverter\Import\OxygenRuntime;
+use OxyHtmlConverter\Import\OxygenRuntimeInterface;
+use Throwable;
+use WP_Post;
+
+/**
+ * WordPress admin-ajax controller for compiled HTML import, undo, target search, and site info.
+ */
+final class ImportController
+{
+    public const NONCE_ACTION = 'oxy_html_converter';
+    public const MAX_REQUEST_BYTES = 5242880; // 5 MiB
+
+    /** @var list<string> */
+    private const TARGET_POST_TYPES = [
+        'page',
+        'post',
+        'oxygen_template',
+        'oxygen_block',
+        'oxygen_popup',
+    ];
+
+    private OxygenRuntimeInterface $runtime;
+    private ImportService $importService;
+    private ImportJournal $journal;
+
+    public function __construct(
+        ?OxygenRuntimeInterface $runtime = null,
+        ?ImportService $importService = null,
+        ?ImportJournal $journal = null,
+    ) {
+        $this->runtime = $runtime ?? new OxygenRuntime();
+        $this->journal = $journal ?? new ImportJournal();
+        $this->importService = $importService ?? new ImportService($this->runtime, null, $this->journal);
+    }
+
+    public function register(): void
+    {
+        add_action('wp_ajax_oxy_html_import_compiled', [$this, 'handleImportCompiled']);
+        add_action('wp_ajax_oxy_html_undo_import', [$this, 'handleUndoImport']);
+        add_action('wp_ajax_oxy_html_search_targets', [$this, 'handleSearchTargets']);
+        add_action('wp_ajax_oxy_html_site_info', [$this, 'handleSiteInfo']);
+    }
+
+    public function handleImportCompiled(): void
+    {
+        if (!$this->verifyRequest()) {
+            return;
+        }
+
+        try {
+            $body = $this->readRequestBody();
+            $payloadData = is_array($body['payload'] ?? null) ? $body['payload'] : [
+                'html' => $body['html'] ?? null,
+                'css' => $body['css'] ?? '',
+                'leftoverCss' => $body['leftoverCss'] ?? '',
+                'report' => is_array($body['report'] ?? null) ? $body['report'] : [],
+            ];
+
+            $payload = DialectPayload::fromArray($payloadData);
+            $target = $this->parseTarget($body);
+            $options = $this->parseImportOptions($body);
+        } catch (InvalidArgumentException $e) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => $e->getMessage(),
+                'errorCode' => 'invalid_request',
+            ], 400);
+            return;
+        } catch (Throwable $e) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => $this->safeExceptionMessage(
+                    $e,
+                    __('Could not parse the import request.', 'oxygen-html-converter')
+                ),
+                'errorCode' => 'invalid_request',
+            ], 400);
+            return;
+        }
+
+        try {
+            $result = $this->importService->import($payload, $target, $options);
+        } catch (Throwable $e) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => $this->safeExceptionMessage(
+                    $e,
+                    __('An unexpected error occurred while importing.', 'oxygen-html-converter')
+                ),
+                'errorCode' => 'import_exception',
+            ], 500);
+            return;
+        }
+
+        $this->sendImportResult($result);
+    }
+
+    public function handleUndoImport(): void
+    {
+        if (!$this->verifyRequest()) {
+            return;
+        }
+
+        try {
+            $body = $this->readRequestBody();
+        } catch (InvalidArgumentException $e) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => $e->getMessage(),
+                'errorCode' => 'invalid_request',
+            ], 400);
+            return;
+        }
+
+        $postId = isset($body['postId']) && is_numeric($body['postId']) ? (int) $body['postId'] : 0;
+        if ($postId < 1) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => __('A valid post ID is required to undo an import.', 'oxygen-html-converter'),
+                'errorCode' => 'invalid_post_id',
+            ], 400);
+            return;
+        }
+
+        $force = $this->toBool($body['force'] ?? false);
+
+        try {
+            $result = $this->importService->undo($postId, ['force' => $force]);
+        } catch (Throwable $e) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => $this->safeExceptionMessage(
+                    $e,
+                    __('An unexpected error occurred while undoing the import.', 'oxygen-html-converter')
+                ),
+                'errorCode' => 'undo_exception',
+            ], 500);
+            return;
+        }
+
+        $this->sendImportResult($result);
+    }
+
+    public function handleSearchTargets(): void
+    {
+        if (!$this->verifyRequest()) {
+            return;
+        }
+
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- Nonce verified in verifyRequest().
+        $rawQuery = isset($_REQUEST['q']) && is_scalar($_REQUEST['q']) ? sanitize_text_field((string) wp_unslash($_REQUEST['q'])) : '';
+        if (strlen($rawQuery) > 200) {
+            $rawQuery = substr($rawQuery, 0, 200);
+        }
+
+        $rawLimit = isset($_REQUEST['limit']) && is_numeric($_REQUEST['limit']) ? (int) $_REQUEST['limit'] : 20;
+        // phpcs:enable WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
+        $limit = max(1, min(50, $rawLimit));
+
+        $postTypes = $this->discoverTargetPostTypes();
+        $posts = $this->queryTargetPosts($rawQuery, $postTypes, $limit);
+
+        $items = [];
+        foreach ($posts as $post) {
+            if (!current_user_can('edit_post', $post->ID)) {
+                continue;
+            }
+            $journalRecord = $this->journal->read($post->ID);
+            $hasPrevious = is_array($journalRecord) && ($journalRecord['status'] ?? '') === ImportJournal::STATUS_COMPLETED;
+
+            $items[] = [
+                'id' => $post->ID,
+                'title' => $post->post_title !== '' ? $post->post_title : sprintf(
+                    /* translators: %d: post ID. */
+                    __('(no title #%d)', 'oxygen-html-converter'),
+                    $post->ID
+                ),
+                'type' => $post->post_type,
+                'status' => $post->post_status,
+                'hasPreviousImport' => $hasPrevious,
+                'editUrl' => $this->runtime->builderEditUrl($post->ID),
+            ];
+        }
+
+        wp_send_json_success(['items' => $items]);
+    }
+
+    public function handleSiteInfo(): void
+    {
+        if (!$this->verifyRequest()) {
+            return;
+        }
+
+        wp_send_json_success([
+            'supported' => $this->runtime->isSupported(),
+            'reason' => $this->runtime->unsupportedReason(),
+            'oxygenVersion' => $this->runtime->version(),
+            'breakpoints' => $this->runtime->breakpointMaxWidths(),
+            'cssPrefix' => $this->runtime->cssPrefix() ?? 'ohc-',
+            'hostReset' => $this->runtime->hostResetKind(),
+        ]);
+    }
+
+    private function verifyRequest(): bool
+    {
+        if (!check_ajax_referer(self::NONCE_ACTION, 'nonce', false)) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => __('Security check failed. Please reload the page and try again.', 'oxygen-html-converter'),
+                'errorCode' => 'invalid_nonce',
+            ], 403);
+            return false;
+        }
+
+        if (!current_user_can($this->requiredCapability())) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => __('You do not have permission to perform this action.', 'oxygen-html-converter'),
+                'errorCode' => 'capability_denied',
+            ], 403);
+            return false;
+        }
+
+        return true;
+    }
+
+    private function requiredCapability(): string
+    {
+        $capability = 'manage_options';
+        $filtered = (string) apply_filters('oxy_html_converter_required_capability', $capability);
+        return trim($filtered) !== '' ? trim($filtered) : $capability;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function readRequestBody(): array
+    {
+        // phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Nonce verified in verifyRequest(); HTML/CSS payload is validated and sanitised by DialectPayload and DialectSanitizer.
+        if (isset($_POST['data']) && is_string($_POST['data'])) {
+            $raw = (string) wp_unslash($_POST['data']);
+            if (strlen($raw) > self::MAX_REQUEST_BYTES) {
+                throw new InvalidArgumentException(
+                    esc_html__('Import request exceeds the maximum allowed size (5 MiB).', 'oxygen-html-converter')
+                );
+            }
+            $decoded = json_decode($raw, true);
+            if (!is_array($decoded)) {
+                throw new InvalidArgumentException(
+                    esc_html__('Import request JSON is malformed.', 'oxygen-html-converter')
+                );
+            }
+            return $decoded;
+        }
+
+        $body = [];
+        foreach ($_POST as $key => $value) {
+            if (!is_string($key)) {
+                continue;
+            }
+            $unslashed = wp_unslash($value);
+            if (is_string($unslashed) && strlen($unslashed) > self::MAX_REQUEST_BYTES) {
+                throw new InvalidArgumentException(
+                    esc_html__('Import request field exceeds the maximum allowed size (5 MiB).', 'oxygen-html-converter')
+                );
+            }
+            $body[$key] = $unslashed;
+        }
+        // phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+
+        return $body;
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     */
+    private function parseTarget(array $body): ImportTarget
+    {
+        $targetData = is_array($body['target'] ?? null) ? $body['target'] : $body;
+        $mode = is_string($targetData['mode'] ?? null) ? strtolower(trim($targetData['mode'])) : '';
+        $postId = isset($targetData['postId']) && is_numeric($targetData['postId']) ? (int) $targetData['postId'] : 0;
+
+        if ($mode === 'existing' || ($mode === '' && $postId > 0)) {
+            return ImportTarget::existingPost($postId);
+        }
+
+        $title = is_string($targetData['title'] ?? null) ? sanitize_text_field($targetData['title']) : '';
+        $postType = is_string($targetData['postType'] ?? null) && trim($targetData['postType']) !== ''
+            ? sanitize_text_field($targetData['postType'])
+            : 'page';
+
+        return ImportTarget::createDraft($title, $postType);
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    private function parseImportOptions(array $body): array
+    {
+        $raw = is_array($body['options'] ?? null) ? $body['options'] : $body;
+        $options = [
+            'replace' => $this->toBool($raw['replace'] ?? false),
+            'force_replace' => $this->toBool($raw['force_replace'] ?? ($raw['forceReplace'] ?? false)),
+            'allowIframes' => $this->toBool($raw['allowIframes'] ?? false),
+        ];
+
+        if (is_string($raw['collection'] ?? null) && trim($raw['collection']) !== '') {
+            $options['collection'] = sanitize_text_field($raw['collection']);
+        }
+        if (is_string($raw['variablesCollection'] ?? null) && trim($raw['variablesCollection']) !== '') {
+            $options['variablesCollection'] = sanitize_text_field($raw['variablesCollection']);
+        }
+
+        return $options;
+    }
+
+    private function sendImportResult(ImportResult $result): void
+    {
+        $data = $result->toArray();
+        if ($result->success) {
+            wp_send_json_success($data);
+            return;
+        }
+
+        if (!(defined('WP_DEBUG') && WP_DEBUG)) {
+            $data['error'] = match ($result->errorCode) {
+                'design_lock_failed' => __('Oxygen design store is currently locked by another request. Please try again shortly.', 'oxygen-html-converter'),
+                'journal_failed' => __('Could not record the import journal. Enable WP_DEBUG for technical details.', 'oxygen-html-converter'),
+                'undo_failed' => __('Failed to undo the import. Enable WP_DEBUG for technical details.', 'oxygen-html-converter'),
+                'importer_failed' => $result->rolledBack
+                    ? __('Import failed; changes were rolled back. Enable WP_DEBUG for technical details.', 'oxygen-html-converter')
+                    : __('Import failed. Enable WP_DEBUG for technical details.', 'oxygen-html-converter'),
+                default => $data['error'],
+            };
+        }
+
+        $status = match ($result->errorCode) {
+            'capability_denied' => 403,
+            'post_not_found' => 404,
+            'reimport_conflict', 'stale_subtree' => 409,
+            'payload_rejected', 'empty_html', 'invalid_post_id' => 400,
+            default => 422,
+        };
+
+        wp_send_json_error($data, $status);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function discoverTargetPostTypes(): array
+    {
+        if (!function_exists('post_type_exists')) {
+            return self::TARGET_POST_TYPES;
+        }
+
+        $available = [];
+        foreach (self::TARGET_POST_TYPES as $type) {
+            if (post_type_exists($type)) {
+                $available[] = $type;
+            }
+        }
+
+        return $available !== [] ? $available : ['page', 'post'];
+    }
+
+    /**
+     * @param list<string> $postTypes
+     * @return list<WP_Post>
+     */
+    private function queryTargetPosts(string $query, array $postTypes, int $limit): array
+    {
+        if (function_exists('get_posts')) {
+            $args = [
+                'post_type' => $postTypes,
+                'post_status' => ['publish', 'draft', 'pending', 'private', 'future'],
+                'posts_per_page' => $limit,
+                'orderby' => 'modified',
+                'order' => 'DESC',
+                'no_found_rows' => true,
+            ];
+            if ($query !== '') {
+                $args['s'] = $query;
+            }
+            return get_posts($args);
+        }
+
+        return [];
+    }
+
+    private function toBool(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value)) {
+            return $value !== 0;
+        }
+        if (is_string($value)) {
+            return in_array(strtolower(trim($value)), ['1', 'true', 'yes', 'on'], true);
+        }
+        return false;
+    }
+
+    private function safeExceptionMessage(Throwable $e, string $fallback): string
+    {
+        if (defined('WP_DEBUG') && WP_DEBUG) {
+            $msg = trim($e->getMessage());
+            return $msg !== '' ? $msg : $fallback;
+        }
+        return $fallback;
+    }
+}

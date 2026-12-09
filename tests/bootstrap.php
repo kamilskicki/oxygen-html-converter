@@ -816,3 +816,49 @@ if (!function_exists('wp_send_json_success')) {
         return null;
     }
 }
+
+if (!function_exists('post_type_exists')) {
+    function post_type_exists(string $post_type): bool
+    {
+        $types = $GLOBALS['__wp_post_types'] ?? ['page', 'post', 'oxygen_template', 'oxygen_block', 'oxygen_popup'];
+        return is_array($types) && in_array($post_type, $types, true);
+    }
+}
+
+if (!function_exists('get_posts')) {
+    /**
+     * @param array<string, mixed>|null $args
+     * @return list<WP_Post>
+     */
+    function get_posts(?array $args = null): array
+    {
+        $args = is_array($args) ? $args : [];
+        $types = isset($args['post_type']) ? (array) $args['post_type'] : ['post'];
+        $statuses = isset($args['post_status']) ? (array) $args['post_status'] : ['publish'];
+        $search = isset($args['s']) && is_string($args['s']) ? strtolower(trim($args['s'])) : '';
+        $limit = isset($args['posts_per_page']) ? (int) $args['posts_per_page'] : 20;
+
+        $matched = [];
+        foreach (($GLOBALS['__wp_posts'] ?? []) as $post) {
+            if (!($post instanceof WP_Post)) {
+                continue;
+            }
+            if (!in_array('any', $types, true) && !in_array($post->post_type, $types, true)) {
+                continue;
+            }
+            if (!in_array('any', $statuses, true) && !in_array($post->post_status, $statuses, true)) {
+                continue;
+            }
+            if ($search !== '' && !str_contains(strtolower($post->post_title), $search)) {
+                continue;
+            }
+            $matched[] = $post;
+        }
+
+        if ($limit > 0 && count($matched) > $limit) {
+            return array_slice($matched, 0, $limit);
+        }
+
+        return $matched;
+    }
+}
