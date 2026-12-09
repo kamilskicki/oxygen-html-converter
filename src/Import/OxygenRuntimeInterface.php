@@ -48,6 +48,21 @@ interface OxygenRuntimeInterface
     public function hostResetKind(): string;
 
     /**
+     * Versioned URL of Oxygen's active host reset stylesheet
+     * (`plugin/themeless/modern-normalize.min.css` or `plugin/themeless/normalize.min.css`),
+     * or null when Oxygen's plugin URL/file cannot be determined.
+     */
+    public function hostResetUrl(): ?string;
+
+    /**
+     * Authoritative allowlist of WordPress post types that can be targeted by imports
+     * (derived from Oxygen's runtime settings and editable template/block/popup types).
+     *
+     * @return list<string>
+     */
+    public function allowedTargetPostTypes(): array;
+
+    /**
      * Execute `$callback` while holding Oxygen's re-entrant site-wide design lock.
      *
      * @template T

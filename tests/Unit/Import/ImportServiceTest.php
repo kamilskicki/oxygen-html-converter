@@ -10,6 +10,7 @@ use OxyHtmlConverter\Import\DialectSanitizer;
 use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Import\ImportService;
 use OxyHtmlConverter\Import\ImportTarget;
+use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use WP_Error;
@@ -31,6 +32,8 @@ final class ImportServiceTest extends TestCase
         $GLOBALS['__wp_posts'] = [];
         $GLOBALS['__wp_post_meta'] = [];
         $GLOBALS['__wp_options'] = [];
+        $GLOBALS['__wp_transients'] = [];
+        $GLOBALS['__wp_current_user_id'] = 1;
         $GLOBALS['__wp_next_post_id'] = 10;
         $GLOBALS['__wp_post_type_objects'] = [];
 
@@ -226,7 +229,7 @@ final class ImportServiceTest extends TestCase
 
     public function testPopupPostPlacesLeftoverCssCodeInsideOurInsertedWrapperNeverPageRoot(): void
     {
-        $postId = (int) wp_insert_post(['post_type' => 'oxygen_popup', 'post_status' => 'draft', 'post_title' => 'Promo Popup']);
+        $postId = (int) wp_insert_post(['post_type' => 'breakdance_popup', 'post_status' => 'draft', 'post_title' => 'Promo Popup']);
         $this->runtime->isPopupPost = true;
         $this->runtime->trees[$postId] = [
             'root' => [
@@ -1167,6 +1170,159 @@ final class ImportServiceTest extends TestCase
         $this->assertSame(2, $undo->counts['removedSelectors']);
         $this->assertSame([], $this->runtime->designStore['selectors']);
         $this->assertSame([], $this->runtime->designStore['selectorCollections']);
+    }
+
+    /**
+     * Regression for C5 M2:
+     * Importing into a post with 0.9.x legacy CSS meta moves it into the journal snapshot
+     * and stops emitting it for that post; replace carries the snapshot forward; undo restores it.
+     */
+    public function testImportRetiresLegacyPageStylesIntoJournalAndUndoRestoresIt(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+        $legacyPayload = (string) wp_json_encode(['css' => '.legacy-hero { color: crimson; }']);
+        update_post_meta($postId, LegacyStyleEmitter::PAGE_META_KEY, $legacyPayload);
+
+        $emitter = new LegacyStyleEmitter();
+        $this->assertSame('.legacy-hero { color: crimson; }', $emitter->getPageCss($postId));
+
+        $first = $this->service->import(
+            new DialectPayload('<div class="ohc-v1">V1</div>', '.ohc-v1 { display: flex; }'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($first->success);
+        $this->assertSame(1, $first->counts['retiredLegacyPageStyles']);
+        $this->assertSame('', $emitter->getPageCss($postId));
+        $this->assertSame(0, $emitter->countLegacyPages());
+        $this->assertNotEmpty(array_filter($first->notices, static fn (string $n): bool => str_contains($n, 'legacy 0.9.x')));
+
+        $record = $this->journal->read($postId);
+        $this->assertNotNull($record);
+        $this->assertSame($legacyPayload, $record['legacyPageStylesSnapshot']);
+
+        // Replace preserves the legacy snapshot even though the post meta is already retired.
+        $second = $this->service->import(
+            new DialectPayload('<div class="ohc-v2">V2</div>', '.ohc-v2 { display: block; }'),
+            ImportTarget::existingPost($postId),
+            ['replace' => true]
+        );
+        $this->assertTrue($second->success);
+        $this->assertSame('', $emitter->getPageCss($postId));
+        $recordAfterReplace = $this->journal->read($postId);
+        $this->assertNotNull($recordAfterReplace);
+        $this->assertSame($legacyPayload, $recordAfterReplace['legacyPageStylesSnapshot']);
+
+        // Undo restores the 0.9.x legacy CSS meta so the page renders as before.
+        $undo = $this->service->undo($postId);
+        $this->assertTrue($undo->success);
+        $this->assertSame(1, $undo->counts['restoredLegacyPageStyles']);
+        $this->assertSame('.legacy-hero { color: crimson; }', $emitter->getPageCss($postId));
+        $this->assertNotEmpty(array_filter($undo->notices, static fn (string $n): bool => str_contains($n, 'Restored legacy 0.9.x')));
+    }
+
+    /**
+     * Regression for C5 M4:
+     * Server strictly enforces the runtime allowed target post-type allowlist for both
+     * draft creation and existing posts, while accepting real Oxygen template/header/footer/part/popup types.
+     */
+    public function testEnforcesAllowedTargetPostTypeAllowlistForDraftsAndExistingPosts(): void
+    {
+        foreach (['foo_does_not_exist', 'attachment', 'revision', 'wp_navigation'] as $disallowed) {
+            $draftRes = $this->service->import(
+                new DialectPayload('<div class="ohc-a">Hi</div>', '.ohc-a { color: red; }'),
+                ImportTarget::createDraft('Bad Draft', $disallowed)
+            );
+            $this->assertFalse($draftRes->success, 'Draft must fail for disallowed type ' . $disallowed);
+            $this->assertSame('disallowed_post_type', $draftRes->errorCode);
+            $this->assertSame([], $GLOBALS['__wp_posts']);
+
+            $existingId = (int) wp_insert_post([
+                'post_type' => $disallowed,
+                'post_status' => 'publish',
+                'post_title' => 'Disallowed Existing',
+            ]);
+            $existingRes = $this->service->import(
+                new DialectPayload('<div class="ohc-a">Hi</div>', '.ohc-a { color: red; }'),
+                ImportTarget::existingPost($existingId)
+            );
+            $this->assertFalse($existingRes->success, 'Existing post must fail for disallowed type ' . $disallowed);
+            $this->assertSame('disallowed_post_type', $existingRes->errorCode);
+            $GLOBALS['__wp_posts'] = [];
+        }
+
+        foreach (['oxygen_header', 'oxygen_footer', 'oxygen_part', 'breakdance_popup'] as $allowedType) {
+            $res = $this->service->import(
+                new DialectPayload('<div class="ohc-ok">Ok</div>', '.ohc-ok { display: block; }'),
+                ImportTarget::createDraft('Allowed ' . $allowedType, $allowedType)
+            );
+            $this->assertTrue($res->success, 'Expected allowed post type ' . $allowedType . ' to succeed: ' . (string) $res->error);
+            $post = get_post($res->postId);
+            $this->assertNotNull($post);
+            $this->assertSame($allowedType, $post->post_type);
+        }
+    }
+
+    /**
+     * Regression for C5 M5:
+     * Re-submitting the same idempotencyKey for the same user returns the cached result
+     * without creating a duplicate draft or invoking Oxygen again; failed runs do not poison keys.
+     */
+    public function testIdempotencyKeyPreventsDuplicateDraftsOnDoubleSubmit(): void
+    {
+        $GLOBALS['__wp_current_user_id'] = 7;
+        $key = 'run_2026_double_submit_key_001';
+
+        $first = $this->service->import(
+            new DialectPayload('<div class="ohc-hero">Hello</div>', '.ohc-hero { display: flex; }'),
+            ImportTarget::createDraft('Unique Draft', 'page'),
+            ['idempotencyKey' => $key]
+        );
+        $this->assertTrue($first->success);
+        $this->assertCount(1, $GLOBALS['__wp_posts']);
+        $this->assertCount(1, $this->runtime->htmlToPageCalls);
+
+        // Second submission with same key returns same postId and does NOT create a second draft.
+        $replay = $this->service->import(
+            new DialectPayload('<div class="ohc-hero">Hello</div>', '.ohc-hero { display: flex; }'),
+            ImportTarget::createDraft('Unique Draft', 'page'),
+            ['idempotencyKey' => $key]
+        );
+        $this->assertTrue($replay->success);
+        $this->assertSame($first->postId, $replay->postId);
+        $this->assertSame(1, $replay->counts['idempotentReplay'] ?? 0);
+        $this->assertCount(1, $GLOBALS['__wp_posts']);
+        $this->assertCount(1, $this->runtime->htmlToPageCalls);
+
+        // Different user with the same key is isolated and creates their own draft.
+        $GLOBALS['__wp_current_user_id'] = 8;
+        $otherUser = $this->service->import(
+            new DialectPayload('<div class="ohc-hero">Hello</div>', '.ohc-hero { display: flex; }'),
+            ImportTarget::createDraft('Unique Draft', 'page'),
+            ['idempotencyKey' => $key]
+        );
+        $this->assertTrue($otherUser->success);
+        $this->assertNotSame($first->postId, $otherUser->postId);
+        $this->assertCount(2, $GLOBALS['__wp_posts']);
+
+        // Failed import must not cache/poison the idempotency key.
+        $GLOBALS['__wp_current_user_id'] = 7;
+        $retryKey = 'run_2026_retry_after_failure';
+        $this->runtime->nextThrowMessage = 'Transient failure';
+        $failed = $this->service->import(
+            new DialectPayload('<div class="ohc-retry">Retry</div>', '.ohc-retry { color: blue; }'),
+            ImportTarget::createDraft('Retry Draft', 'page'),
+            ['idempotencyKey' => $retryKey]
+        );
+        $this->assertFalse($failed->success);
+
+        $this->runtime->nextThrowMessage = null;
+        $retried = $this->service->import(
+            new DialectPayload('<div class="ohc-retry">Retry</div>', '.ohc-retry { color: blue; }'),
+            ImportTarget::createDraft('Retry Draft', 'page'),
+            ['idempotencyKey' => $retryKey]
+        );
+        $this->assertTrue($retried->success);
+        $this->assertArrayNotHasKey('idempotentReplay', $retried->counts);
     }
 
     private function createExistingPostWithUserSections(): int

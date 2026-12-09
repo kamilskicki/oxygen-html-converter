@@ -37,6 +37,24 @@ final class CssTokenizer
     public const T_COMMA = ',';
     public const T_DELIM = 'delim';
 
+    /** @var array{type: string, raw: string, value: string} */
+    private const SINGLE_SPACE_TOKEN = ['type' => self::T_WS, 'raw' => ' ', 'value' => ' '];
+
+    /** @var array<string, array{type: string, raw: string, value: string}> */
+    private const PUNCT_TOKENS = [
+        ':' => ['type' => self::T_COLON, 'raw' => ':', 'value' => ':'],
+        ';' => ['type' => self::T_SEMI, 'raw' => ';', 'value' => ';'],
+        '{' => ['type' => self::T_LBRACE, 'raw' => '{', 'value' => '{'],
+        '}' => ['type' => self::T_RBRACE, 'raw' => '}', 'value' => '}'],
+        '(' => ['type' => self::T_LPAREN, 'raw' => '(', 'value' => '('],
+        ')' => ['type' => self::T_RPAREN, 'raw' => ')', 'value' => ')'],
+        ',' => ['type' => self::T_COMMA, 'raw' => ',', 'value' => ','],
+        '[' => ['type' => self::T_LBRACKET, 'raw' => '[', 'value' => '['],
+        ']' => ['type' => self::T_RBRACKET, 'raw' => ']', 'value' => ']'],
+        '.' => ['type' => self::T_DELIM, 'raw' => '.', 'value' => '.'],
+        '#' => ['type' => self::T_DELIM, 'raw' => '#', 'value' => '#'],
+    ];
+
     private int $len;
     private int $pos = 0;
 
@@ -70,6 +88,16 @@ final class CssTokenizer
         }
 
         return $this->readNext();
+    }
+
+    /**
+     * Push a single token back into the one-token lookahead buffer.
+     *
+     * @param array{type: string, raw: string, value: string} $token
+     */
+    public function unread(array $token): void
+    {
+        $this->peeked = $token;
     }
 
     /**
@@ -133,10 +161,53 @@ final class CssTokenizer
                 continue;
             }
 
-            if ($ch === ' ' || $ch === "\t" || $ch === "\n" || $ch === "\r" || $ch === "\f") {
+            if ($ch === ' ') {
+                $nextPos = $pos + 1;
+                if ($nextPos >= $len || ($css[$nextPos] !== ' ' && $css[$nextPos] !== "\t" && $css[$nextPos] !== "\n" && $css[$nextPos] !== "\r" && $css[$nextPos] !== "\f")) {
+                    $this->pos = $nextPos;
+                    return self::SINGLE_SPACE_TOKEN;
+                }
                 $span = strspn($css, " \t\n\r\f", $pos);
                 $this->pos = $pos + $span;
                 return ['type' => self::T_WS, 'raw' => substr($css, $pos, $span), 'value' => ' '];
+            }
+            if ($ch === "\t" || $ch === "\n" || $ch === "\r" || $ch === "\f") {
+                $span = strspn($css, " \t\n\r\f", $pos);
+                $this->pos = $pos + $span;
+                return ['type' => self::T_WS, 'raw' => substr($css, $pos, $span), 'value' => ' '];
+            }
+
+            if (isset(self::PUNCT_TOKENS[$ch])) {
+                $this->pos = $pos + 1;
+                return self::PUNCT_TOKENS[$ch];
+            }
+
+            if (
+                ($ch >= 'a' && $ch <= 'z')
+                || ($ch >= '0' && $ch <= '9')
+                || ($ch >= 'A' && $ch <= 'Z')
+                || $ch === '_'
+            ) {
+                $ident = $this->readIdentRaw();
+                $decoded = str_contains($ident, '\\') ? self::decodeEscapes($ident) : $ident;
+
+                if ($this->pos < $len && $css[$this->pos] === '(') {
+                    $this->pos++;
+                    $lower = strtolower($decoded);
+                    if ($lower === 'url') {
+                        $nextPos = $this->skipWsAndComments($this->pos);
+                        if ($nextPos >= $len || ($css[$nextPos] !== '"' && $css[$nextPos] !== "'")) {
+                            return $this->readUnquotedUrl($ident . '(', $nextPos);
+                        }
+                    }
+                    return ['type' => self::T_FUNCTION, 'raw' => $ident . '(', 'value' => $lower];
+                }
+
+                return ['type' => self::T_IDENT, 'raw' => $ident, 'value' => $decoded];
+            }
+
+            if ($ch === '"' || $ch === "'") {
+                return $this->readString($ch);
             }
 
             if ($ch === '<' && substr($css, $pos, 4) === '<!--') {
@@ -148,27 +219,18 @@ final class CssTokenizer
                 return ['type' => self::T_CDC, 'raw' => '-->', 'value' => '-->'];
             }
 
-            if ($ch === '"' || $ch === "'") {
-                return $this->readString($ch);
-            }
-
-            if (str_contains('{}()[];:,', $ch)) {
-                $this->pos = $pos + 1;
-                return ['type' => $ch, 'raw' => $ch, 'value' => $ch];
-            }
-
             if ($ch === '@') {
                 $this->pos = $pos + 1;
                 if ($this->pos < $len && $this->isIdentStart($this->pos)) {
                     $ident = $this->readIdentRaw();
-                    return ['type' => self::T_AT, 'raw' => '@' . $ident, 'value' => strtolower(self::decodeEscapes($ident))];
+                    return ['type' => self::T_AT, 'raw' => '@' . $ident, 'value' => strtolower(str_contains($ident, '\\') ? self::decodeEscapes($ident) : $ident)];
                 }
                 return ['type' => self::T_DELIM, 'raw' => '@', 'value' => '@'];
             }
 
             if ($this->isIdentStart($pos)) {
                 $ident = $this->readIdentRaw();
-                $decoded = self::decodeEscapes($ident);
+                $decoded = str_contains($ident, '\\') ? self::decodeEscapes($ident) : $ident;
 
                 if ($this->pos < $len && $css[$this->pos] === '(') {
                     $this->pos++;

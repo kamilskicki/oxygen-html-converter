@@ -34,8 +34,19 @@ final class ImportControllerTest extends TestCase
         $GLOBALS['__wp_posts'] = [];
         $GLOBALS['__wp_post_meta'] = [];
         $GLOBALS['__wp_options'] = [];
+        $GLOBALS['__wp_transients'] = [];
+        $GLOBALS['__wp_current_user_id'] = 1;
         $GLOBALS['__wp_next_post_id'] = 50;
-        $GLOBALS['__wp_post_types'] = ['page', 'post', 'oxygen_template'];
+        $GLOBALS['__wp_post_types'] = [
+            'page',
+            'post',
+            'oxygen_template',
+            'oxygen_header',
+            'oxygen_footer',
+            'oxygen_block',
+            'oxygen_part',
+            'breakdance_popup',
+        ];
 
         $this->runtime = new FakeOxygenRuntime();
         $this->journal = new ImportJournal();
@@ -101,6 +112,7 @@ final class ImportControllerTest extends TestCase
             'breakpoints' => [1119, 1023, 767, 479],
             'cssPrefix' => 'site-',
             'hostReset' => 'modern',
+            'hostResetUrl' => 'http://example.test/wp-content/plugins/oxygen/plugin/themeless/modern-normalize.min.css?ver=6.2.3',
         ], $res['data']);
     }
 
@@ -231,5 +243,54 @@ final class ImportControllerTest extends TestCase
         $this->assertFalse($res['success']);
         $this->assertSame(400, $res['status_code']);
         $this->assertStringContainsString('exceeds maximum allowed size', (string) $res['data']['error']);
+    }
+
+    public function testSearchTargetsIncludesOxygenHeaderFooterPopupAndRejectsDisallowedDraftPostTypeWith400(): void
+    {
+        $h = (int) wp_insert_post(['post_type' => 'oxygen_header', 'post_status' => 'publish', 'post_title' => 'Global Header']);
+        $f = (int) wp_insert_post(['post_type' => 'oxygen_footer', 'post_status' => 'publish', 'post_title' => 'Global Footer']);
+        $p = (int) wp_insert_post(['post_type' => 'breakdance_popup', 'post_status' => 'publish', 'post_title' => 'Global Promo']);
+        wp_insert_post(['post_type' => 'attachment', 'post_status' => 'inherit', 'post_title' => 'Global Attachment']);
+
+        $_REQUEST['q'] = 'Global';
+        $this->controller->handleSearchTargets();
+        $res = $GLOBALS['__wp_send_json_last'];
+
+        $this->assertTrue($res['success']);
+        $foundIds = array_column($res['data']['items'], 'id');
+        sort($foundIds);
+        $expectedIds = [$h, $f, $p];
+        sort($expectedIds);
+        $this->assertSame($expectedIds, $foundIds);
+
+        // Disallowed postType in import request returns HTTP 400.
+        $_POST['data'] = (string) wp_json_encode([
+            'payload' => ['html' => '<div class="ohc-x">Hi</div>', 'css' => '.ohc-x { color: red; }'],
+            'target' => ['mode' => 'draft', 'title' => 'Bad Type', 'postType' => 'foo_does_not_exist'],
+        ]);
+        $this->controller->handleImportCompiled();
+        $badRes = $GLOBALS['__wp_send_json_last'];
+        $this->assertFalse($badRes['success']);
+        $this->assertSame(400, $badRes['status_code']);
+        $this->assertSame('disallowed_post_type', $badRes['data']['errorCode']);
+    }
+
+    public function testImportControllerForwardsIdempotencyKeyAndPreventsDoubleDraft(): void
+    {
+        $_POST['data'] = (string) wp_json_encode([
+            'payload' => ['html' => '<div class="ohc-idemp">Hi</div>', 'css' => '.ohc-idemp { color: green; }'],
+            'target' => ['mode' => 'draft', 'title' => 'Once Only', 'postType' => 'page'],
+            'options' => ['idempotencyKey' => 'ctrl_key_999'],
+        ]);
+
+        $this->controller->handleImportCompiled();
+        $first = $GLOBALS['__wp_send_json_last'];
+        $this->assertTrue($first['success']);
+
+        $this->controller->handleImportCompiled();
+        $second = $GLOBALS['__wp_send_json_last'];
+        $this->assertTrue($second['success']);
+        $this->assertSame($first['data']['postId'], $second['data']['postId']);
+        $this->assertCount(1, $GLOBALS['__wp_posts']);
     }
 }

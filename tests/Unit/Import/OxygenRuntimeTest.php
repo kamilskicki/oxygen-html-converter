@@ -47,6 +47,13 @@ final class OxygenRuntimeTest extends TestCase
         $this->assertSame([1119, 1023, 767, 479], $this->runtime->breakpointMaxWidths());
         $this->assertNull($this->runtime->cssPrefix());
         $this->assertSame('classic', $this->runtime->hostResetKind());
+        $this->assertNull($this->runtime->hostResetUrl());
+        $fallbackTypes = $this->runtime->allowedTargetPostTypes();
+        $this->assertContains('page', $fallbackTypes);
+        $this->assertContains('oxygen_header', $fallbackTypes);
+        $this->assertContains('breakdance_popup', $fallbackTypes);
+        $this->assertNotContains('attachment', $fallbackTypes);
+        $this->assertNotContains('wp_navigation', $fallbackTypes);
         $this->assertSame('http://example.test/?oxygen=builder&id=42', $this->runtime->builderEditUrl(42));
         $this->assertSame('', $this->runtime->builderEditUrl(0));
     }
@@ -99,9 +106,26 @@ final class OxygenRuntimeTest extends TestCase
         $this->assertSame([1119, 1023, 767, 479], $runtime->breakpointMaxWidths());
         $this->assertSame('oxy-site-', $runtime->cssPrefix());
         $this->assertSame('classic', $runtime->hostResetKind());
+        $this->assertSame(
+            'https://site.test/wp-content/plugins/oxygen/plugin/themeless/normalize.min.css?ver=6.2.3',
+            $runtime->hostResetUrl()
+        );
         $GLOBALS['__vendor_modern_normalize'] = true;
         $this->assertSame('modern', $runtime->hostResetKind());
+        $this->assertSame(
+            'https://site.test/wp-content/plugins/oxygen/plugin/themeless/modern-normalize.min.css?ver=6.2.3',
+            $runtime->hostResetUrl()
+        );
         $GLOBALS['__vendor_modern_normalize'] = false;
+
+        $allowedTypes = $runtime->allowedTargetPostTypes();
+        $this->assertContains('page', $allowedTypes);
+        $this->assertContains('oxygen_header', $allowedTypes);
+        $this->assertContains('oxygen_footer', $allowedTypes);
+        $this->assertContains('oxygen_part', $allowedTypes);
+        $this->assertContains('breakdance_popup', $allowedTypes);
+        $this->assertNotContains('attachment', $allowedTypes);
+
         $this->assertSame('https://site.test/?oxygen=builder&id=42&via=vendor', $runtime->builderEditUrl(42));
 
         // MCP disabled gate reports clear reason.

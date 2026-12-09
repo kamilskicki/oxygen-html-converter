@@ -8,6 +8,7 @@ use DOMDocument;
 use DOMElement;
 use DOMText;
 use InvalidArgumentException;
+use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 use RuntimeException;
 use Throwable;
 use WP_Error;
@@ -29,6 +30,8 @@ final class ImportService
 {
     public const DEFAULT_COLLECTION = 'Imported HTML';
     public const IMPORT_MARKER_ATTRIBUTE = 'data-ohc-import';
+    public const IDEMPOTENCY_TRANSIENT_PREFIX = 'ohc_import_idem_';
+    private const IDEMPOTENCY_TTL_SECONDS = 600;
 
     /** @var array<string, true> */
     private const WRAPPER_CONTAINER_TAGS = [
@@ -193,6 +196,14 @@ final class ImportService
         array $options,
         int $startNs
     ): ImportResult {
+        $idempotencyTransientKey = $this->resolveIdempotencyTransientKey($options['idempotencyKey'] ?? null);
+        if ($idempotencyTransientKey !== null) {
+            $cached = $this->readCachedIdempotentResult($idempotencyTransientKey, $startNs);
+            if ($cached !== null) {
+                return $cached;
+            }
+        }
+
         $notices = [];
         $targetPostId = $target->isNewDraft() ? 0 : (int) $target->postId;
         $recoveredPending = $this->recoverPendingImports($targetPostId, $notices);
@@ -313,6 +324,21 @@ final class ImportService
         /** @var array<int, array<string, mixed>> $transferredJournalBackups */
         $transferredJournalBackups = [];
         $failureCode = 'importer_failed';
+        $legacyPageStylesSnapshot = null;
+        $retiredLegacyPageStyles = false;
+        if (!$createdDraft && function_exists('get_post_meta')) {
+            $rawLegacyMeta = get_post_meta($postId, LegacyStyleEmitter::PAGE_META_KEY, true);
+            if (is_string($rawLegacyMeta) && trim($rawLegacyMeta) !== '') {
+                $legacyPageStylesSnapshot = $rawLegacyMeta;
+            } elseif (
+                !empty($options['replace'])
+                && is_array($previousCompleted)
+                && is_string($previousCompleted['legacyPageStylesSnapshot'] ?? null)
+                && $previousCompleted['legacyPageStylesSnapshot'] !== ''
+            ) {
+                $legacyPageStylesSnapshot = $previousCompleted['legacyPageStylesSnapshot'];
+            }
+        }
 
         try {
             $removedPreviousCount = 0;
@@ -438,6 +464,21 @@ final class ImportService
 
             $used = $this->computeUsedDesignTokens($effectiveStore, $diff, $sanitized, $markedLoc);
 
+            // M2: retire 0.9.x legacy per-page CSS meta after successful import, preserving it in the journal for undo.
+            if (
+                !$createdDraft
+                && $legacyPageStylesSnapshot !== null
+                && function_exists('get_post_meta')
+                && function_exists('delete_post_meta')
+            ) {
+                $currentLegacy = get_post_meta($postId, LegacyStyleEmitter::PAGE_META_KEY, true);
+                if (is_string($currentLegacy) && trim($currentLegacy) !== '') {
+                    delete_post_meta($postId, LegacyStyleEmitter::PAGE_META_KEY);
+                    $retiredLegacyPageStyles = true;
+                    $notices[] = __('Retired legacy 0.9.x runtime CSS for this page (backed up in the import journal for undo).', 'oxygen-html-converter');
+                }
+            }
+
             $this->journal->saveCompleted($postId, array_merge([
                 'importId' => $importId,
                 'createdByImport' => $createdDraft,
@@ -448,9 +489,10 @@ final class ImportService
                 'position' => $markedLoc['index'] ?? null,
                 'usedSelectors' => $used['selectors'],
                 'usedVariables' => $used['variables'],
+                'legacyPageStylesSnapshot' => $legacyPageStylesSnapshot,
             ], $diff));
 
-            return ImportResult::succeeded(
+            $succeededResult = ImportResult::succeeded(
                 $postId,
                 $this->runtime->builderEditUrl($postId),
                 function_exists('get_permalink') ? (string) (get_permalink($postId) ?: '') : '',
@@ -465,6 +507,7 @@ final class ImportService
                     'prunedPreviousSelectors' => $prunedPreviousSelectors,
                     'prunedPreviousVariables' => $prunedPreviousVariables,
                     'recoveredPendingImports' => $recoveredPending,
+                    'retiredLegacyPageStyles' => $retiredLegacyPageStyles ? 1 : 0,
                     'leftoverCssBytes' => strlen($sanitized->leftoverCss),
                     'hasCssCodeElement' => $cssCodeElementId !== null ? 1 : 0,
                 ],
@@ -475,7 +518,16 @@ final class ImportService
                 $notices,
                 $importId
             );
+
+            if ($idempotencyTransientKey !== null) {
+                $this->storeCachedIdempotentResult($idempotencyTransientKey, $succeededResult);
+            }
+
+            return $succeededResult;
         } catch (Throwable $e) {
+            if ($retiredLegacyPageStyles && $legacyPageStylesSnapshot !== null && function_exists('update_post_meta')) {
+                update_post_meta($postId, LegacyStyleEmitter::PAGE_META_KEY, wp_slash($legacyPageStylesSnapshot));
+            }
             $rolledBack = $this->rollbackAfterFailureLocked(
                 $postId,
                 $createdDraft,
@@ -564,10 +616,37 @@ final class ImportService
 
         $remainingPostTree = $this->runtime->readTree($postId);
         $diffStats = $this->revertDesignStoreDiff($record, $notices, $postId, $remainingPostTree, true);
+
+        $restoredLegacyPageStyles = 0;
+        if (
+            is_string($record['legacyPageStylesSnapshot'] ?? null)
+            && $record['legacyPageStylesSnapshot'] !== ''
+            && function_exists('update_post_meta')
+        ) {
+            update_post_meta($postId, LegacyStyleEmitter::PAGE_META_KEY, wp_slash($record['legacyPageStylesSnapshot']));
+            $restoredLegacyPageStyles = 1;
+            $notices[] = __('Restored legacy 0.9.x runtime CSS for this page.', 'oxygen-html-converter');
+        }
+
         $this->runtime->regenerateCss($postId);
         $this->journal->delete($postId);
 
-        return ImportResult::succeeded($postId, $editUrl, $viewUrl, [], array_merge(['removedSubtree' => $removedSubtree ? 1 : 0], $diffStats), [], [], $this->elapsedMs($startNs), null, $notices, $importId !== '' ? $importId : null);
+        return ImportResult::succeeded(
+            $postId,
+            $editUrl,
+            $viewUrl,
+            [],
+            array_merge(
+                ['removedSubtree' => $removedSubtree ? 1 : 0, 'restoredLegacyPageStyles' => $restoredLegacyPageStyles],
+                $diffStats
+            ),
+            [],
+            [],
+            $this->elapsedMs($startNs),
+            null,
+            $notices,
+            $importId !== '' ? $importId : null
+        );
     }
 
     /**
@@ -2439,7 +2518,20 @@ final class ImportService
         if ($this->requiresUnfilteredHtml() && !current_user_can('unfiltered_html')) {
             return ['code' => 'capability_denied', 'message' => __('You need the "unfiltered_html" capability to import HTML into Oxygen.', 'oxygen-html-converter')];
         }
+
+        $allowedPostTypes = $this->runtime->allowedTargetPostTypes();
+
         if ($target->isNewDraft()) {
+            if (!in_array($target->postType, $allowedPostTypes, true)) {
+                return [
+                    'code' => 'disallowed_post_type',
+                    'message' => sprintf(
+                        /* translators: %s: WordPress post type slug. */
+                        __('Post type "%s" is not an allowed Oxygen import target.', 'oxygen-html-converter'),
+                        $target->postType
+                    ),
+                ];
+            }
             if (!current_user_can($this->resolveCreatePostCapability($target->postType))) {
                 return ['code' => 'capability_denied', 'message' => __('You do not have permission to create draft posts of this post type.', 'oxygen-html-converter')];
             }
@@ -2447,20 +2539,114 @@ final class ImportService
         }
 
         $postId = (int) $target->postId;
-        if (function_exists('get_post') && !get_post($postId)) {
-            return [
-                'code' => 'post_not_found',
-                'message' => sprintf(
-                    /* translators: %d: WordPress post ID. */
-                    __('Target post with ID %d was not found.', 'oxygen-html-converter'),
-                    $postId
-                ),
-            ];
+        if (function_exists('get_post')) {
+            $post = get_post($postId);
+            if (!$post) {
+                return [
+                    'code' => 'post_not_found',
+                    'message' => sprintf(
+                        /* translators: %d: WordPress post ID. */
+                        __('Target post with ID %d was not found.', 'oxygen-html-converter'),
+                        $postId
+                    ),
+                ];
+            }
+            $postType = is_string($post->post_type ?? null) ? $post->post_type : '';
+            if ($postType !== '' && !in_array($postType, $allowedPostTypes, true)) {
+                return [
+                    'code' => 'disallowed_post_type',
+                    'message' => sprintf(
+                        /* translators: 1: post ID, 2: post type slug. */
+                        __('Post #%1$d has post type "%2$s", which is not an allowed Oxygen import target.', 'oxygen-html-converter'),
+                        $postId,
+                        $postType
+                    ),
+                ];
+            }
         }
         if (!current_user_can('edit_post', $postId)) {
             return ['code' => 'capability_denied', 'message' => __('You do not have permission to edit the target post.', 'oxygen-html-converter')];
         }
         return null;
+    }
+
+    private function resolveIdempotencyTransientKey(mixed $rawKey): ?string
+    {
+        if (!is_string($rawKey)) {
+            return null;
+        }
+        $trimmed = trim($rawKey);
+        if (preg_match('/^[A-Za-z0-9_-]{8,64}$/', $trimmed) !== 1) {
+            return null;
+        }
+        $userId = function_exists('get_current_user_id') ? (int) get_current_user_id() : 0;
+        return self::IDEMPOTENCY_TRANSIENT_PREFIX . substr(hash('sha256', $userId . '|' . $trimmed), 0, 32);
+    }
+
+    private function readCachedIdempotentResult(string $transientKey, int $startNs): ?ImportResult
+    {
+        if (!function_exists('get_transient')) {
+            return null;
+        }
+        $cached = get_transient($transientKey);
+        if (!is_array($cached) || empty($cached['success']) || !is_int($cached['postId'] ?? null)) {
+            return null;
+        }
+
+        $notices = is_array($cached['notices'] ?? null)
+            ? array_values(array_filter(array_map('strval', $cached['notices']), static fn (string $s): bool => $s !== ''))
+            : [];
+        $notices[] = __('Duplicate submission ignored (already imported for this analysis run).', 'oxygen-html-converter');
+
+        $counts = [];
+        if (is_array($cached['counts'] ?? null)) {
+            foreach ($cached['counts'] as $k => $v) {
+                if (is_string($k) && is_numeric($v)) {
+                    $counts[$k] = (int) $v;
+                }
+            }
+        }
+        $counts['idempotentReplay'] = 1;
+
+        $insertedIds = is_array($cached['insertedElementIds'] ?? null)
+            ? array_values(array_map('intval', $cached['insertedElementIds']))
+            : [];
+        $vendorWarnings = is_array($cached['vendorWarnings'] ?? null)
+            ? array_values(array_map('strval', $cached['vendorWarnings']))
+            : [];
+
+        return ImportResult::succeeded(
+            $cached['postId'],
+            is_string($cached['editUrl'] ?? null) ? $cached['editUrl'] : '',
+            is_string($cached['viewUrl'] ?? null) ? $cached['viewUrl'] : '',
+            $insertedIds,
+            $counts,
+            $vendorWarnings,
+            [],
+            $this->elapsedMs($startNs),
+            is_int($cached['cssCodeElementId'] ?? null) ? $cached['cssCodeElementId'] : null,
+            $notices,
+            is_string($cached['importId'] ?? null) ? $cached['importId'] : null
+        );
+    }
+
+    private function storeCachedIdempotentResult(string $transientKey, ImportResult $result): void
+    {
+        if (!function_exists('set_transient') || !$result->success || $result->postId === null) {
+            return;
+        }
+        set_transient($transientKey, [
+            'success' => true,
+            'postId' => $result->postId,
+            'importId' => $result->importId,
+            'editUrl' => $result->editUrl,
+            'viewUrl' => $result->viewUrl,
+            'insertedElementIds' => $result->insertedElementIds,
+            'cssCodeElementId' => $result->cssCodeElementId,
+            'counts' => $result->counts,
+            'vendorWarnings' => $result->vendorWarnings,
+            'notices' => $result->notices,
+        ], self::IDEMPOTENCY_TTL_SECONDS);
     }
 
     private function requiredCapability(): string

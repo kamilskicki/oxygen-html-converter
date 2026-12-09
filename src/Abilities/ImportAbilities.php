@@ -23,14 +23,15 @@ final class ImportAbilities
     public const ABILITY_IMPORT_COMPILED = 'oxygen-html-converter/import-compiled';
     public const ABILITY_UNDO_IMPORT = 'oxygen-html-converter/undo-import';
 
+    private OxygenRuntimeInterface $runtime;
     private ImportService $importService;
 
     public function __construct(
         ?OxygenRuntimeInterface $runtime = null,
         ?ImportService $importService = null,
     ) {
-        $resolvedRuntime = $runtime ?? new OxygenRuntime();
-        $this->importService = $importService ?? new ImportService($resolvedRuntime);
+        $this->runtime = $runtime ?? new OxygenRuntime();
+        $this->importService = $importService ?? new ImportService($this->runtime);
     }
 
     public function register(): void
@@ -160,6 +161,10 @@ final class ImportAbilities
                                     'type' => 'string',
                                     'description' => __('Required import class/keyframe prefix (defaults to site prefix or "ohc-").', 'oxygen-html-converter'),
                                 ],
+                                'idempotencyKey' => [
+                                    'type' => 'string',
+                                    'description' => __('Optional idempotency key preventing duplicate imports for the same analysis run.', 'oxygen-html-converter'),
+                                ],
                             ],
                         ],
                     ],
@@ -218,13 +223,33 @@ final class ImportAbilities
 
         if (is_array($input)) {
             $postId = 0;
+            $draftPostType = null;
             if (isset($input['postId']) && is_numeric($input['postId'])) {
                 $postId = (int) $input['postId'];
-            } elseif (is_array($input['target'] ?? null) && isset($input['target']['postId']) && is_numeric($input['target']['postId'])) {
-                $postId = (int) $input['target']['postId'];
+            } elseif (is_array($input['target'] ?? null)) {
+                $targetInput = $input['target'];
+                if (isset($targetInput['postId']) && is_numeric($targetInput['postId'])) {
+                    $postId = (int) $targetInput['postId'];
+                } elseif (is_string($targetInput['postType'] ?? null) && trim($targetInput['postType']) !== '') {
+                    $draftPostType = sanitize_text_field($targetInput['postType']);
+                }
             }
-            if ($postId > 0 && !current_user_can('edit_post', $postId)) {
-                return false;
+            if ($postId > 0) {
+                if (!current_user_can('edit_post', $postId)) {
+                    return false;
+                }
+                if (function_exists('get_post')) {
+                    $post = get_post($postId);
+                    if ($post !== null && is_string($post->post_type ?? null) && $post->post_type !== '') {
+                        if (!in_array($post->post_type, $this->runtime->allowedTargetPostTypes(), true)) {
+                            return false;
+                        }
+                    }
+                }
+            } elseif ($draftPostType !== null) {
+                if (!in_array($draftPostType, $this->runtime->allowedTargetPostTypes(), true)) {
+                    return false;
+                }
             }
         }
 
@@ -273,6 +298,9 @@ final class ImportAbilities
             }
             if (is_string($rawOpts['prefix'] ?? null) && trim($rawOpts['prefix']) !== '') {
                 $options['prefix'] = sanitize_text_field($rawOpts['prefix']);
+            }
+            if (is_string($rawOpts['idempotencyKey'] ?? null) && trim($rawOpts['idempotencyKey']) !== '') {
+                $options['idempotencyKey'] = sanitize_text_field($rawOpts['idempotencyKey']);
             }
         } catch (InvalidArgumentException $e) {
             return $this->makeWpError('invalid_request', $e->getMessage());

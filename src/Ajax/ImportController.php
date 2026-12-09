@@ -23,15 +23,6 @@ final class ImportController
     public const NONCE_ACTION = 'oxy_html_converter';
     public const MAX_REQUEST_BYTES = 5242880; // 5 MiB
 
-    /** @var list<string> */
-    private const TARGET_POST_TYPES = [
-        'page',
-        'post',
-        'oxygen_template',
-        'oxygen_block',
-        'oxygen_popup',
-    ];
-
     private OxygenRuntimeInterface $runtime;
     private ImportService $importService;
     private ImportJournal $journal;
@@ -170,7 +161,7 @@ final class ImportController
         // phpcs:enable WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
         $limit = max(1, min(50, $rawLimit));
 
-        $postTypes = $this->discoverTargetPostTypes();
+        $postTypes = $this->runtime->allowedTargetPostTypes();
         $posts = $this->queryTargetPosts($rawQuery, $postTypes, $limit);
 
         $items = [];
@@ -211,6 +202,7 @@ final class ImportController
             'breakpoints' => $this->runtime->breakpointMaxWidths(),
             'cssPrefix' => $this->runtime->cssPrefix() ?? 'ohc-',
             'hostReset' => $this->runtime->hostResetKind(),
+            'hostResetUrl' => $this->runtime->hostResetUrl(),
         ]);
     }
 
@@ -327,6 +319,10 @@ final class ImportController
         if (is_string($raw['prefix'] ?? null) && trim($raw['prefix']) !== '') {
             $options['prefix'] = sanitize_text_field($raw['prefix']);
         }
+        $rawIdem = $raw['idempotencyKey'] ?? ($body['idempotencyKey'] ?? null);
+        if (is_string($rawIdem) && trim($rawIdem) !== '') {
+            $options['idempotencyKey'] = sanitize_text_field($rawIdem);
+        }
 
         return $options;
     }
@@ -355,30 +351,11 @@ final class ImportController
             'capability_denied' => 403,
             'post_not_found' => 404,
             'reimport_conflict', 'stale_subtree', 'selector_conflict' => 409,
-            'payload_rejected', 'empty_html', 'invalid_post_id' => 400,
+            'payload_rejected', 'empty_html', 'invalid_post_id', 'disallowed_post_type' => 400,
             default => 422,
         };
 
         wp_send_json_error($data, $status);
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function discoverTargetPostTypes(): array
-    {
-        if (!function_exists('post_type_exists')) {
-            return self::TARGET_POST_TYPES;
-        }
-
-        $available = [];
-        foreach (self::TARGET_POST_TYPES as $type) {
-            if (post_type_exists($type)) {
-                $available[] = $type;
-            }
-        }
-
-        return $available !== [] ? $available : ['page', 'post'];
     }
 
     /**

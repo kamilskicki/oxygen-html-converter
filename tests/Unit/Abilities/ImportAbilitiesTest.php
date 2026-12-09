@@ -105,6 +105,18 @@ final class ImportAbilitiesTest extends TestCase
         remove_all_filters('oxy_html_converter_required_capability');
         $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'edit_post';
         $this->assertFalse($this->abilities->canExecute(['target' => ['mode' => 'existing', 'postId' => 42]]));
+
+        // M4: Disallowed draft postType and disallowed existing post type are rejected in canExecute().
+        $GLOBALS['__wp_current_user_can'] = true;
+        $this->assertFalse($this->abilities->canExecute(['target' => ['mode' => 'draft', 'postType' => 'foo_does_not_exist']]));
+        $this->assertFalse($this->abilities->canExecute(['target' => ['mode' => 'draft', 'postType' => 'attachment']]));
+        $this->assertTrue($this->abilities->canExecute(['target' => ['mode' => 'draft', 'postType' => 'oxygen_header']]));
+
+        $badExisting = (int) wp_insert_post(['post_type' => 'wp_navigation', 'post_status' => 'publish', 'post_title' => 'Nav']);
+        $this->assertFalse($this->abilities->canExecute(['target' => ['mode' => 'existing', 'postId' => $badExisting]]));
+
+        $goodExisting = (int) wp_insert_post(['post_type' => 'breakdance_popup', 'post_status' => 'publish', 'post_title' => 'Promo']);
+        $this->assertTrue($this->abilities->canExecute(['target' => ['mode' => 'existing', 'postId' => $goodExisting]]));
     }
 
     public function testExecuteImportCompiledAndUndoImport(): void

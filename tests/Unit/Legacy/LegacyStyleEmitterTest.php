@@ -17,10 +17,16 @@ final class LegacyStyleEmitterTest extends TestCase
         $_GET = [];
         $GLOBALS['__wp_options'] = [];
         $GLOBALS['__wp_post_meta'] = [];
+        $GLOBALS['__wp_user_meta'] = [];
+        $GLOBALS['__wp_current_user_id'] = 1;
         $GLOBALS['__wp_enqueued_styles'] = [];
         $GLOBALS['__wp_registered_styles'] = [];
         $GLOBALS['__wp_inline_styles'] = [];
         $GLOBALS['__wp_current_user_can'] = true;
+        $GLOBALS['__wp_check_ajax_referer'] = true;
+        $GLOBALS['__wp_send_json_last'] = null;
+        $GLOBALS['__wp_verify_nonce'] = true;
+        $GLOBALS['__wp_last_redirect'] = null;
     }
 
     protected function tearDown(): void
@@ -96,8 +102,51 @@ final class LegacyStyleEmitterTest extends TestCase
         $notice = (string) ob_get_clean();
 
         $this->assertStringContainsString('notice-info', $notice);
+        $this->assertStringContainsString('is-dismissible', $notice);
+        $this->assertStringContainsString('Dismiss this notice', $notice);
         $this->assertStringContainsString('1 page', $notice);
         $this->assertStringContainsString('Keep this plugin active', $notice);
+    }
+
+    public function testAdminNoticeIsDismissiblePerUserAndDisappearsWhenNoLegacyDataRemains(): void
+    {
+        $GLOBALS['__wp_post_meta'][42][LegacyStyleEmitter::PAGE_META_KEY] = (string) wp_json_encode(['css' => '.legacy { color: red; }']);
+        $emitter = new LegacyStyleEmitter();
+
+        // User 1 dismisses via GET link with valid nonce.
+        $GLOBALS['__wp_current_user_id'] = 1;
+        $_GET[LegacyStyleEmitter::DISMISS_QUERY_ARG] = '1';
+        $_GET['_wpnonce'] = wp_create_nonce(LegacyStyleEmitter::DISMISS_NONCE_ACTION);
+        $this->assertTrue($emitter->handleDismissNoticeRequest());
+        $this->assertTrue($emitter->isNoticeDismissedForCurrentUser());
+
+        // Hidden for user 1.
+        ob_start();
+        $emitter->renderAdminNotice();
+        $this->assertSame('', (string) ob_get_clean());
+
+        // Still shown for user 2.
+        $GLOBALS['__wp_current_user_id'] = 2;
+        $this->assertFalse($emitter->isNoticeDismissedForCurrentUser());
+        ob_start();
+        $emitter->renderAdminNotice();
+        $this->assertStringContainsString('1 page', (string) ob_get_clean());
+
+        // User 2 dismisses via AJAX endpoint.
+        $emitter->handleAjaxDismissNotice();
+        $this->assertTrue($GLOBALS['__wp_send_json_last']['success'] ?? false);
+        $this->assertTrue($emitter->isNoticeDismissedForCurrentUser());
+
+        // User 3 sees it until legacy data is retired, then it disappears completely.
+        $GLOBALS['__wp_current_user_id'] = 3;
+        ob_start();
+        $emitter->renderAdminNotice();
+        $this->assertStringContainsString('1 page', (string) ob_get_clean());
+
+        delete_post_meta(42, LegacyStyleEmitter::PAGE_META_KEY);
+        ob_start();
+        $emitter->renderAdminNotice();
+        $this->assertSame('', (string) ob_get_clean());
     }
 
     public function testRegisterHooksSkipsGlobalEnqueueWhenNoGlobalOptionExists(): void

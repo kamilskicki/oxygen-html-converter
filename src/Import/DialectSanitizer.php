@@ -82,6 +82,16 @@ final class DialectSanitizer
         'cursor' => true,
     ];
 
+    /** @var array<string, int> 1 = ident(...), 2 = ident:, 3 = decl-value ident: */
+    private const UNSAFE_CSS_IDENTS = [
+        'expression' => 1,
+        'url' => 1,
+        'behavior' => 2,
+        '-moz-binding' => 2,
+        'javascript' => 3,
+        'vbscript' => 3,
+    ];
+
     /** @var array<string, true> */
     private const SVG_DATA_BANNED_ELEMENTS = [
         'script' => true, 'foreignobject' => true, 'iframe' => true,
@@ -1276,14 +1286,19 @@ final class DialectSanitizer
         $hasExtUrl = false;
 
         while (($tok = $tokenizer->peek()) !== null) {
-            if ($tok['type'] === CssTokenizer::T_RBRACE) {
+            $tokType = $tok['type'];
+            if ($tokType === CssTokenizer::T_WS) {
+                $tokenizer->next();
+                continue;
+            }
+            if ($tokType === CssTokenizer::T_RBRACE) {
                 $tokenizer->next();
                 break;
             }
             if ($this->consumeTrivia($tokenizer)) {
                 continue;
             }
-            if ($tok['type'] === CssTokenizer::T_AT) {
+            if ($tokType === CssTokenizer::T_AT) {
                 $hasNested = true;
                 $uD = [];
                 $uI = [];
@@ -1480,13 +1495,21 @@ final class DialectSanitizer
         $paren = 0;
         $bracket = 0;
 
-        while (($tok = $tokenizer->peek()) !== null) {
+        while (($tok = $tokenizer->next()) !== null) {
             $type = $tok['type'];
             if ($paren === 0 && $bracket === 0 && ($type === CssTokenizer::T_LBRACE || $type === CssTokenizer::T_SEMI || $type === CssTokenizer::T_RBRACE)) {
+                $tokenizer->unread($tok);
                 return [$tokens, $type];
             }
-            $tokenizer->next();
-            $this->trackDelimiters($type, $paren, $bracket);
+            if ($type === CssTokenizer::T_LPAREN || $type === CssTokenizer::T_FUNCTION) {
+                $paren++;
+            } elseif ($type === CssTokenizer::T_RPAREN && $paren > 0) {
+                $paren--;
+            } elseif ($type === CssTokenizer::T_LBRACKET) {
+                $bracket++;
+            } elseif ($type === CssTokenizer::T_RBRACKET && $bracket > 0) {
+                $bracket--;
+            }
             $tokens[] = $tok;
         }
         return [$tokens, ''];
@@ -1511,14 +1534,29 @@ final class DialectSanitizer
     private function scrubDeclarationTokens(array $tokens, bool &$hadDecls, bool &$hasExtUrl): ?string
     {
         $colonIdx = null;
-        $paren = 0;
-        $bracket = 0;
-        foreach ($tokens as $idx => $tok) {
-            if ($tok['type'] === CssTokenizer::T_COLON && $paren === 0 && $bracket === 0) {
-                $colonIdx = $idx;
-                break;
+        $count = count($tokens);
+        // Fast path: standard `prop: value` declaration (99%+ of CSS declarations).
+        if ($count >= 2 && $tokens[0]['type'] === CssTokenizer::T_IDENT && $tokens[1]['type'] === CssTokenizer::T_COLON) {
+            $colonIdx = 1;
+        } else {
+            $paren = 0;
+            $bracket = 0;
+            for ($idx = 0; $idx < $count; $idx++) {
+                $type = $tokens[$idx]['type'];
+                if ($type === CssTokenizer::T_COLON && $paren === 0 && $bracket === 0) {
+                    $colonIdx = $idx;
+                    break;
+                }
+                if ($type === CssTokenizer::T_LPAREN || $type === CssTokenizer::T_FUNCTION) {
+                    $paren++;
+                } elseif ($type === CssTokenizer::T_RPAREN && $paren > 0) {
+                    $paren--;
+                } elseif ($type === CssTokenizer::T_LBRACKET) {
+                    $bracket++;
+                } elseif ($type === CssTokenizer::T_RBRACKET && $bracket > 0) {
+                    $bracket--;
+                }
             }
-            $this->trackDelimiters($tok['type'], $paren, $bracket);
         }
         if ($colonIdx === null) {
             return null;
@@ -1544,20 +1582,22 @@ final class DialectSanitizer
         }
 
         $hadDecls = true;
-        $valTokens = array_slice($tokens, $colonIdx + 1);
-        $valRaw = trim($this->joinTokenField($valTokens, 'raw'));
+        $valStart = $colonIdx + 1;
         $allowSafeSvgDataUrl = isset(self::SVG_DATA_URL_IMAGE_PROPERTIES[$propDecoded]);
         $valHasExtUrl = false;
+        $valRawBuf = '';
 
         if (
             $propDecoded === 'behavior'
             || $propDecoded === '-moz-binding'
             || $propUnsafe
-            || $this->tokensContainUnsafeCss($valTokens, true, $allowSafeSvgDataUrl, $valHasExtUrl)
+            || $this->tokensContainUnsafeCss($tokens, true, $allowSafeSvgDataUrl, $valHasExtUrl, $valStart, $valRawBuf)
         ) {
+            $valRaw = trim($this->joinTokenSliceField($tokens, $valStart, $count, 'raw'));
             $this->recordFinding('stripped_unsafe_css', $propRaw . ': ' . $valRaw);
             return null;
         }
+        $valRaw = trim($valRawBuf);
         if ($valHasExtUrl) {
             $hasExtUrl = true;
         }
@@ -1571,11 +1611,35 @@ final class DialectSanitizer
         array $tokens,
         bool $isDeclValue,
         bool $allowSafeSvgDataUrl = false,
-        ?bool &$hasExternalUrl = null
+        ?bool &$hasExternalUrl = null,
+        int $startIdx = 0,
+        ?string &$rawOut = null
     ): bool {
-        for ($i = 0, $count = count($tokens); $i < $count; $i++) {
+        $collectRaw = $rawOut !== null;
+        $buf = '';
+        for ($i = $startIdx, $count = count($tokens); $i < $count; $i++) {
             $tok = $tokens[$i];
+            if ($collectRaw) {
+                $buf .= $tok['raw'];
+            }
             $type = $tok['type'];
+            if ($type === CssTokenizer::T_IDENT) {
+                $lower = strtolower($tok['value']);
+                $kind = self::UNSAFE_CSS_IDENTS[$lower] ?? 0;
+                if ($kind !== 0) {
+                    $next = $this->nextNonWsToken($tokens, $i + 1);
+                    if ($kind === 1 && ($next['type'] ?? null) === CssTokenizer::T_LPAREN) {
+                        return true;
+                    }
+                    if ($kind === 2 && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
+                        return true;
+                    }
+                    if ($kind === 3 && $isDeclValue && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
+                        return true;
+                    }
+                }
+                continue;
+            }
             if ($type === CssTokenizer::T_BAD_URL || $type === CssTokenizer::T_BAD_STRING) {
                 return true;
             }
@@ -1599,19 +1663,10 @@ final class DialectSanitizer
                         $hasExternalUrl = true;
                     }
                 }
-            } elseif ($type === CssTokenizer::T_IDENT) {
-                $lower = strtolower($tok['value']);
-                $next = $this->nextNonWsToken($tokens, $i + 1);
-                if (($lower === 'expression' || $lower === 'url') && ($next['type'] ?? null) === CssTokenizer::T_LPAREN) {
-                    return true;
-                }
-                if (($lower === 'behavior' || $lower === '-moz-binding') && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
-                    return true;
-                }
-                if ($isDeclValue && ($lower === 'javascript' || $lower === 'vbscript') && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
-                    return true;
-                }
             }
+        }
+        if ($collectRaw) {
+            $rawOut = $buf;
         }
         return false;
     }
@@ -1799,14 +1854,22 @@ final class DialectSanitizer
             return;
         }
 
-        // Fast path for single class selector `.ohc-...` (avoids extra work on large stylesheets).
+        // Fast path for single class selector `.ohc-...` (with optional surrounding whitespace).
+        $start = 0;
+        $end = $count - 1;
+        while ($start <= $end && $tokens[$start]['type'] === CssTokenizer::T_WS) {
+            $start++;
+        }
+        while ($end >= $start && $tokens[$end]['type'] === CssTokenizer::T_WS) {
+            $end--;
+        }
         if (
             !$insideScopedRule
-            && $count === 2
-            && $tokens[0]['type'] === CssTokenizer::T_DELIM
-            && $tokens[0]['raw'] === '.'
-            && $tokens[1]['type'] === CssTokenizer::T_IDENT
-            && str_starts_with($tokens[1]['value'], $prefix)
+            && ($end - $start) === 1
+            && $tokens[$start]['type'] === CssTokenizer::T_DELIM
+            && $tokens[$start]['raw'] === '.'
+            && $tokens[$end]['type'] === CssTokenizer::T_IDENT
+            && str_starts_with($tokens[$end]['value'], $prefix)
         ) {
             return;
         }

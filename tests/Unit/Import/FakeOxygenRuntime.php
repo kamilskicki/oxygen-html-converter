@@ -27,6 +27,10 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
 
     public ?string $prefix = 'ohc-';
     public string $hostReset = 'modern';
+    public ?string $hostResetUrl = 'http://example.test/wp-content/plugins/oxygen/plugin/themeless/modern-normalize.min.css?ver=6.2.3';
+
+    /** @var list<string>|null */
+    public ?array $allowedPostTypes = null;
 
     /** @var array<int, array<string, mixed>> */
     public array $trees = [];
@@ -129,6 +133,35 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public function hostResetKind(): string
     {
         return $this->hostReset;
+    }
+
+    public function hostResetUrl(): ?string
+    {
+        return $this->hostResetUrl;
+    }
+
+    public function allowedTargetPostTypes(): array
+    {
+        if ($this->allowedPostTypes !== null) {
+            return $this->allowedPostTypes;
+        }
+
+        $defaults = [
+            'page',
+            'post',
+            'oxygen_template',
+            'oxygen_header',
+            'oxygen_footer',
+            'oxygen_block',
+            'oxygen_part',
+            'breakdance_popup',
+            'breakdance_acf_block',
+        ];
+        if (!function_exists('post_type_exists')) {
+            return $defaults;
+        }
+        $filtered = array_values(array_filter($defaults, static fn (string $t): bool => post_type_exists($t)));
+        return $filtered !== [] ? $filtered : ['page', 'post'];
     }
 
     public function withDesignLock(callable $callback): mixed
