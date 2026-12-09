@@ -16,6 +16,7 @@ final class ToolPage
 {
     public const MENU_SLUG = 'oxy-html-converter';
     public const OXYGEN_SUBMENU_SLUG = 'oxy-html-converter-oxygen';
+    public const LEGACY_MENU_SLUG = 'oxy-html-converter-tool';
 
     private OxygenRuntimeInterface $runtime;
     private LegacyStyleEmitter $legacyEmitter;
@@ -31,7 +32,31 @@ final class ToolPage
     public function register(): void
     {
         add_action('admin_menu', [$this, 'addMenuPages'], 99);
+        add_action('admin_menu', [$this, 'maybeRedirectLegacySlug'], 100);
         add_action('admin_enqueue_scripts', [$this, 'enqueueAssets']);
+    }
+
+    /**
+     * Redirect bookmarked 0.9.x admin slug (`?page=oxy-html-converter-tool`) to the
+     * current Tools page for authorized users before WordPress denies access.
+     */
+    public function maybeRedirectLegacySlug(): bool
+    {
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only admin page slug check for legacy bookmark redirect.
+        $page = isset($_GET['page']) && is_scalar($_GET['page']) ? sanitize_key((string) wp_unslash($_GET['page'])) : '';
+        if ($page !== self::LEGACY_MENU_SLUG) {
+            return false;
+        }
+        if (!current_user_can($this->requiredCapability())) {
+            return false;
+        }
+        if (function_exists('wp_safe_redirect') && function_exists('admin_url')) {
+            wp_safe_redirect(admin_url('tools.php?page=' . self::MENU_SLUG));
+            if (!defined('PHPUNIT_COMPOSER_INSTALL') && !defined('__PHPUNIT_PHAR__')) {
+                exit;
+            }
+        }
+        return true;
     }
 
     public function addMenuPages(): void
@@ -64,21 +89,20 @@ final class ToolPage
             return;
         }
 
-        $version = defined('OXY_HTML_CONVERTER_VERSION') ? (string) OXY_HTML_CONVERTER_VERSION : '1.0.0';
         $baseUrl = defined('OXY_HTML_CONVERTER_URL') ? (string) OXY_HTML_CONVERTER_URL : '';
 
         wp_enqueue_style(
             'oxy-html-converter-admin',
             $baseUrl . 'assets/css/admin.css',
             [],
-            $version
+            $this->assetVersion('assets/css/admin.css')
         );
 
         wp_enqueue_script(
             'oxy-html-converter-sandbox',
             $baseUrl . 'assets/js/admin-sandbox.js',
             [],
-            $version,
+            $this->assetVersion('assets/js/admin-sandbox.js'),
             true
         );
 
@@ -86,7 +110,7 @@ final class ToolPage
             'oxy-html-converter-report',
             $baseUrl . 'assets/js/admin-report.js',
             [],
-            $version,
+            $this->assetVersion('assets/js/admin-report.js'),
             true
         );
 
@@ -94,7 +118,7 @@ final class ToolPage
             'oxy-html-converter-admin',
             $baseUrl . 'assets/js/admin-app.js',
             ['oxy-html-converter-sandbox', 'oxy-html-converter-report'],
-            $version,
+            $this->assetVersion('assets/js/admin-app.js'),
             true
         );
 
@@ -109,6 +133,7 @@ final class ToolPage
 
         $supported = $this->runtime->isSupported();
         $unsupportedReason = $this->runtime->unsupportedReason();
+        $canImport = current_user_can('unfiltered_html');
         $defaultPrefix = $this->runtime->cssPrefix() ?? 'ohc-';
         $legacyPageCount = $this->legacyEmitter->countLegacyPages();
         $hasLegacyGlobal = $this->legacyEmitter->hasGlobalStyles();
@@ -126,7 +151,16 @@ final class ToolPage
                 </div>
             <?php endif; ?>
 
-            <div id="ohc-status" class="ohc-status" role="status" aria-live="polite"></div>
+            <?php if (!$canImport) : ?>
+                <div class="notice notice-warning ohc-capability-notice" role="alert">
+                    <p>
+                        <strong><?php echo esc_html__('Import restricted:', 'oxygen-html-converter'); ?></strong>
+                        <?php echo esc_html__('Your WordPress account does not have the unfiltered_html capability (on WordPress Multisite this is restricted to Super Admins by default). You can preview and analyze pages here, but importing into Oxygen is disabled.', 'oxygen-html-converter'); ?>
+                    </p>
+                </div>
+            <?php endif; ?>
+
+            <div id="ohc-status" class="ohc-status" role="status" aria-live="polite" tabindex="-1"></div>
 
             <section class="ohc-card" aria-labelledby="ohc-step-source-heading">
                 <h2 id="ohc-step-source-heading"><?php echo esc_html__('1. Source HTML', 'oxygen-html-converter'); ?></h2>
@@ -163,20 +197,13 @@ final class ToolPage
                                 <option value="all"><?php echo esc_html__('Run page scripts to capture final state', 'oxygen-html-converter'); ?></option>
                                 <option value="none"><?php echo esc_html__('None (block all scripts)', 'oxygen-html-converter'); ?></option>
                             </select>
-                            <p class="description"><?php echo esc_html__('Scripts execute only inside a sandboxed iframe during analysis and are always stripped before import.', 'oxygen-html-converter'); ?></p>
+                            <p class="description"><?php echo esc_html__('Scripts execute only inside a separate sandboxed hydration frame during analysis and are always stripped before compilation and import.', 'oxygen-html-converter'); ?></p>
                         </div>
 
                         <div class="ohc-field ohc-checkbox-field">
                             <label for="ohc-opt-strict-bp">
                                 <input type="checkbox" id="ohc-opt-strict-bp" />
                                 <?php echo esc_html__('Strict breakpoints (disable 1px snapping)', 'oxygen-html-converter'); ?>
-                            </label>
-                        </div>
-
-                        <div class="ohc-field ohc-checkbox-field">
-                            <label for="ohc-opt-keep-classes">
-                                <input type="checkbox" id="ohc-opt-keep-classes" />
-                                <?php echo esc_html__('Keep authored non-utility class names', 'oxygen-html-converter'); ?>
                             </label>
                         </div>
                     </div>
@@ -210,13 +237,15 @@ final class ToolPage
                                 </button>
                             <?php endforeach; ?>
                         </div>
-                        <div class="ohc-preview-stage">
-                            <iframe
-                                id="ohc-preview-frame"
-                                class="ohc-preview-frame"
-                                title="<?php echo esc_attr__('Compiled page preview', 'oxygen-html-converter'); ?>"
-                                sandbox=""
-                            ></iframe>
+                        <div class="ohc-preview-stage" id="ohc-preview-stage">
+                            <div class="ohc-preview-scaler" id="ohc-preview-scaler">
+                                <iframe
+                                    id="ohc-preview-frame"
+                                    class="ohc-preview-frame"
+                                    title="<?php echo esc_attr__('Compiled page preview', 'oxygen-html-converter'); ?>"
+                                    sandbox=""
+                                ></iframe>
+                            </div>
                         </div>
                     </div>
 
@@ -284,6 +313,7 @@ final class ToolPage
                     >
                         <?php echo esc_html__('Import into Oxygen', 'oxygen-html-converter'); ?>
                     </button>
+                    <span id="ohc-import-inline-status" class="ohc-inline-status" aria-live="polite"></span>
                 </div>
             </section>
 
@@ -327,37 +357,56 @@ final class ToolPage
      */
     public function buildClientConfig(string $baseUrl = ''): array
     {
+        $modernRel = $this->resolveBundledHostResetPath('modern');
+        $classicRel = $this->resolveBundledHostResetPath('classic');
+
         return [
             'ajaxUrl' => function_exists('admin_url') ? admin_url('admin-ajax.php') : '',
             'nonce' => function_exists('wp_create_nonce') ? wp_create_nonce(ImportController::NONCE_ACTION) : '',
-            'compilerUrl' => $baseUrl . 'compiler/ohc-compiler.js',
+            'compilerUrl' => $this->versionedAssetUrl($baseUrl, 'compiler/ohc-compiler.js'),
             'hostResetUrls' => [
-                'modern' => $baseUrl . 'compiler/host-modern.css',
-                'classic' => $baseUrl . 'compiler/host-normalize.css',
+                'modern' => $this->versionedAssetUrl($baseUrl, $modernRel),
+                'classic' => $this->versionedAssetUrl($baseUrl, $classicRel),
             ],
             'siteInfo' => [
                 'supported' => $this->runtime->isSupported(),
+                'canImport' => current_user_can('unfiltered_html'),
                 'reason' => $this->runtime->unsupportedReason(),
                 'oxygenVersion' => $this->runtime->version(),
                 'breakpoints' => $this->runtime->breakpointMaxWidths(),
                 'cssPrefix' => $this->runtime->cssPrefix() ?? 'ohc-',
                 'hostReset' => $this->runtime->hostResetKind(),
+                'hostResetUrl' => $this->runtime->hostResetUrl(),
             ],
             'strings' => [
                 'emptyHtml' => __('Paste or upload HTML before analyzing.', 'oxygen-html-converter'),
+                'analyzeFirst' => __('Analyze HTML before importing.', 'oxygen-html-converter'),
                 'loadingCompiler' => __('Loading compiler assets…', 'oxygen-html-converter'),
+                'compilerUrlMissing' => __('Compiler bundle URL is not configured.', 'oxygen-html-converter'),
+                'compilerLoadFailed' => __('Failed to load compiler bundle (HTTP {status}).', 'oxygen-html-converter'),
+                'nonJsonResponse' => __('Server returned a non-JSON response (HTTP {status}).', 'oxygen-html-converter'),
+                'unexpectedResponse' => __('Unexpected server response.', 'oxygen-html-converter'),
+                'unknownError' => __('Unknown error', 'oxygen-html-converter'),
                 'analyzing' => __('Compiling HTML in sandboxed preview…', 'oxygen-html-converter'),
                 'analyzeDone' => __('Analysis complete. Review the preview and report before importing.', 'oxygen-html-converter'),
                 'analyzeFailed' => __('Analysis failed:', 'oxygen-html-converter'),
                 'importing' => __('Sanitising and importing into Oxygen…', 'oxygen-html-converter'),
                 'importSuccess' => __('Import completed.', 'oxygen-html-converter'),
+                'importCompletedDisableNote' => __('Imported. Change the source HTML or target to import again.', 'oxygen-html-converter'),
                 'importFailed' => __('Import failed:', 'oxygen-html-converter'),
                 'undoing' => __('Undoing import…', 'oxygen-html-converter'),
                 'undoSuccess' => __('Import undone.', 'oxygen-html-converter'),
                 'undoFailed' => __('Undo failed:', 'oxygen-html-converter'),
+                'undoFailedGeneric' => __('Undo failed.', 'oxygen-html-converter'),
                 'selectTargetRequired' => __('Select an existing page or template before importing.', 'oxygen-html-converter'),
+                'defaultDraftTitle' => __('Imported Page', 'oxygen-html-converter'),
                 'searchingTargets' => __('Searching…', 'oxygen-html-converter'),
                 'noTargetsFound' => __('No matching pages or templates found.', 'oxygen-html-converter'),
+                'hasPreviousImportSuffix' => __(' — has previous import', 'oxygen-html-converter'),
+                'fileLoaded' => __('Loaded file: {name}', 'oxygen-html-converter'),
+                'fileReadError' => __('Could not read the selected file.', 'oxygen-html-converter'),
+                'confirmClear' => __('Clear the source HTML and reset the current analysis?', 'oxygen-html-converter'),
+                'postIdSuffix' => __('(Post #{id})', 'oxygen-html-converter'),
                 'editInOxygen' => __('Edit in Oxygen', 'oxygen-html-converter'),
                 'viewPage' => __('View page', 'oxygen-html-converter'),
                 'undoImport' => __('Undo this import', 'oxygen-html-converter'),
@@ -367,21 +416,115 @@ final class ToolPage
                 'vendorWarningsHeading' => __('Oxygen importer warnings', 'oxygen-html-converter'),
                 'sanitizerFindingsHeading' => __('Server sanitizer findings', 'oxygen-html-converter'),
                 'noticesHeading' => __('Notices', 'oxygen-html-converter'),
-                'summaryHeading' => __('Compilation summary', 'oxygen-html-converter'),
+                'summaryHeading' => __('Payload summary (verified)', 'oxygen-html-converter'),
                 'elementsLabel' => __('Elements', 'oxygen-html-converter'),
                 'classesLabel' => __('Classes created', 'oxygen-html-converter'),
                 'cssSizeLabel' => __('Dialect CSS size', 'oxygen-html-converter'),
                 'leftoverSizeLabel' => __('Custom CSS (leftover)', 'oxygen-html-converter'),
+                'linksLabel' => __('Links', 'oxygen-html-converter'),
+                'hiddenElementsLabel' => __('Hidden elements', 'oxygen-html-converter'),
+                'nonPrefixedHeading' => __('Unprefixed classes (server will reject)', 'oxygen-html-converter'),
+                'externalAssetsHeading' => __('External hosts & URLs (kept remote)', 'oxygen-html-converter'),
+                'externalHostsSummary' => __('{hosts} ({count} external URL(s))', 'oxygen-html-converter'),
+                'externalImagesSummary' => __('{count} external image URL(s) kept remote.', 'oxygen-html-converter'),
+                'externalFontsSummary' => __('{count} external font URL(s) kept remote.', 'oxygen-html-converter'),
                 'approximationsHeading' => __('Approximated breakpoints (snapped by 1px)', 'oxygen-html-converter'),
                 'leftoverHeading' => __('Kept as custom CSS (CSS Code element)', 'oxygen-html-converter'),
+                'unmatchedMediaSingular' => __('{count} media query does not match an Oxygen breakpoint: {list}', 'oxygen-html-converter'),
+                'unmatchedMediaPlural' => __('{count} media queries do not match an Oxygen breakpoint: {list}', 'oxygen-html-converter'),
+                'fontImportSingular' => __('{count} web font import/rule', 'oxygen-html-converter'),
+                'fontImportPlural' => __('{count} web font imports/rules', 'oxygen-html-converter'),
                 'scriptsHeading' => __('Scripts & reveal fixups', 'oxygen-html-converter'),
-                'externalAssetsHeading' => __('External assets (kept remote)', 'oxygen-html-converter'),
+                'scriptsSummary' => __('{removed} script(s) removed; {kept} kept during analysis.', 'oxygen-html-converter'),
+                'dependsOnScriptsNote' => __('The page appears to depend on JavaScript (DOM/icon/reveal calls detected).', 'oxygen-html-converter'),
+                'revealFixupsNote' => __('{count} scroll-reveal element(s) made visible automatically.', 'oxygen-html-converter'),
                 'unreadableHeading' => __('Unreadable stylesheets', 'oxygen-html-converter'),
-                'warningsHeading' => __('Compiler warnings', 'oxygen-html-converter'),
+                'warningsHeading' => __('Compiler warnings (sandbox notes)', 'oxygen-html-converter'),
                 'noIssues' => __('None', 'oxygen-html-converter'),
                 'runtimeUnsupported' => __('Oxygen Builder 6.2+ with Agents & MCP enabled is required to import.', 'oxygen-html-converter'),
+                'unfilteredHtmlRequired' => __('Your WordPress account lacks the unfiltered_html capability required to import HTML.', 'oxygen-html-converter'),
+                'payloadHtmlTooLarge' => __('Compiled HTML exceeds the 2 MiB maximum upload limit.', 'oxygen-html-converter'),
+                'payloadCssTooLarge' => __('Compiled CSS exceeds the 2 MiB maximum upload limit.', 'oxygen-html-converter'),
+                'payloadLeftoverTooLarge' => __('Custom CSS exceeds the 512 KiB maximum upload limit.', 'oxygen-html-converter'),
+                'payloadTotalTooLarge' => __('Total import request exceeds the 5 MiB maximum upload limit.', 'oxygen-html-converter'),
+                'findingLabels' => [
+                    'removed_element' => __('Removed disallowed HTML element', 'oxygen-html-converter'),
+                    'removed_head_element' => __('Removed document head element', 'oxygen-html-converter'),
+                    'removed_script' => __('Removed script tag', 'oxygen-html-converter'),
+                    'removed_comment' => __('Removed HTML comment', 'oxygen-html-converter'),
+                    'removed_cdata' => __('Removed CDATA section', 'oxygen-html-converter'),
+                    'stripped_cdata_marker' => __('Stripped raw CDATA marker', 'oxygen-html-converter'),
+                    'removed_processing_instruction' => __('Removed XML processing instruction', 'oxygen-html-converter'),
+                    'removed_iframe' => __('Removed disallowed iframe', 'oxygen-html-converter'),
+                    'removed_svg_foreign_object' => __('Removed SVG foreignObject element', 'oxygen-html-converter'),
+                    'removed_svg_external_use' => __('Removed external SVG use reference', 'oxygen-html-converter'),
+                    'removed_unsafe_svg_smil' => __('Removed unsafe SVG animation', 'oxygen-html-converter'),
+                    'removed_attribute' => __('Removed unsafe HTML attribute', 'oxygen-html-converter'),
+                    'stripped_unsafe_url' => __('Stripped unsafe URL attribute', 'oxygen-html-converter'),
+                    'stripped_unsafe_style' => __('Stripped unsafe inline style', 'oxygen-html-converter'),
+                    'stripped_unsafe_css' => __('Stripped unsafe CSS rule or declaration', 'oxygen-html-converter'),
+                    'stripped_malformed_css' => __('Stripped malformed CSS statement', 'oxygen-html-converter'),
+                    'stripped_html_comment_opener' => __('Stripped HTML comment opener in CSS', 'oxygen-html-converter'),
+                    'escaped_css_style_close' => __('Neutralised closing tag sequence in CSS', 'oxygen-html-converter'),
+                    'moved_to_leftover' => __('Moved complex CSS rule to custom CSS', 'oxygen-html-converter'),
+                    'css_attr_selector_external_url' => __('Attribute selector paired with external CSS URL', 'oxygen-html-converter'),
+                ],
             ],
         ];
+    }
+
+    /**
+     * Build a cache-busting version string combining the plugin version with the
+     * asset file's modification time and content hash (M6).
+     */
+    public function assetVersion(string $relativePath): string
+    {
+        $pluginVersion = defined('OXY_HTML_CONVERTER_VERSION') ? (string) OXY_HTML_CONVERTER_VERSION : '1.0.0';
+        $root = defined('OXY_HTML_CONVERTER_PATH') ? rtrim((string) OXY_HTML_CONVERTER_PATH, '/\\') : dirname(__DIR__, 2);
+        $absPath = $root . '/' . ltrim($relativePath, '/');
+
+        if (is_file($absPath) && is_readable($absPath)) {
+            $mtime = filemtime($absPath);
+            $hash = sha1_file($absPath);
+            $parts = [$pluginVersion];
+            if (is_int($mtime)) {
+                $parts[] = (string) $mtime;
+            }
+            if (is_string($hash)) {
+                $parts[] = substr($hash, 0, 8);
+            }
+            return implode('-', $parts);
+        }
+
+        return $pluginVersion;
+    }
+
+    public function versionedAssetUrl(string $baseUrl, string $relativePath): string
+    {
+        $url = $baseUrl . ltrim($relativePath, '/');
+        $ver = $this->assetVersion($relativePath);
+
+        if (function_exists('add_query_arg')) {
+            return (string) add_query_arg('ver', $ver, $url);
+        }
+
+        return $url . (str_contains($url, '?') ? '&' : '?') . 'ver=' . rawurlencode($ver);
+    }
+
+    /**
+     * Resolve bundled fallback host reset path, tolerating both the post-merge
+     * `compiler/host/{modern,classic}.css` layout and the legacy `compiler/host-*.css` names.
+     */
+    public function resolveBundledHostResetPath(string $kind): string
+    {
+        $root = defined('OXY_HTML_CONVERTER_PATH') ? rtrim((string) OXY_HTML_CONVERTER_PATH, '/\\') : dirname(__DIR__, 2);
+        $preferred = $kind === 'modern' ? 'compiler/host/modern.css' : 'compiler/host/classic.css';
+        $legacy = $kind === 'modern' ? 'compiler/host-modern.css' : 'compiler/host-normalize.css';
+
+        if (is_file($root . '/' . $preferred)) {
+            return $preferred;
+        }
+        return $legacy;
     }
 
     private function requiredCapability(): string

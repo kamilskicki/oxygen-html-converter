@@ -1000,6 +1000,13 @@ if (!function_exists('plugins_url')) {
     }
 }
 
+if (!function_exists('sanitize_key')) {
+    function sanitize_key(string $key): string
+    {
+        return (string) preg_replace('/[^a-z0-9_\-]/', '', strtolower($key));
+    }
+}
+
 if (!function_exists('is_multisite')) {
     function is_multisite(): bool
     {

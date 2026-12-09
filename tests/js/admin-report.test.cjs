@@ -23,4 +23,14 @@ module.exports = async function run() {
   assert.ok(reasons[0].includes('2 media queries do not match an Oxygen breakpoint'));
   assert.ok(reasons[0].includes('(min-width: 640px)'));
   assert.ok(reasons[1].includes('1 web font import/rule'));
+
+  // Localized sanitizer finding labels (L6)
+  const localizedLine = reportUi.formatFindingLine(
+    { type: 'removed_script', count: 2, sample: '<script>x</script>' },
+    { findingLabels: { removed_script: 'Removed script tag' } }
+  );
+  assert.equal(localizedLine, 'Removed script tag (2): <script>x</script>');
+
+  const fallbackLine = reportUi.formatFindingLine({ type: 'custom_code', count: 1, sample: '' }, {});
+  assert.equal(fallbackLine, 'custom code (1)');
 };

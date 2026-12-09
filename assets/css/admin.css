@@ -104,7 +104,7 @@
     align-items: start;
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 1120px) {
     .ohc-analysis-grid {
         grid-template-columns: 1fr;
     }
@@ -134,12 +134,21 @@
 }
 
 .ohc-preview-stage {
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     border: 1px solid #c3c4c7;
     background: #f0f0f1;
     padding: 10px;
-    min-height: 460px;
+    min-height: 280px;
     max-height: 680px;
+    box-sizing: border-box;
+}
+
+.ohc-preview-scaler {
+    position: relative;
+    overflow: hidden;
+    margin: 0 auto;
+    max-width: 100%;
 }
 
 .ohc-preview-frame {
@@ -147,9 +156,11 @@
     background: #fff;
     border: 1px solid #dcdcde;
     width: 1440px;
-    height: 600px;
-    margin: 0 auto;
+    height: 960px;
+    transform-origin: top left;
+    pointer-events: none;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    box-sizing: border-box;
 }
 
 .ohc-report-pane {
@@ -259,6 +270,21 @@
     flex-wrap: wrap;
     gap: 8px;
     margin: 12px 0;
+}
+
+.ohc-inline-status {
+    display: none;
+    font-size: 13px;
+    color: #50575e;
+}
+
+.ohc-inline-status.is-visible {
+    display: inline-block;
+}
+
+.ohc-inline-status.is-error {
+    color: #b32d2e;
+    font-weight: 500;
 }
 
 .ohc-legacy-section {

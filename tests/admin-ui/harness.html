@@ -27,7 +27,7 @@
     <h1>HTML to Oxygen</h1>
     <p class="description">Paste or upload an HTML page. Your browser compiles it into Oxygen dialect HTML and CSS, and WordPress sanitises and imports it through Oxygen's own importer. Imported pages do not depend on this plugin at runtime.</p>
 
-    <div id="ohc-status" class="ohc-status" role="status" aria-live="polite"></div>
+    <div id="ohc-status" class="ohc-status" role="status" aria-live="polite" tabindex="-1"></div>
 
     <section class="ohc-card" aria-labelledby="ohc-step-source-heading">
       <h2 id="ohc-step-source-heading">1. Source HTML</h2>
@@ -57,9 +57,6 @@
           <div class="ohc-field ohc-checkbox-field">
             <label for="ohc-opt-strict-bp"><input type="checkbox" id="ohc-opt-strict-bp" /> Strict breakpoints (disable 1px snapping)</label>
           </div>
-          <div class="ohc-field ohc-checkbox-field">
-            <label for="ohc-opt-keep-classes"><input type="checkbox" id="ohc-opt-keep-classes" /> Keep authored non-utility class names</label>
-          </div>
         </div>
       </details>
       <div class="ohc-actions">
@@ -80,8 +77,10 @@
             <button type="button" class="button button-small ohc-width-btn" data-width="600" aria-pressed="false">600px</button>
             <button type="button" class="button button-small ohc-width-btn" data-width="390" aria-pressed="false">390px</button>
           </div>
-          <div class="ohc-preview-stage">
-            <iframe id="ohc-preview-frame" class="ohc-preview-frame" title="Compiled page preview" sandbox=""></iframe>
+          <div class="ohc-preview-stage" id="ohc-preview-stage">
+            <div class="ohc-preview-scaler" id="ohc-preview-scaler">
+              <iframe id="ohc-preview-frame" class="ohc-preview-frame" title="Compiled page preview" sandbox=""></iframe>
+            </div>
           </div>
         </div>
         <div class="ohc-report-pane" id="ohc-report-container" aria-live="polite"></div>
@@ -116,6 +115,7 @@
       </div>
       <div class="ohc-actions">
         <button type="button" id="ohc-import-btn" class="button button-primary" disabled>Import into Oxygen</button>
+        <span id="ohc-import-inline-status" class="ohc-inline-status" aria-live="polite"></span>
       </div>
     </section>
 
@@ -129,18 +129,20 @@
     window.ohcAdminConfig = {
       ajaxUrl: '/wp-admin/admin-ajax.php',
       nonce: 'test-nonce-123',
-      compilerUrl: '/compiler/ohc-compiler.js',
+      compilerUrl: '/compiler/ohc-compiler.js?ver=test',
       hostResetUrls: {
-        modern: '/compiler/host-modern.css',
-        classic: '/compiler/host-normalize.css'
+        modern: '/compiler/host-modern.css?ver=test',
+        classic: '/compiler/host-normalize.css?ver=test'
       },
       siteInfo: {
         supported: true,
+        canImport: true,
         reason: null,
         oxygenVersion: '6.2.3',
         breakpoints: [1119, 1023, 767, 479],
         cssPrefix: 'ohc-',
-        hostReset: 'modern'
+        hostReset: 'modern',
+        hostResetUrl: '/vendor-host-reset/modern-normalize.min.css?ver=6.2.3'
       },
       strings: {}
     };
