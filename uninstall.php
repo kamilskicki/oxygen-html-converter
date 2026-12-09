@@ -2,23 +2,16 @@
 /**
  * Uninstall cleanup for Oxygen HTML Converter.
  *
- * This removes only plugin-owned options discovered in src/ under the
- * oxy_html_converter_* prefix.
+ * Removes plugin-owned options and import journal metadata:
+ * - New 1.0+ journal storage: `_ohc_import_journal` post meta, `ohc_import_pending`
+ *   option, and any legacy `ohc_import_snapshot_*` options.
+ * - Legacy 0.9.x plugin options under `oxy_html_converter_*`.
  *
- * Imported content must survive uninstall. Do not delete Oxygen Builder or
- * Breakdance-owned data such as oxygen_oxy_selectors_json_string,
- * oxygen_oxy_selectors_collections_json_string, oxygen_variables_json_string,
- * oxygen_variables_collections_json_string, oxygen_global_settings_json_string,
- * breakdance_classes_json_string, _oxygen_data, Oxygen templates, imported
- * pages, or plugin import/rollback post meta. Those records represent user
- * content or host-builder storage, not disposable plugin settings.
- * Converter page CSS in _oxy_html_converter_page_styles is also retained, but
- * the plugin emits that CSS at runtime. Pages that rely on it can lose styling
- * after deactivation or uninstall unless the CSS is migrated first.
- *
- * No plugin-owned transients were found in src/ for this release. The
- * oxymade_selectors_option_cache transient is owned by the host/OxyMade
- * integration path and is intentionally retained here.
+ * Imported Oxygen pages, selectors, variables, and `_oxygen_data` are user content
+ * owned by Oxygen Builder and are NEVER deleted on uninstall. Legacy 0.9.x per-page
+ * CSS in `_oxy_html_converter_page_styles` is also retained (matching previous
+ * uninstall behaviour), though pages relying on it need the plugin active until
+ * re-imported.
  *
  * @package OxygenHtmlConverter
  */
@@ -28,7 +21,29 @@ if (!defined('WP_UNINSTALL_PLUGIN')) {
 }
 
 $oxy_html_converter_delete_owned_data = static function (): void {
-    $oxy_html_converter_options = [
+    // Remove 1.0+ import journal metadata & options.
+    if (function_exists('delete_post_meta_by_key')) {
+        delete_post_meta_by_key('_ohc_import_journal');
+    }
+
+    delete_option('ohc_import_pending');
+
+    global $wpdb;
+    if (is_object($wpdb) && isset($wpdb->options) && method_exists($wpdb, 'prepare') && method_exists($wpdb, 'query')) {
+        $like = method_exists($wpdb, 'esc_like')
+            ? $wpdb->esc_like('ohc_import_snapshot_') . '%'
+            : 'ohc_import_snapshot_%';
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Uninstall cleanup of prefixed options.
+        $wpdb->query(
+            $wpdb->prepare(
+                "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
+                $like
+            )
+        );
+    }
+
+    // Retain previous uninstall behaviour for legacy 0.9.x options.
+    $oxy_html_converter_legacy_options = [
         'oxy_html_converter_class_mode',
         'oxy_html_converter_element_mapping_mode',
         'oxy_html_converter_heuristics',
@@ -37,14 +52,8 @@ $oxy_html_converter_delete_owned_data = static function (): void {
         'oxy_html_converter_cache_refresh_notice',
     ];
 
-    foreach ($oxy_html_converter_options as $oxy_html_converter_option) {
+    foreach ($oxy_html_converter_legacy_options as $oxy_html_converter_option) {
         delete_option($oxy_html_converter_option);
-    }
-
-    $oxy_html_converter_transients = [];
-
-    foreach ($oxy_html_converter_transients as $oxy_html_converter_transient) {
-        delete_transient($oxy_html_converter_transient);
     }
 };
 
