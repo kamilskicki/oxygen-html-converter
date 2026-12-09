@@ -207,7 +207,8 @@ final class NativeNodeMapper
             return $element;
         }
 
-        if ($this->mapper->isContainer($tag, $node)
+        if ($elementType === ElementTypes::CONTAINER
+            && $tag !== 'button'
             && !$this->mapper->shouldKeepInnerHtml($tag)
             && $this->mapper->shouldConvertToText($node)
         ) {
@@ -227,7 +228,9 @@ final class NativeNodeMapper
             }
             $element['children'] = $children;
 
-            if (empty($children) && trim($node->textContent) !== '' && $this->mapper->shouldConvertToText($node)) {
+            if ($elementType === ElementTypes::CONTAINER && $tag !== 'button'
+                && empty($children) && trim($node->textContent) !== '' && $this->mapper->shouldConvertToText($node)
+            ) {
                 $element['data']['type'] = ElementTypes::TEXT;
                 if (!isset($element['data']['properties']['content'])) {
                     $element['data']['properties']['content'] = [];
@@ -253,9 +256,7 @@ final class NativeNodeMapper
             return null;
         }
 
-        if ($this->safeMode) {
-            $text = $this->htmlCodeSanitizer->escapePlainText($text);
-        }
+        $text = $this->htmlCodeSanitizer->escapePlainText($text);
 
         $this->report->incrementElementCount();
 
@@ -608,7 +609,7 @@ final class NativeNodeMapper
     private function processId(DOMElement $node, array &$element): void
     {
         $id = $node->getAttribute('id');
-        if (!$id) {
+        if ($id === '') {
             return;
         }
 

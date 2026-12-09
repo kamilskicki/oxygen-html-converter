@@ -217,7 +217,7 @@ class ElementMapper
     {
         $text = $this->getTextContent($node);
 
-        if (empty(trim($text))) {
+        if (trim($text) === '') {
             return null;
         }
 
@@ -255,7 +255,8 @@ class ElementMapper
         $text = '';
         foreach ($node->childNodes as $child) {
             if ($child instanceof DOMText) {
-                $text .= $child->textContent;
+                // Text controls render HTML, so decoded entities must be escaped again.
+                $text .= $node->ownerDocument->saveHTML($child);
             } elseif ($child instanceof DOMElement) {
                 $tag = strtolower($child->tagName);
                 // Only include inline formatting elements
@@ -393,6 +394,11 @@ class ElementMapper
     private function buildRichTextProperties(DOMElement $node): array
     {
         $innerHTML = $this->getInnerHtml($node);
+        if (strtolower($node->tagName) === 'table') {
+            // RichText renders a div; table children require their own table wrapper.
+            // The source id/classes/styles are applied to the Oxygen node separately.
+            $innerHTML = '<table>' . $innerHTML . '</table>';
+        }
 
         return [
             'content' => [
@@ -408,7 +414,7 @@ class ElementMapper
      */
     private function buildLinkProperties(DOMElement $node): array
     {
-        $href = $node->getAttribute('href') ?: '#';
+        $href = $this->getLinkUrlForNode($node);
         $target = $node->getAttribute('target');
         $text = $this->getInnerHtml($node);
 
@@ -511,23 +517,26 @@ class ElementMapper
      */
     private function buildImageProperties(DOMElement $node): array
     {
-        $src = $node->getAttribute('src') ?: '';
-        $alt = $node->getAttribute('alt') ?: '';
+        $src = $node->getAttribute('src');
+        $alt = $node->getAttribute('alt');
 
         $properties = [
             'content' => [
                 'image' => [
                     'from' => 'url',
                     'url' => $src,
-                    'lazy_load' => true,
+                    'lazy_load' => strtolower($node->getAttribute('loading')) !== 'eager',
                 ],
             ],
         ];
 
-        if ($alt) {
+        if ($alt !== '') {
             $properties['content']['image']['alt'] = 'custom';
             $properties['content']['image']['alt_when_from_url'] = 'custom';
             $properties['content']['image']['custom_alt_when_from_url'] = $alt;
+        } elseif ($node->hasAttribute('alt')) {
+            $properties['content']['image']['alt'] = 'decorative';
+            $properties['content']['image']['alt_when_from_url'] = 'decorative';
         }
 
         return $properties;
@@ -717,7 +726,7 @@ class ElementMapper
     {
         $tag = strtolower($node->tagName);
         if ($tag === 'a') {
-            return $node->getAttribute('href') ?: '#';
+            return $node->hasAttribute('href') ? $node->getAttribute('href') : '#';
         }
 
         if ($tag === 'button') {

@@ -32,7 +32,7 @@ class GlobalStyleRepository
         $routing = is_array($payload['styleRouting'] ?? null) ? $payload['styleRouting'] : [];
         $globalCss = is_string($payload['globalCss'] ?? null)
             ? trim($payload['globalCss'])
-            : trim((string) ($routing['globalCss'] ?? ''));
+            : (is_string($routing['globalCss'] ?? null) ? trim($routing['globalCss']) : '');
         $routes = $this->routesForDestination($routing, 'global_styles');
 
         if ($globalCss === '') {
@@ -94,10 +94,7 @@ class GlobalStyleRepository
                 return $leftOrder <=> $rightOrder;
             }
 
-            $leftId = is_array($left) && is_scalar($left['id'] ?? null) ? (string) $left['id'] : '';
-            $rightId = is_array($right) && is_scalar($right['id'] ?? null) ? (string) $right['id'] : '';
-
-            return $leftId <=> $rightId;
+            return 0;
         });
         $css = [];
 

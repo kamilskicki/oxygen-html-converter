@@ -770,7 +770,9 @@ class DesignDocumentBuilder
             return strtoupper($value);
         }
 
-        return strtolower(preg_replace('/\s+/', '', $value) ?? $value);
+        $value = preg_replace('/\s+/', ' ', $value) ?? $value;
+
+        return strtolower(preg_replace('/\s*([(),\/])\s*/', '$1', $value) ?? $value);
     }
 
     /**

@@ -154,7 +154,9 @@ final class SiteConfigurationImporter
         $homepage = $this->normalizeHomepage($manifest['homepage'] ?? null);
 
         if ($homepage !== [] && $this->resolvePageReference($homepage['pageId'] ?? null, $pageIndex) < 1) {
-            $errors[] = 'Homepage target "' . (string) ($homepage['pageId'] ?? '') . '" could not be resolved.';
+            $reference = $homepage['pageId'] ?? '';
+            $description = is_scalar($reference) ? (string) $reference : (string) wp_json_encode($reference);
+            $errors[] = 'Homepage target "' . $description . '" could not be resolved.';
         }
 
         if ($homepage !== [] && $this->homepageHasPostsPageReference($homepage) && $this->homepagePostsPageId($homepage, $pageIndex) < 1) {
@@ -188,12 +190,22 @@ final class SiteConfigurationImporter
      */
     private function captureRollbackSnapshot(array $manifest): array
     {
-        $stores = [
-            $this->captureOptionStore('show_on_front'),
-            $this->captureOptionStore('page_on_front'),
-            $this->captureOptionStore('page_for_posts'),
-            $this->captureThemeModStore('nav_menu_locations'),
-        ];
+        $stores = [];
+        $homepage = $this->normalizeHomepage($manifest['homepage'] ?? null);
+        if ($homepage !== []) {
+            $stores[] = $this->captureOptionStore('show_on_front');
+            $stores[] = $this->captureOptionStore('page_on_front');
+            if ($this->homepageHasPostsPageReference($homepage)) {
+                $stores[] = $this->captureOptionStore('page_for_posts');
+            }
+        }
+
+        foreach ($this->menuRecords($manifest) as $menu) {
+            if ($this->recordString($menu, 'location', $this->recordString($menu, 'themeLocation', '')) !== '') {
+                $stores[] = $this->captureThemeModStore('nav_menu_locations');
+                break;
+            }
+        }
 
         foreach ($this->menuRecords($manifest) as $menu) {
             $existing = $this->findMenu($menu);
@@ -507,6 +519,7 @@ final class SiteConfigurationImporter
 
         foreach ($menus as $menu) {
             if (is_array($menu)) {
+                $menu['name'] = $this->menuName($menu, count($records));
                 $records[] = $menu;
             }
         }

@@ -10,6 +10,15 @@ use DOMXPath;
 
 class AssetNormalizationService
 {
+    // Skip standalone strings/comments before looking for actual CSS asset tokens.
+    private const CSS_URL_PATTERN = <<<'REGEX'
+~(?:/\*[\s\S]*?\*/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')(*SKIP)(*F)|(?<![\w-])url\(\s*(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\[\s\S]|[^)"'\\])*))\s*\)~i
+REGEX;
+
+    private const CSS_IMPORT_PATTERN = <<<'REGEX'
+~(?:/\*[\s\S]*?\*/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')(*SKIP)(*F)|@import\s+(?:url\(\s*)?(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|([^);\s]+))(?:\s*\))?[^;]*;~i
+REGEX;
+
     /**
      * @param list<mixed> $headAssets
      * @param array<string, mixed> $iconLibraries
@@ -125,7 +134,7 @@ class AssetNormalizationService
         }
 
         $css = (string) preg_replace_callback(
-            '/@import\s+(?:url\(\s*)?(?:"([^"]*)"|\'([^\']*)\'|([^);\s]+))(?:\s*\))?[^;]*;/i',
+            self::CSS_IMPORT_PATTERN,
             static function (array $matches) use ($rejected): string {
                 $url = trim(self::firstRegexCapture($matches), " \t\n\r\0\x0B\"'");
 
@@ -135,7 +144,7 @@ class AssetNormalizationService
         );
 
         return (string) preg_replace_callback(
-            '/url\(\s*(?:"([^"]*)"|\'([^\']*)\'|([^)]*))\s*\)/i',
+            self::CSS_URL_PATTERN,
             static function (array $matches) use ($rejected): string {
                 $url = self::firstRegexCapture($matches);
                 $url = trim($url, " \t\n\r\0\x0B\"'");
@@ -173,7 +182,7 @@ class AssetNormalizationService
         $seen = [];
         $matches = [];
 
-        preg_match_all('/url\(\s*(?:"([^"]*)"|\'([^\']*)\'|([^)]*))\s*\)/i', $css, $matches, PREG_SET_ORDER);
+        preg_match_all(self::CSS_URL_PATTERN, $css, $matches, PREG_SET_ORDER);
 
         foreach ($matches as $match) {
             $source = self::firstRegexCapture($match);
@@ -190,7 +199,7 @@ class AssetNormalizationService
         }
 
         $matches = [];
-        preg_match_all('/@import\s+(?:url\(\s*)?(?:"([^"]*)"|\'([^\']*)\'|([^);\s]+))(?:\s*\))?[^;]*;/i', $css, $matches, PREG_SET_ORDER);
+        preg_match_all(self::CSS_IMPORT_PATTERN, $css, $matches, PREG_SET_ORDER);
         foreach ($matches as $match) {
             $source = self::firstRegexCapture($match);
             $source = trim($source, " \t\n\r\0\x0B\"'");
@@ -352,7 +361,7 @@ class AssetNormalizationService
             return 'stable_reference';
         }
 
-        if (preg_match('/^https?:\/\//i', $source) === 1) {
+        if (preg_match('/^(?:https?:)?\/\//i', $source) === 1) {
             return 'manual_follow_up';
         }
 
@@ -376,7 +385,7 @@ class AssetNormalizationService
 
     private function licenseFor(string $type, string $source): string
     {
-        if ($type === 'icon' || $type === 'font' || preg_match('/^https?:\/\//i', $source) === 1) {
+        if ($type === 'icon' || $type === 'font' || preg_match('/^(?:https?:)?\/\//i', $source) === 1) {
             return 'Verify source license before redistribution or local caching.';
         }
 
@@ -418,7 +427,7 @@ class AssetNormalizationService
 
     private function isTemporaryExternalUrl(string $source): bool
     {
-        if (preg_match('/^https?:\/\//i', $source) !== 1) {
+        if (preg_match('/^(?:https?:)?\/\//i', $source) !== 1) {
             return false;
         }
 

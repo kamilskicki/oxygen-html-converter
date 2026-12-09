@@ -58,7 +58,9 @@ class JavaScriptTransformer
             $matchStart = $matches[0][1];
             $fullMatch = $matches[0][0];
 
-            if (!$this->isTopLevelNamedIifePosition($otherCode, $matchStart)) {
+            if (!$this->isTopLevelNamedIifePosition($otherCode, $matchStart)
+                || !$this->hasSimpleParameters($originalParams)
+            ) {
                 $offset = $matchStart + strlen($fullMatch);
                 continue;
             }
@@ -93,7 +95,10 @@ class JavaScriptTransformer
             $matchStart = $matches[0][1];
             $fullMatch = $matches[0][0];
 
-            if (!$this->isTopLevelStatementPosition($otherCode, $matchStart)) {
+            if (!$this->isTopLevelStatementPosition($otherCode, $matchStart)
+                || !$this->hasSimpleParameters($originalParams)
+                || preg_match('/[=,:]\s*$/', substr($otherCode, 0, $matchStart)) === 1
+            ) {
                 $offset = $matchStart + strlen($fullMatch);
                 continue;
             }
@@ -163,8 +168,8 @@ class JavaScriptTransformer
         }
 
         // Clean up other code (remove empty lines, trim)
-        $otherCode = preg_replace('/^\s*\(?\s*\)\s*(?:\(\s*\))?\s*;?\s*$/m', '', $otherCode);
-        $otherCode = preg_replace('/^\s*[\r\n]+/m', '', $otherCode);
+        $otherCode = preg_replace('/^\s*\(?\s*\)\s*(?:\(\s*\))?\s*;?\s*$/m', '', $otherCode) ?? $otherCode;
+        $otherCode = preg_replace('/^\s*[\r\n]+/m', '', $otherCode) ?? $otherCode;
         $otherCode = trim($otherCode);
 
         // Build final output:
@@ -212,6 +217,12 @@ class JavaScriptTransformer
      */
     private function findMatchingBrace(string $code, int $openBracePos)
     {
+        return $this->findMatchingDelimiter($code, $openBracePos, '{', '}');
+    }
+
+    /** @return int|false */
+    private function findMatchingDelimiter(string $code, int $openBracePos, string $open, string $close)
+    {
         $length = strlen($code);
         $depth = 1;
         $pos = $openBracePos + 1;
@@ -223,7 +234,11 @@ class JavaScriptTransformer
         while ($pos < $length && $depth > 0) {
             $char = $code[$pos];
             $nextChar = $pos + 1 < $length ? $code[$pos + 1] : '';
-            $prevChar = $pos > 0 ? $code[$pos - 1] : '';
+
+            if ($inString && $char === '\\') {
+                $pos += 2;
+                continue;
+            }
 
             // Handle comments
             if (!$inString && !$inComment) {
@@ -253,12 +268,12 @@ class JavaScriptTransformer
                 if (!$inString && ($char === '"' || $char === "'" || $char === '`')) {
                     $inString = true;
                     $stringChar = $char;
-                } elseif ($inString && $char === $stringChar && $prevChar !== '\\') {
+                } elseif ($inString && $char === $stringChar) {
                     $inString = false;
                 } elseif (!$inString) {
-                    if ($char === '{') {
+                    if ($char === $open) {
                         $depth++;
-                    } elseif ($char === '}') {
+                    } elseif ($char === $close) {
                         $depth--;
                     }
                 }
@@ -279,7 +294,7 @@ class JavaScriptTransformer
     {
         $depths = $this->getStructuralDepthsAtPosition($code, $position);
 
-        return $depths['brace'] === 0 && $depths['paren'] === 0 && $depths['bracket'] === 0;
+        return $depths['isCode'] && $depths['brace'] === 0 && $depths['paren'] === 0 && $depths['bracket'] === 0;
     }
 
     /**
@@ -289,7 +304,7 @@ class JavaScriptTransformer
     {
         $depths = $this->getStructuralDepthsAtPosition($code, $position);
 
-        return $depths['brace'] === 0 && $depths['bracket'] === 0 && $depths['paren'] === 0;
+        return $depths['isCode'] && $depths['brace'] === 0 && $depths['bracket'] === 0 && $depths['paren'] === 0;
     }
 
     /**
@@ -298,7 +313,7 @@ class JavaScriptTransformer
      * This is intentionally lightweight. We only need enough fidelity to distinguish
      * top-level declarations from nested helpers without pulling in a full JS parser.
      *
-     * @return array{brace:int, paren:int, bracket:int}
+     * @return array{brace:int, paren:int, bracket:int, isCode:bool}
      */
     private function getStructuralDepthsAtPosition(string $code, int $position): array
     {
@@ -314,7 +329,11 @@ class JavaScriptTransformer
         for ($pos = 0; $pos < $length; $pos++) {
             $char = $code[$pos];
             $nextChar = $pos + 1 < $length ? $code[$pos + 1] : '';
-            $prevChar = $pos > 0 ? $code[$pos - 1] : '';
+
+            if ($inString && $char === '\\') {
+                $pos++;
+                continue;
+            }
 
             if (!$inString && !$inComment) {
                 if ($char === '/' && $nextChar === '/') {
@@ -351,7 +370,7 @@ class JavaScriptTransformer
             }
 
             if ($inString) {
-                if ($char === $stringChar && $prevChar !== '\\') {
+                if ($char === $stringChar) {
                     $inString = false;
                 }
                 continue;
@@ -376,7 +395,13 @@ class JavaScriptTransformer
             'brace' => $braceDepth,
             'paren' => $parenDepth,
             'bracket' => $bracketDepth,
+            'isCode' => !$inString && !$inComment,
         ];
+    }
+
+    private function hasSimpleParameters(string $parameters): bool
+    {
+        return preg_match('/^\s*(?:[a-zA-Z_$][a-zA-Z0-9_$]*(?:\s*,\s*[a-zA-Z_$][a-zA-Z0-9_$]*)*\s*,?)?\s*$/', $parameters) === 1;
     }
 
     /**
@@ -389,28 +414,21 @@ class JavaScriptTransformer
     {
         $code = trim($code);
 
-        // Match: document.addEventListener('DOMContentLoaded', function() { ... });
-        if (preg_match('/^\s*document\.addEventListener\s*\(\s*[\'"]DOMContentLoaded[\'"]\s*,\s*function\s*\([^)]*\)\s*\{/', $code, $matches)) {
-            $bracePos = strpos($code, '{', strpos($code, 'function'));
-            if ($bracePos !== false) {
-                $endPos = $this->findMatchingBrace($code, $bracePos);
-                if ($endPos !== false) {
-                    // Extract the inner body
-                    $inner = substr($code, $bracePos + 1, $endPos - $bracePos - 1);
-                    return trim($inner);
-                }
+        $callback = '(?:function\s*\([^)]*\)|\([^)]*\)\s*=>|[a-zA-Z_$][\w$]*\s*=>)\s*\{';
+        $patterns = [
+            '/^document\.addEventListener\s*\(\s*[\'"]DOMContentLoaded[\'"]\s*,\s*' . $callback . '/' => '/^\s*\)\s*;?/',
+            '/^window\.onload\s*=\s*' . $callback . '/' => '/^[\t ]*;?/',
+        ];
+        foreach ($patterns as $pattern => $suffixPattern) {
+            if (preg_match($pattern, $code, $matches) !== 1) {
+                continue;
             }
-        }
-
-        // Match: window.onload = function() { ... };
-        if (preg_match('/^\s*window\.onload\s*=\s*function\s*\([^)]*\)\s*\{/', $code, $matches)) {
-            $bracePos = strpos($code, '{', strpos($code, 'function'));
-            if ($bracePos !== false) {
-                $endPos = $this->findMatchingBrace($code, $bracePos);
-                if ($endPos !== false) {
-                    $inner = substr($code, $bracePos + 1, $endPos - $bracePos - 1);
-                    return trim($inner);
-                }
+            $bracePos = strlen($matches[0]) - 1;
+            $endPos = $this->findMatchingBrace($code, $bracePos);
+            if ($endPos !== false && preg_match($suffixPattern, substr($code, $endPos + 1), $suffix) === 1) {
+                $inner = trim(substr($code, $bracePos + 1, $endPos - $bracePos - 1));
+                $after = trim(substr($code, $endPos + 1 + strlen($suffix[0])));
+                return trim($inner . "\n" . $after);
             }
         }
 
@@ -456,10 +474,8 @@ class JavaScriptTransformer
             $js = $this->removeEventListenerBlockForId($js, $id);
         }
 
-        // Remove querySelectorAll(...).forEach addEventListener blocks for mobile-link etc.
-        if (!empty($removeToggleIds)) {
-            $js = $this->removeForEachEventListenerBlocks($js);
-        }
+        // ID-based conversions provide no evidence that selector/forEach
+        // listeners were converted too. Leave those independent listeners alone.
 
         // Remove variable declarations for removed element IDs
         foreach ($removeToggleIds as $id) {
@@ -467,7 +483,7 @@ class JavaScriptTransformer
         }
 
         // Clean up excessive blank lines
-        $js = preg_replace('/\n{3,}/', "\n\n", $js);
+        $js = preg_replace('/\n{3,}/', "\n\n", $js) ?? $js;
 
         return trim($js);
     }
@@ -477,28 +493,39 @@ class JavaScriptTransformer
      */
     private function removeIntersectionObserverBlock(string $js): string
     {
-        // Remove the observerOptions const
-        $js = preg_replace(
-            '/\s*(?:const|let|var)\s+observerOptions\s*=\s*\{[^}]*\};\s*/s',
-            "\n",
-            $js
-        );
+        $withoutObserver = $this->removeDelimitedStatements($js,
+            '/\b(?:const|let|var)\s+observer\s*=\s*new\s+IntersectionObserver\s*\(/', '(', ')');
+        if ($withoutObserver === $js) {
+            return $js;
+        }
+        $js = $this->removeDelimitedStatements($withoutObserver,
+            '/\b(?:const|let|var)\s+observerOptions\s*=\s*\{/', '{', '}');
+        return $this->removeDelimitedStatements($js,
+            '/\bdocument\.querySelectorAll\s*\(\s*[\'"]\.animate-on-scroll[\'"]\s*\)\.forEach\s*\(/', '(', ')');
+    }
 
-        // Remove: const observer = new IntersectionObserver(...);
-        // This is a multi-level block, use regex for the common pattern
-        $js = preg_replace(
-            '/\s*(?:const|let|var)\s+observer\s*=\s*new\s+IntersectionObserver\s*\([^;]*;\s*/s',
-            "\n",
-            $js
-        );
-
-        // Remove: document.querySelectorAll('.animate-on-scroll').forEach(el => { observer.observe(el); });
-        $js = preg_replace(
-            '/\s*document\.querySelectorAll\s*\(\s*[\'"]\.animate-on-scroll[\'"]\s*\)\.forEach\s*\([^;]*;\s*/s',
-            "\n",
-            $js
-        );
-
+    /** Remove complete statements, skipping delimiters in strings and comments. */
+    private function removeDelimitedStatements(string $js, string $pattern, string $open, string $close): string
+    {
+        $offset = 0;
+        while (preg_match($pattern, $js, $match, PREG_OFFSET_CAPTURE, $offset) === 1) {
+            $start = $match[0][1];
+            $openPos = $start + strlen($match[0][0]) - 1;
+            if (!$this->getStructuralDepthsAtPosition($js, $start)['isCode']) {
+                $offset = $openPos + 1;
+                continue;
+            }
+            $end = $this->findMatchingDelimiter($js, $openPos, $open, $close);
+            if ($end === false) {
+                break;
+            }
+            $end++;
+            if (preg_match('/^[\t ]*;/', substr($js, $end), $suffix) === 1) {
+                $end += strlen($suffix[0]);
+            }
+            $js = substr($js, 0, $start) . substr($js, $end);
+            $offset = $start;
+        }
         return $js;
     }
 
@@ -508,34 +535,8 @@ class JavaScriptTransformer
     private function removeSmoothScrollBlock(string $js): string
     {
         // Remove: document.querySelectorAll('a[href^="#"]').forEach(anchor => { ... });
-        $pattern = '/document\.querySelectorAll\s*\(\s*[\'"]a\[href\^=[\'"]?#[\'"]?\][\'"]\s*\)\.forEach/';
-        if (preg_match($pattern, $js, $m, PREG_OFFSET_CAPTURE)) {
-            $startPos = $m[0][1];
-
-            // Find the start of the full statement (may have preceding whitespace/comment)
-            $lineStart = strrpos(substr($js, 0, $startPos), "\n");
-            $lineStart = $lineStart !== false ? $lineStart : 0;
-
-            // Find the forEach callback block and its closing
-            $remaining = substr($js, $startPos);
-            // Find the outermost opening brace of the forEach callback
-            $bracePos = strpos($remaining, '{');
-            if ($bracePos !== false) {
-                $absoluteBracePos = $startPos + $bracePos;
-                $endPos = $this->findMatchingBrace($js, $absoluteBracePos);
-                if ($endPos !== false) {
-                    // Skip past closing ); of forEach
-                    $afterBlock = substr($js, $endPos + 1, 10);
-                    $extraChars = 0;
-                    if (preg_match('/^\s*\)\s*;?/', $afterBlock, $am)) {
-                        $extraChars = strlen($am[0]);
-                    }
-                    $js = substr($js, 0, $lineStart) . substr($js, $endPos + 1 + $extraChars);
-                }
-            }
-        }
-
-        return $js;
+        $pattern = '/\bdocument\.querySelectorAll\s*\(\s*[\'"]a\[href\^=[\'"]?#[\'"]?\][\'"]\s*\)\.forEach\s*\(/';
+        return $this->removeDelimitedStatements($js, $pattern, '(', ')');
     }
 
     /**
@@ -553,32 +554,8 @@ class JavaScriptTransformer
             return $js;
         }
 
-        // Remove: varName.addEventListener('event', ... { ... });
-        $pattern = '/' . preg_quote($varName, '/') . '\.addEventListener\s*\(\s*[\'"](\w+)[\'"]\s*,\s*(?:function\s*\([^)]*\)|[^)]*=>)\s*\{/';
-        while (preg_match($pattern, $js, $m, PREG_OFFSET_CAPTURE)) {
-            $matchStart = $m[0][1];
-            $bracePos = $matchStart + strlen($m[0][0]) - 1;
-            $endPos = $this->findMatchingBrace($js, $bracePos);
-
-            if ($endPos !== false) {
-                // Skip past closing ); of addEventListener
-                $afterBlock = substr($js, $endPos + 1, 10);
-                $extraChars = 0;
-                if (preg_match('/^\s*\)\s*;?/', $afterBlock, $am)) {
-                    $extraChars = strlen($am[0]);
-                }
-
-                // Find start of line
-                $lineStart = strrpos(substr($js, 0, $matchStart), "\n");
-                $lineStart = $lineStart !== false ? $lineStart : $matchStart;
-
-                $js = substr($js, 0, $lineStart) . substr($js, $endPos + 1 + $extraChars);
-            } else {
-                break; // Avoid infinite loop
-            }
-        }
-
-        return $js;
+        $pattern = '/(?<![\w$.])' . preg_quote($varName, '/') . '\.addEventListener\s*\(/';
+        return $this->removeDelimitedStatements($js, $pattern, '(', ')');
     }
 
     /**
@@ -632,7 +609,7 @@ class JavaScriptTransformer
                     '/\s*(?:const|let|var)\s+' . preg_quote($varName, '/') . '\s*=\s*document\.getElementById\s*\(\s*[\'"]' . preg_quote($elementId, '/') . '[\'"]\s*\)\s*;?\s*/',
                     "\n",
                     $js
-                );
+                ) ?? $js;
             }
         }
 

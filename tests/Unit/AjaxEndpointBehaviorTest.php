@@ -316,7 +316,8 @@ class AjaxEndpointBehaviorTest extends TestCase
         $this->assertTrue($response['success']);
         $this->assertSame(1, $response['data']['saved']);
         $this->assertSame(2, $response['data']['total']);
-        $this->assertSame(['Marketing Imports', 'Imported HTML'], $response['data']['collections']);
+        // Imports append new collections without moving the user's existing collections.
+        $this->assertSame(['Imported HTML', 'Marketing Imports'], $response['data']['collections']);
 
         $selectors = json_decode($GLOBALS['__wp_options']['oxygen_oxy_selectors_json_string'], true);
         $this->assertIsArray($selectors);
@@ -324,7 +325,7 @@ class AjaxEndpointBehaviorTest extends TestCase
         $this->assertSame(['selector-1', 'selector-2'], array_column($selectors, 'id'));
 
         $collections = json_decode($GLOBALS['__wp_options']['oxygen_oxy_selectors_collections_json_string'], true);
-        $this->assertSame(['Marketing Imports', 'Imported HTML'], $collections);
+        $this->assertSame(['Imported HTML', 'Marketing Imports'], $collections);
 
         $breakdanceClasses = json_decode($GLOBALS['__wp_options']['oxygen_breakdance_classes_json_string'], true);
         $this->assertIsArray($breakdanceClasses);

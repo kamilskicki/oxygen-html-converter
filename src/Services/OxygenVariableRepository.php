@@ -288,6 +288,8 @@ class OxygenVariableRepository
             if ($name !== '' && isset($indexByName[$name])) {
                 $index = $indexByName[$name];
                 $existingId = is_string($merged[$index]['id'] ?? null) ? (string) $merged[$index]['id'] : '';
+                // Existing selector references already point at this ID.
+                $variable['id'] = $existingId;
 
                 if (str_starts_with($existingId, self::ID_PREFIX) && $this->variablesDiffer($merged[$index], $variable)) {
                     $merged[$index] = array_merge($merged[$index], $variable);
@@ -590,7 +592,7 @@ class OxygenVariableRepository
             return '';
         }
 
-        return strtolower(trim(ltrim((string) $name, '-')));
+        return trim(ltrim((string) $name, '-'));
     }
 
     private function labelForToken(string $name): string
@@ -687,7 +689,8 @@ class OxygenVariableRepository
         }
 
         if (preg_match('/^(?:rgba?|hsla?)\([^)]+\)$/i', $value) === 1) {
-            return strtolower(preg_replace('/\s+/', '', $value) ?? $value);
+            $value = preg_replace('/\s+/', ' ', $value) ?? $value;
+            return strtolower(preg_replace('/\s*,\s*/', ',', $value) ?? $value);
         }
 
         if (preg_match('/^(?:linear|radial|conic)-gradient\(.+\)$/i', $value) === 1) {
@@ -758,23 +761,23 @@ class OxygenVariableRepository
      */
     private function normalizeUnitValue(string $value): ?array
     {
-        $value = trim(strtolower($value));
+        $value = trim($value);
 
         if ($value === '') {
             return null;
         }
 
-        if (preg_match('/^(-?\d+(?:\.\d+)?)(px|rem|em|vw|vh|%|ch|fr)$/', $value, $matches) === 1) {
+        if (preg_match('/^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(px|rem|em|vw|vh|%|ch|fr)$/i', $value, $matches) === 1) {
             $number = str_contains($matches[1], '.') ? (float) $matches[1] : (int) $matches[1];
 
             return [
                 'number' => $number,
-                'unit' => $matches[2],
-                'style' => $value,
+                'unit' => strtolower($matches[2]),
+                'style' => strtolower($value),
             ];
         }
 
-        if (preg_match('/^(?:clamp|calc|min|max|var)\(.+\)$/', $value) === 1) {
+        if (preg_match('/^(?:clamp|calc|min|max|var)\(.+\)$/i', $value) === 1) {
             return [
                 'number' => $value,
                 'unit' => 'custom',

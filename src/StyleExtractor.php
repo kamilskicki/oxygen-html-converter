@@ -129,7 +129,7 @@ class StyleExtractor
 
         // Get class attribute for reference (stored but not converted)
         $classAttr = $node->getAttribute('class');
-        if ($classAttr) {
+        if ($classAttr !== '') {
             $styles['_original_classes'] = $classAttr;
         }
 
@@ -737,7 +737,7 @@ class StyleExtractor
     public function getOriginalClasses(array $styles): array
     {
         if (isset($styles['_original_classes'])) {
-            return array_filter(array_map('trim', explode(' ', $styles['_original_classes'])));
+            return preg_split('/\s+/', trim($styles['_original_classes']), -1, PREG_SPLIT_NO_EMPTY) ?: [];
         }
         return [];
     }

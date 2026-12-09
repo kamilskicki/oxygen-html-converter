@@ -42,7 +42,7 @@ class IconDetector
         }
 
         // Check for Font Awesome
-        $faElements = $xpath->query('//*[contains(@class, "fa-") or contains(@class, "fas ") or contains(@class, "far ") or contains(@class, "fab ")]');
+        $faElements = $xpath->query('//*[contains(concat(" ", normalize-space(@class)), " fa-") or contains(concat(" ", normalize-space(@class), " "), " fas ") or contains(concat(" ", normalize-space(@class), " "), " far ") or contains(concat(" ", normalize-space(@class), " "), " fab ")]');
         if ($faElements->length > 0) {
             $detectedIconLibraries['fontawesome'] = [
                 'name' => 'Font Awesome',
@@ -55,7 +55,7 @@ class IconDetector
         }
 
         // Check for Bootstrap Icons
-        $biElements = $xpath->query('//*[contains(@class, "bi-")]');
+        $biElements = $xpath->query('//*[contains(concat(" ", normalize-space(@class)), " bi-")]');
         if ($biElements->length > 0) {
             $detectedIconLibraries['bootstrap-icons'] = [
                 'name' => 'Bootstrap Icons',
@@ -68,7 +68,7 @@ class IconDetector
         }
 
         // Check for Material Icons
-        $materialElements = $xpath->query('//*[contains(@class, "material-icons")]');
+        $materialElements = $xpath->query('//*[contains(concat(" ", normalize-space(@class), " "), " material-icons ") or contains(concat(" ", normalize-space(@class)), " material-icons-")]');
         if ($materialElements->length > 0) {
             $detectedIconLibraries['material-icons'] = [
                 'name' => 'Material Icons',

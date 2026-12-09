@@ -104,7 +104,7 @@ final class HtmlNormalizer
             }
 
             $wrapper = $children[0];
-            if (!$this->isGeneratedRootWrapper($wrapper)) {
+            if (!$this->isGeneratedRootWrapper($wrapper) || trim($wrapper->getAttribute('style')) !== '') {
                 return;
             }
 

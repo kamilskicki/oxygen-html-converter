@@ -69,8 +69,7 @@ class WindPressCacheResetService
             call_user_func([$utilsCacheClass, 'flush_cache_plugin']);
             $result['objectCacheFlushed'] = true;
         } elseif (function_exists('wp_cache_flush')) {
-            wp_cache_flush();
-            $result['objectCacheFlushed'] = true;
+            $result['objectCacheFlushed'] = (bool) wp_cache_flush();
         }
 
         if (function_exists('wp_cache_delete')) {

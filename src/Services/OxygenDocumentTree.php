@@ -16,6 +16,18 @@ class OxygenDocumentTree
 
         if (isset($documentTree['root']) && is_array($documentTree['root'])) {
             $documentTree['root'] = $this->normalizeNode($documentTree['root']);
+            $rootType = $documentTree['root']['data']['type'] ?? null;
+            if (is_string($rootType) && $rootType !== '' && $rootType !== 'root'
+                && is_int($documentTree['root']['id'] ?? null) && $documentTree['root']['id'] >= 0
+            ) {
+                // Oxygen renders root.children, never the document root itself.
+                $element = $documentTree['root'];
+                $documentTree['root'] = [
+                    'id' => $this->containsNodeId($element, 0) ? $this->calculateNextNodeId($element) : 0,
+                    'data' => ['type' => 'root', 'properties' => []],
+                    'children' => [$element],
+                ];
+            }
         }
 
         $minimumNextNodeId = $this->calculateNextNodeId($documentTree['root'] ?? []);
@@ -87,6 +99,22 @@ class OxygenDocumentTree
         }
 
         return $maxId;
+    }
+
+    /** @param array<string, mixed> $node */
+    private function containsNodeId(array $node, int $id): bool
+    {
+        if (($node['id'] ?? null) === $id) {
+            return true;
+        }
+
+        foreach (is_array($node['children'] ?? null) ? $node['children'] : [] as $child) {
+            if (is_array($child) && $this->containsNodeId($child, $id)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

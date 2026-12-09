@@ -39,7 +39,7 @@
       return false;
     }
 
-    if (activeElement.getAttribute("contenteditable") === "true") {
+    if (activeElement.isContentEditable || activeElement.getAttribute("contenteditable") === "true") {
       return false;
     }
 

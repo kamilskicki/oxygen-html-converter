@@ -270,7 +270,7 @@ class HeuristicsService
         $tag = strtolower($node->tagName);
         $classes = $node->getAttribute('class');
 
-        if ($tag === 'span' && strpos($classes, 'rounded-full') !== false) {
+        if ($tag === 'span' && in_array('rounded-full', preg_split('/\s+/', trim($classes)) ?: [], true)) {
             $element['data']['properties']['design'] = $element['data']['properties']['design'] ?? [];
             $element['data']['properties']['design']['layout'] = $element['data']['properties']['design']['layout'] ?? [];
             $layout = &$element['data']['properties']['design']['layout'];

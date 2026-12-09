@@ -158,7 +158,10 @@ class OxygenTokenBindingService
     private function bindElementTree(array &$element, array $references, array &$usage): void
     {
         $elementId = (string) ($element['id'] ?? 'unknown');
-        $properties = &$element['data']['properties'];
+        $properties = [];
+        if (is_array($element['data']['properties'] ?? null)) {
+            $properties = &$element['data']['properties'];
+        }
 
         if (is_array($properties['design'] ?? null)) {
             $this->bindPropertyMap(
@@ -298,7 +301,7 @@ class OxygenTokenBindingService
                 }
             }
         }
-        foreach ($node['children'] ?? [] as $child) {
+        foreach (is_array($node['children'] ?? null) ? $node['children'] : [] as $child) {
             if (is_array($child) && $this->treeContainsReference($child, $reference)) {
                 return true;
             }
@@ -403,7 +406,7 @@ class OxygenTokenBindingService
     private function cssTextContainsImageReference(string $css, array $reference): bool
     {
         foreach ($this->rawReplacementValues($reference) as $rawValue) {
-            $pattern = '/url\(\s*([\'"]?)' . preg_quote($rawValue, '/') . '\1\s*\)/i';
+            $pattern = '/(?i:url)\(\s*([\'"]?)' . preg_quote($rawValue, '/') . '\1\s*\)/';
             if (preg_match($pattern, $css) === 1) {
                 return true;
             }
@@ -624,12 +627,15 @@ class OxygenTokenBindingService
                 continue;
             }
 
+            $caseSensitive = ($reference['group'] ?? '') === 'images';
+            $referenceCandidates = $caseSensitive ? $this->candidateValues($value, true) : $candidates;
+
             if (($reference['group'] ?? '') === 'fonts' && is_scalar($value) && $this->fontValueContainsReference((string) $value, $reference)) {
                 return $reference;
             }
 
             foreach ($this->referenceValues($reference) as $referenceValue) {
-                if (isset($candidates[$this->valueKey($referenceValue)])) {
+                if (isset($referenceCandidates[$this->valueKey($referenceValue, $caseSensitive)])) {
                     return $reference;
                 }
             }
@@ -787,7 +793,7 @@ class OxygenTokenBindingService
      * @param mixed $value
      * @return array<string, true>
      */
-    private function candidateValues($value): array
+    private function candidateValues($value, bool $caseSensitive = false): array
     {
         if (is_int($value) || is_float($value)) {
             return [$this->valueKey((string) $value) => true];
@@ -816,7 +822,7 @@ class OxygenTokenBindingService
         foreach ($values as $candidate) {
             $candidate = trim($candidate);
             if ($candidate !== '') {
-                $keys[$this->valueKey($candidate)] = true;
+                $keys[$this->valueKey($candidate, $caseSensitive)] = true;
             }
         }
 
@@ -939,7 +945,7 @@ class OxygenTokenBindingService
         $changed = false;
 
         foreach ($this->rawReplacementValues($reference) as $rawValue) {
-            $pattern = '/url\(\s*([\'"]?)' . preg_quote($rawValue, '/') . '\1\s*\)/i';
+            $pattern = '/(?i:url)\(\s*([\'"]?)' . preg_quote($rawValue, '/') . '\1\s*\)/';
             $next = preg_replace($pattern, $replacement, $updated);
             if (is_string($next) && $next !== $updated) {
                 $updated = $next;
@@ -1012,6 +1018,9 @@ class OxygenTokenBindingService
 
         foreach ($this->rawReplacementValues($reference) as $rawValue) {
             $quotedValue = preg_quote($rawValue, '/');
+            if (preg_match('/\bvar\s*\(/i', $rawValue) === 1) {
+                $quotedValue = '(?-i:' . $quotedValue . ')';
+            }
             if (($reference['group'] ?? '') === 'colors' && preg_match('/^(?:rgb|hsl)a?\(/i', $rawValue) === 1) {
                 $quotedValue = preg_replace('/\s*,\s*/', '\\s*,\\s*', $quotedValue) ?? $quotedValue;
             }
@@ -1031,6 +1040,11 @@ class OxygenTokenBindingService
      */
     private function fontValueContainsReference(string $value, array $reference): bool
     {
+        // A fallback font does not determine the value of the outer variable.
+        if (preg_match('/\bvar\s*\(/i', $value) === 1) {
+            return false;
+        }
+
         foreach ($this->rawReplacementValues($reference) as $rawValue) {
             $pattern = '/(?<![A-Za-z0-9_-])(["\']?)' . preg_quote($rawValue, '/') . '\1(?![A-Za-z0-9_-])/i';
             if (preg_match($pattern, $value) === 1) {
@@ -1078,9 +1092,10 @@ class OxygenTokenBindingService
         return $variants;
     }
 
-    private function valueKey(string $value): string
+    private function valueKey(string $value, bool $caseSensitive = false): string
     {
-        return strtolower(trim($value, " \t\n\r\0\x0B\"'"));
+        $value = trim($value, " \t\n\r\0\x0B\"'");
+        return $caseSensitive || preg_match('/\bvar\s*\(/i', $value) === 1 ? $value : strtolower($value);
     }
 
     /**
@@ -1097,7 +1112,7 @@ class OxygenTokenBindingService
 
     private function extractCssUrl(string $value): ?string
     {
-        if (preg_match('/url\(\s*(["\']?)(.*?)\1\s*\)/i', trim($value), $matches) !== 1) {
+        if (preg_match('/^url\(\s*(["\']?)(.*?)\1\s*\)$/i', trim($value), $matches) !== 1) {
             return null;
         }
 

@@ -127,7 +127,9 @@ class OxygenGlobalSettingsRepository
             'changed' => $merged !== $current,
             'changes' => $changes,
             'sections' => array_values(array_unique($sections)),
-            'paletteColors' => count($merged['settings']['colors']['palette']['colors'] ?? []),
+            'paletteColors' => is_array($merged['settings']['colors']['palette']['colors'] ?? null)
+                ? count($merged['settings']['colors']['palette']['colors'])
+                : 0,
         ];
     }
 
@@ -152,6 +154,10 @@ class OxygenGlobalSettingsRepository
      */
     private function mergeColorsSection(array $current, array $incoming, bool $overwrite): array
     {
+        if (array_key_exists('palette', $incoming) && !is_array($incoming['palette'])) {
+            unset($incoming['palette']);
+        }
+
         $incomingPaletteColors = $incoming['palette']['colors'] ?? null;
         $incomingPaletteGradients = $incoming['palette']['gradients'] ?? null;
         unset($incoming['palette']['colors']);
@@ -189,12 +195,11 @@ class OxygenGlobalSettingsRepository
                 continue;
             }
 
-            $name = $this->normalizePaletteColorName((string) ($color['cssVariableName'] ?? ''));
+            $name = is_string($color['cssVariableName'] ?? null) ? $color['cssVariableName'] : '';
             if ($name === '') {
                 continue;
             }
 
-            $color['cssVariableName'] = $name;
             $indexByName[$name] = count($colors);
             $colors[] = $color;
         }
@@ -204,7 +209,9 @@ class OxygenGlobalSettingsRepository
                 continue;
             }
 
-            $name = $this->normalizePaletteColorName((string) ($color['cssVariableName'] ?? ''));
+            $name = is_string($color['cssVariableName'] ?? null)
+                ? $this->normalizePaletteColorName($color['cssVariableName'])
+                : '';
             $value = is_scalar($color['value'] ?? null) ? trim((string) $color['value']) : '';
 
             if ($name === '' || $value === '') {
@@ -245,12 +252,11 @@ class OxygenGlobalSettingsRepository
                 continue;
             }
 
-            $name = $this->normalizePaletteColorName((string) ($gradient['cssVariableName'] ?? ''));
+            $name = is_string($gradient['cssVariableName'] ?? null) ? $gradient['cssVariableName'] : '';
             if ($name === '') {
                 continue;
             }
 
-            $gradient['cssVariableName'] = $name;
             $indexByName[$name] = count($gradients);
             $gradients[] = $gradient;
         }
@@ -260,7 +266,9 @@ class OxygenGlobalSettingsRepository
                 continue;
             }
 
-            $name = $this->normalizePaletteColorName((string) ($gradient['cssVariableName'] ?? ''));
+            $name = is_string($gradient['cssVariableName'] ?? null)
+                ? $this->normalizePaletteColorName($gradient['cssVariableName'])
+                : '';
             $value = is_array($gradient['value'] ?? null) ? $gradient['value'] : null;
             $svgValue = is_array($value) && is_string($value['svgValue'] ?? null) ? trim((string) $value['svgValue']) : '';
 
@@ -439,11 +447,10 @@ class OxygenGlobalSettingsRepository
 
     private function normalizePaletteColorName(string $name): string
     {
-        $name = strtolower(trim($name));
-        $name = ltrim($name, '-');
-        $name = preg_replace('/[^a-z0-9]+/', '-', $name) ?? '';
+        $name = trim($name);
+        $name = str_starts_with($name, '--') ? substr($name, 2) : $name;
 
-        return trim($name, '-');
+        return preg_replace('/[^a-zA-Z0-9_\x80-\xff-]+/', '-', $name) ?? '';
     }
 
     /**
@@ -506,13 +513,13 @@ class OxygenGlobalSettingsRepository
         if (is_array($item)) {
             foreach (['name', 'cssVariableName', 'id'] as $field) {
                 if (is_scalar($item[$field] ?? null) && trim((string) $item[$field]) !== '') {
-                    return $field . ':' . strtolower(trim((string) $item[$field]));
+                    return $field . ':' . trim((string) $item[$field]);
                 }
             }
 
             $preset = $item['preset'] ?? null;
             if (is_array($preset) && is_scalar($preset['id'] ?? null) && trim((string) $preset['id']) !== '') {
-                return 'preset:' . strtolower(trim((string) $preset['id']));
+                return 'preset:' . trim((string) $preset['id']);
             }
 
 

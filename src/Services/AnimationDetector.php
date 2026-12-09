@@ -63,16 +63,39 @@ class AnimationDetector
         // Strategy A: scroll-reveal class pattern
         $result = $this->detectScrollReveal($classes);
         if ($result) {
-            return $result;
+            return $this->toEntranceSettings($result);
         }
 
         // Strategy B: @keyframes fadeInUp pattern (hero elements)
         $result = $this->detectKeyframeAnimation($classes);
         if ($result) {
-            return $result;
+            return $this->toEntranceSettings($result);
         }
 
         return null;
+    }
+
+    /** Convert detection metadata to Oxygen's entrance control/runtime schema. */
+    private function toEntranceSettings(array $animation): array
+    {
+        $measurement = static fn (int $number, string $unit): array => [
+            'number' => $number, 'unit' => $unit, 'style' => $number . $unit,
+        ];
+        $easings = [
+            'ease' => 'power1.out', 'ease-in' => 'power1.in',
+            'ease-out' => 'power1.out', 'ease-in-out' => 'power1.inOut', 'linear' => 'linear',
+        ];
+
+        return [
+            'animation_type' => $animation['type'],
+            'duration' => $measurement($animation['duration'], 'ms'),
+            'delay' => $measurement($animation['delay'], 'ms'),
+            'advanced' => [
+                'distance' => $measurement($animation['distance'], 'px'),
+                'ease' => $easings[$animation['easing']] ?? 'power1.out',
+                'once' => $animation['once'],
+            ],
+        ];
     }
 
     /**
@@ -116,17 +139,17 @@ class AnimationDetector
             '/\/\*\s*Override:\s*JS-dependent scroll-reveal.*?\*\/\s*[^{]+\{[^}]+\}\s*/s',
             '',
             $css
-        );
+        ) ?? $css;
 
         // Remove each consumed selector's rule block
         foreach ($this->consumedCssSelectors as $selector) {
             $escaped = preg_quote($selector, '/');
             // Match: selector { ... }  (handling multiline)
             $css = preg_replace(
-                '/\s*' . $escaped . '\s*\{[^}]*\}\s*/s',
-                "\n",
+                '/(^|[{}])(\s*(?:\/\*.*?\*\/\s*)*)' . $escaped . '\s*\{[^{}]*\}\s*/s',
+                '$1$2' . "\n",
                 $css
-            );
+            ) ?? $css;
         }
 
         // Remove @keyframes fadeInUp if all hero classes were consumed
@@ -137,11 +160,11 @@ class AnimationDetector
                 '/@keyframes\s+fadeInUp\s*\{[^}]*\{[^}]*\}[^}]*\{[^}]*\}\s*\}\s*/s',
                 '',
                 $css
-            );
+            ) ?? $css;
         }
 
         // Clean up excessive blank lines
-        $css = preg_replace('/\n{3,}/', "\n\n", $css);
+        $css = preg_replace('/\n{3,}/', "\n\n", $css) ?? $css;
 
         return trim($css) . "\n";
     }
@@ -255,7 +278,7 @@ class AnimationDetector
         $transitionDelay = $declarations['transition-delay'] ?? null;
         if (is_string($transitionDelay)) {
             $parsed = $this->parseTransitionDuration($transitionDelay);
-            if ($parsed > 0) {
+            if (preg_match('/^\s*0*(?:\.0+)?(?:ms|s)\s*$/', $transitionDelay) === 1 || $parsed > 0) {
                 return $parsed;
             }
         }
@@ -286,21 +309,19 @@ class AnimationDetector
 
             // Parse animation shorthand: fadeInUp 0.8s ease forwards
             $duration = 800; // default ms
-            if (preg_match('/([\d.]+)s/', $declarations['animation'], $m)) {
-                $duration = (int) round((float) $m[1] * 1000);
+            if (preg_match('/([\d.]+)(ms|s)\b/', $declarations['animation'], $m)) {
+                $duration = $this->parseTransitionDuration($m[0]);
             }
 
             $easing = 'ease';
-            if (preg_match('/\b(ease|ease-in|ease-out|ease-in-out|linear)\b/', $declarations['animation'], $m)) {
+            if (preg_match('/\b(ease-in-out|ease-in|ease-out|ease|linear)\b/', $declarations['animation'], $m)) {
                 $easing = $m[1];
             }
 
             // Parse animation-delay
             $delay = 0;
             if (isset($declarations['animation-delay'])) {
-                if (preg_match('/([\d.]+)s/', $declarations['animation-delay'], $m)) {
-                    $delay = (int) round((float) $m[1] * 1000);
-                }
+                $delay = $this->parseTransitionDuration($declarations['animation-delay']);
             }
 
             // Distance from @keyframes fadeInUp: translateY(40px)
@@ -380,7 +401,7 @@ class AnimationDetector
      */
     private function parseTransitionEasing(string $transition): ?string
     {
-        if (preg_match('/\b(ease|ease-in|ease-out|ease-in-out|linear)\b/', $transition, $m)) {
+        if (preg_match('/\b(ease-in-out|ease-in|ease-out|ease|linear)\b/', $transition, $m)) {
             return $m[1];
         }
         return null;

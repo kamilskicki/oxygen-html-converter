@@ -241,7 +241,8 @@ class BrandLibraryRepository
         }
 
         $before = $library['globalSettings'] ?? [];
-        $library['globalSettings'] = $this->mergeRecursive(is_array($before) ? $before : [], $incoming);
+        $library['globalSettings'] = (new OxygenGlobalSettingsRepository())
+            ->mergeGlobalSettings(is_array($before) ? $before : [], $incoming, true)['settings'];
 
         return $library['globalSettings'] === $before ? 0 : 1;
     }

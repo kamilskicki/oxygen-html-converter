@@ -349,9 +349,11 @@ final class NativeCssMaterializer
         $withoutWhere = preg_replace('/:where\([^)]*\)/i', '', $selector);
         $selector = is_string($withoutWhere) ? $withoutWhere : $selector;
 
+        $attributePattern = '/\[(?:[^\]"\'\\\\]|\\\\.|"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\')*\]/';
+        $attributeCount = preg_match_all($attributePattern, $selector);
+        $selector = preg_replace($attributePattern, '', $selector) ?? $selector;
         $idCount = preg_match_all('/#[A-Za-z_][A-Za-z0-9_-]*/', $selector);
         $classCount = preg_match_all('/\.[A-Za-z_][A-Za-z0-9_-]*/', $selector);
-        $attributeCount = preg_match_all('/\[[^\]]+\]/', $selector);
         $pseudoClassCount = preg_match_all('/:(?!:)[A-Za-z_-][A-Za-z0-9_-]*/', $selector);
         $pseudoElementCount = preg_match_all('/::[A-Za-z_-][A-Za-z0-9_-]*/', $selector);
 
@@ -441,7 +443,8 @@ final class NativeCssMaterializer
             ?string $mediaContext = null
         ) use (&$callback, $fullyConsumed, $partiallyConsumed): ?string {
             if ($this->cssBlockContainsNestedRule($block)) {
-                if (preg_match('/^@media\b/i', $selector) === 1) {
+                // Nested media conditions must not be mistaken for standalone queries.
+                if ($mediaContext === null && preg_match('/^@media\b/i', $selector) === 1) {
                     $cleanedBlock = $this->rewriteCssRuleBlocks($block, $callback, $selector);
 
                     return trim($cleanedBlock) === '' ? '' : $selectorRaw . '{' . $cleanedBlock . '}';
@@ -451,15 +454,22 @@ final class NativeCssMaterializer
             }
 
             $consumptionKey = $this->cssConsumptionKey($selector, $mediaContext);
+            $properties = $partiallyConsumed[$consumptionKey] ?? [];
             if (isset($fullyConsumed[$consumptionKey])) {
-                return '';
+                // Another block with this selector may contain unsupported CSS.
+                $declarations = $this->cssParser->parseDeclarations($block);
+                $materialized = $this->filterNeutralFallbackDeclarations($this->expandShorthandProperties($declarations));
+                if ($this->styleExtractor->supportsDeclarationsFully($materialized)) {
+                    return '';
+                }
+                $properties = array_merge($properties, array_keys($declarations));
             }
 
-            if (!isset($partiallyConsumed[$consumptionKey])) {
+            if ($properties === []) {
                 return null;
             }
 
-            $remainingBlock = $this->removeConsumedDeclarationsFromCssBlock($block, $partiallyConsumed[$consumptionKey]);
+            $remainingBlock = $this->removeConsumedDeclarationsFromCssBlock($block, $properties);
             if (trim($remainingBlock) === '') {
                 return '';
             }
@@ -819,10 +829,27 @@ final class NativeCssMaterializer
                 } else {
                     $expanded[$property] = $value;
                 }
-            } elseif ($property === 'border' && preg_match('/^(\S+)\s+(\S+)\s+(.+)$/', $value, $m)) {
-                $expanded['border-width'] = $m[1];
-                $expanded['border-style'] = $m[2];
-                $expanded['border-color'] = $m[3];
+            } elseif (
+                $property === 'border'
+                && preg_match('/^(\S+)\s+(\S+)\s+(.+)$/', trim($value), $parts) === 1
+                && $this->styleExtractor->supportsDeclaration('border-width', $parts[1])
+                && $this->styleExtractor->supportsDeclaration('border-style', $parts[2])
+                && $this->styleExtractor->supportsDeclaration('border-color', $parts[3])
+            ) {
+                $expanded = array_merge($expanded, $this->expandShorthandProperties([
+                    'border-width' => $parts[1],
+                    'border-style' => $parts[2],
+                    'border-color' => $parts[3],
+                ]));
+            } elseif (preg_match('/^border(?:-(?:top|right|bottom|left|width|style|color))?$/', $property) === 1) {
+                $assignments = StyleExtractor::controlAssignmentsForDeclaration($property, $value);
+                if ($assignments === []) {
+                    $expanded[$property] = $value;
+                }
+                foreach ($assignments as $assignment) {
+                    $path = $assignment['path'];
+                    $expanded['border-' . $path[2] . '-' . $path[3]] = $assignment['value'];
+                }
             } elseif ($property === 'background' && preg_match('/^(#[0-9a-fA-F]{3,8}|rgba?\([^)]+\)|[a-zA-Z]+)$/', trim($value))) {
                 $expanded['background-color'] = trim($value);
             } else {
@@ -1171,7 +1198,7 @@ final class NativeCssMaterializer
         foreach ($this->cssParser->parseDeclarationList($block) as $declaration) {
             $property = strtolower($declaration['property']);
 
-            if (isset($properties[$property])) {
+            if (isset($properties[$property]) && $this->styleExtractor->supportsDeclaration($property, $declaration['value'])) {
                 continue;
             }
 

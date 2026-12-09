@@ -60,7 +60,7 @@ class AdminPage
      */
     public function sanitizeClassHandlingMode($value): string
     {
-        $value = sanitize_text_field((string) $value);
+        $value = sanitize_text_field(is_scalar($value) ? (string) $value : '');
         if ($value === 'oxygen') {
             return 'native';
         }
@@ -77,7 +77,7 @@ class AdminPage
      */
     public function sanitizeElementMappingMode($value): string
     {
-        $value = sanitize_text_field((string) $value);
+        $value = sanitize_text_field(is_scalar($value) ? (string) $value : '');
         if (!in_array($value, ['auto', 'oxygen', 'essential'], true)) {
             return 'auto';
         }

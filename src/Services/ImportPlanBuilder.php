@@ -1480,6 +1480,17 @@ class ImportPlanBuilder
             }
         }
 
+        foreach ([$candidate['_oxygen_data'] ?? null, $candidate['blockSpec']['_oxygen_data'] ?? null] as $data) {
+            if (!is_array($data) || !is_string($data['tree_json_string'] ?? null)) {
+                continue;
+            }
+
+            $tree = json_decode($data['tree_json_string'], true);
+            if (is_array($tree)) {
+                return $this->advancedComponentPatternsFromTree($tree);
+            }
+        }
+
         return [];
     }
 

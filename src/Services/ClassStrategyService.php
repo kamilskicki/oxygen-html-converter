@@ -352,8 +352,13 @@ class ClassStrategyService
                 continue;
             }
 
-            $property = strtolower(trim((string) $property));
-            $value = strtolower(preg_replace('/\s+/', ' ', trim((string) $value)) ?? trim((string) $value));
+            $property = trim((string) $property);
+            if (!str_starts_with($property, '--')) {
+                $property = strtolower($property);
+            }
+            // URLs, quoted content, font names and custom property values are
+            // case sensitive; changing their bytes can merge different styles.
+            $value = trim((string) $value);
 
             if ($property !== '' && $value !== '' && !str_starts_with($property, '_')) {
             foreach (self::expandProfileDeclaration($property, $value) as $expandedProperty => $expandedValue) {

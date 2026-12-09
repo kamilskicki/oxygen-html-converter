@@ -8,6 +8,13 @@
 })(typeof globalThis !== "undefined" ? globalThis : window, function () {
   "use strict";
 
+  function escapeHtml(value) {
+    const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+    return String(value).replace(/[&<>"']/g, function (character) {
+      return entities[character];
+    });
+  }
+
   function createModalController(config) {
     const parentWindow = config.parentWindow;
     const parentDoc = parentWindow.document;
@@ -105,21 +112,21 @@
             <div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;">
               <div>
                 <p style="margin:0 0 6px;color:#1263d1;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;">Builder import</p>
-                <h2 id="oxy-html-import-title" style="margin:0;">${strings.modalTitle || "Import HTML"}</h2>
+                <h2 id="oxy-html-import-title" style="margin:0;">${escapeHtml(strings.modalTitle || "Import HTML")}</h2>
                 <p style="margin:8px 0 0;color:#506174;">Paste source HTML and import it directly into the current builder session.</p>
               </div>
-              <button type="button" id="oxy-html-import-close" aria-label="${strings.cancelButton || "Cancel"}" style="border:none;background:transparent;font-size:24px;line-height:1;cursor:pointer;color:#506174;">&times;</button>
+              <button type="button" id="oxy-html-import-close" aria-label="${escapeHtml(strings.cancelButton || "Cancel")}" style="border:none;background:transparent;font-size:24px;line-height:1;cursor:pointer;color:#506174;">&times;</button>
             </div>
             <label for="oxy-html-import-input" style="display:block;margin-top:18px;font-weight:600;">HTML</label>
             <textarea id="oxy-html-import-input" placeholder="Paste your HTML here…" style="width:100%;min-height:320px;margin-top:8px;padding:14px 16px;border:1px solid #d7dee7;border-radius:12px;box-sizing:border-box;resize:vertical;font-family:Consolas, 'SFMono-Regular', Menlo, monospace;font-size:13px;"></textarea>
             <label style="display:flex;align-items:flex-start;gap:10px;margin-top:14px;padding:12px 14px;border:1px solid #d7dee7;border-radius:12px;background:#f6f8fb;">
               <input type="checkbox" id="oxy-html-import-safe-mode" style="margin-top:2px;" checked>
-              <span>${strings.safeModeLabel || "Safe mode: strip scripts, event handlers, and external head assets"}</span>
+              <span>${escapeHtml(strings.safeModeLabel || "Safe mode: strip scripts, event handlers, and external head assets")}</span>
             </label>
             <div id="oxy-html-import-error" aria-live="polite" style="min-height:24px;margin-top:12px;color:#b42318;font-size:13px;"></div>
             <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;">
-              <button type="button" id="oxy-html-import-cancel" style="padding:10px 16px;border:1px solid #d7dee7;background:#fff;border-radius:10px;cursor:pointer;">${strings.cancelButton || "Cancel"}</button>
-              <button type="button" id="oxy-html-import-submit" style="padding:10px 16px;border:none;background:#1263d1;color:#fff;border-radius:10px;cursor:pointer;">${strings.importButton || "Import into Builder"}</button>
+              <button type="button" id="oxy-html-import-cancel" style="padding:10px 16px;border:1px solid #d7dee7;background:#fff;border-radius:10px;cursor:pointer;">${escapeHtml(strings.cancelButton || "Cancel")}</button>
+              <button type="button" id="oxy-html-import-submit" style="padding:10px 16px;border:none;background:#1263d1;color:#fff;border-radius:10px;cursor:pointer;">${escapeHtml(strings.importButton || "Import into Builder")}</button>
             </div>
           </div>
         </div>

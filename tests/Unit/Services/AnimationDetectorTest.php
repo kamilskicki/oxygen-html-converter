@@ -39,12 +39,12 @@ class AnimationDetectorTest extends TestCase
         $result = $this->detector->detectAnimations($node, ['animate-on-scroll'], []);
 
         $this->assertNotNull($result);
-        $this->assertEquals('slideUp', $result['type']);
-        $this->assertEquals(600, $result['duration']);
-        $this->assertEquals(0, $result['delay']);
-        $this->assertEquals('ease', $result['easing']);
-        $this->assertEquals(30, $result['distance']);
-        $this->assertTrue($result['once']);
+        $this->assertEquals('slideUp', $result['animation_type']);
+        $this->assertEquals(600, $result['duration']['number']);
+        $this->assertEquals(0, $result['delay']['number']);
+        $this->assertEquals('power1.out', $result['advanced']['ease']);
+        $this->assertEquals(30, $result['advanced']['distance']['number']);
+        $this->assertTrue($result['advanced']['once']);
     }
 
     public function test_detects_stagger_delay(): void
@@ -69,7 +69,7 @@ class AnimationDetectorTest extends TestCase
         $result = $this->detector->detectAnimations($node, ['animate-on-scroll', 'stagger-3'], []);
 
         $this->assertNotNull($result);
-        $this->assertEquals(300, $result['delay']);
+        $this->assertEquals(300, $result['delay']['number']);
         $this->assertContains('stagger-3', $this->detector->getConsumedClasses());
         $this->assertContains('animate-on-scroll', $this->detector->getConsumedClasses());
         $this->assertSame(['stagger-3', 'animate-on-scroll'], $this->detector->getRemovableConsumedClasses());
@@ -97,7 +97,7 @@ class AnimationDetectorTest extends TestCase
         $result = $this->detector->detectAnimations($node, ['reveal', 'reveal-delay-2'], []);
 
         $this->assertNotNull($result);
-        $this->assertEquals(240, $result['delay']);
+        $this->assertEquals(240, $result['delay']['number']);
         $this->assertSame(['reveal-delay-2', 'reveal'], $this->detector->getRemovableConsumedClasses());
     }
 
@@ -138,11 +138,11 @@ class AnimationDetectorTest extends TestCase
         $result = $this->detector->detectAnimations($node, ['hero-badge'], []);
 
         $this->assertNotNull($result);
-        $this->assertEquals('slideUp', $result['type']);
-        $this->assertEquals(800, $result['duration']);
-        $this->assertEquals(200, $result['delay']);
-        $this->assertEquals('ease', $result['easing']);
-        $this->assertEquals(40, $result['distance']);
+        $this->assertEquals('slideUp', $result['animation_type']);
+        $this->assertEquals(800, $result['duration']['number']);
+        $this->assertEquals(200, $result['delay']['number']);
+        $this->assertEquals('power1.out', $result['advanced']['ease']);
+        $this->assertEquals(40, $result['advanced']['distance']['number']);
     }
 
     public function test_detects_hero_headline_delay(): void
@@ -164,7 +164,7 @@ class AnimationDetectorTest extends TestCase
         $result = $this->detector->detectAnimations($node, ['hero-headline'], []);
 
         $this->assertNotNull($result);
-        $this->assertEquals(400, $result['delay']);
+        $this->assertEquals(400, $result['delay']['number']);
     }
 
     public function test_returns_null_for_non_animated_element(): void
@@ -197,9 +197,9 @@ class AnimationDetectorTest extends TestCase
         $result = $this->detector->detectAnimations($node, ['fade-in'], []);
 
         $this->assertNotNull($result);
-        $this->assertEquals('fade', $result['type']);
-        $this->assertEquals(500, $result['duration']);
-        $this->assertEquals(0, $result['distance']);
+        $this->assertEquals('fade', $result['animation_type']);
+        $this->assertEquals(500, $result['duration']['number']);
+        $this->assertEquals(0, $result['advanced']['distance']['number']);
     }
 
     public function test_detects_scale_zoomIn(): void
@@ -221,7 +221,7 @@ class AnimationDetectorTest extends TestCase
         $result = $this->detector->detectAnimations($node, ['reveal'], []);
 
         $this->assertNotNull($result);
-        $this->assertEquals('zoomIn', $result['type']);
+        $this->assertEquals('zoomIn', $result['animation_type']);
     }
 
     public function test_cleanup_removes_consumed_css(): void

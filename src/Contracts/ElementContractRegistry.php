@@ -104,8 +104,14 @@ final class ElementContractRegistry
     /**
      * @return array<int, string>
      */
-    public static function getRequiredPropertyPaths(string $elementType): array
+    public static function getRequiredPropertyPaths(string $elementType, array $properties = []): array
     {
+        if ($elementType === ElementTypes::IMAGE
+            && ($properties['content']['image']['from'] ?? null) === 'media_library'
+        ) {
+            return ['content.image.media'];
+        }
+
         $contracts = self::contracts();
         return $contracts[$elementType] ?? [];
     }

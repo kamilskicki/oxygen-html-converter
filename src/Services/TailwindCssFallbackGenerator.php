@@ -287,18 +287,18 @@ class TailwindCssFallbackGenerator
     }
 
     /**
-     * @return array{0:string,1:string,2:string}
+     * @return array{0:string,1:list<string>,2:string}
      */
     private function splitUtilityModifiers(string $classToken): array
     {
         $parts = explode(':', $classToken);
         $utility = array_pop($parts);
         if ($utility === '') {
-            return ['base', 'base', $classToken];
+            return ['base', [], $classToken];
         }
 
         $breakpoint = 'base';
-        $variant = 'base';
+        $variants = [];
 
         foreach ($parts as $part) {
             if (isset(self::BREAKPOINTS[$part])) {
@@ -307,60 +307,40 @@ class TailwindCssFallbackGenerator
             }
 
             if (in_array($part, ['hover', 'focus', 'active', 'disabled', 'visited', 'checked', 'first', 'last', 'odd', 'even', 'group-hover', 'dark'], true)) {
-                $variant = $part;
+                $variants[] = $part;
                 continue;
             }
 
             $utility = $part . ':' . $utility;
         }
 
-        return [$breakpoint, $variant, $utility];
+        return [$breakpoint, $variants, $utility];
     }
 
-    private function buildSelector(string $classToken, string $variant): string
+    /**
+     * @param list<string> $variants
+     */
+    private function buildSelector(string $classToken, array $variants): string
     {
         $escaped = '.' . $this->escapeSelector($classToken);
-
-        switch ($variant) {
-            case 'hover':
-                return $escaped . ':hover';
-
-            case 'focus':
-                return $escaped . ':focus';
-
-            case 'active':
-                return $escaped . ':active';
-
-            case 'disabled':
-                return $escaped . ':disabled';
-
-            case 'visited':
-                return $escaped . ':visited';
-
-            case 'checked':
-                return $escaped . ':checked';
-
-            case 'first':
-                return $escaped . ':first-child';
-
-            case 'last':
-                return $escaped . ':last-child';
-
-            case 'odd':
-                return $escaped . ':nth-child(odd)';
-
-            case 'even':
-                return $escaped . ':nth-child(even)';
-
-            case 'group-hover':
-                return '.group:hover ' . $escaped;
-
-            case 'dark':
-                return '.dark ' . $escaped;
-
-            default:
-                return $escaped;
+        $parents = '';
+        foreach ($variants as $variant) {
+            if ($variant === 'group-hover') {
+                $parents .= '.group:hover ';
+            } elseif ($variant === 'dark') {
+                $parents .= '.dark ';
+            } else {
+                $escaped .= match ($variant) {
+                    'first' => ':first-child',
+                    'last' => ':last-child',
+                    'odd' => ':nth-child(odd)',
+                    'even' => ':nth-child(even)',
+                    default => ':' . $variant,
+                };
+            }
         }
+
+        return $parents . $escaped;
     }
 
     /**
@@ -514,7 +494,7 @@ class TailwindCssFallbackGenerator
         }
 
         if (preg_match('/^bg-(.+)$/', $utility, $matches)) {
-            $color = $this->resolveUtilityColorValue($matches[1], 'background');
+            $color = $this->resolveUtilityColorValue($matches[1], 'bg');
             if ($color !== null) {
                 return ['background-color: ' . $color . ' !important;'];
             }
@@ -648,7 +628,7 @@ class TailwindCssFallbackGenerator
             }
 
             if ($matches[1] === '-' && $value !== '0' && $value !== '0px') {
-                $value = '-' . ltrim($value, '-');
+                $value = $this->negateValue($value);
             }
 
             $axis = $matches[2];
@@ -681,7 +661,7 @@ class TailwindCssFallbackGenerator
         }
 
         if ($matches[1] === '-' && $value !== '0' && $value !== '0px') {
-            $value = '-' . ltrim($value, '-');
+            $value = $this->negateValue($value);
         }
 
         return [$matches[2] . ': ' . $value . ' !important;'];
@@ -699,7 +679,7 @@ class TailwindCssFallbackGenerator
             }
 
             if ($matches[1] === '-' && $value !== '0' && $value !== '0px') {
-                $value = '-' . ltrim($value, '-');
+                $value = $this->negateValue($value);
             }
 
             $axis = $matches[2] === 'x' ? 'x' : 'y';
@@ -787,13 +767,19 @@ class TailwindCssFallbackGenerator
             return $this->expandBoxSpacingDeclarations('padding', $matches[1], $value);
         }
 
-        if (preg_match('/^(m|mx|my|mt|mr|mb|ml)-(.+)$/', $utility, $matches)) {
-            $value = $this->resolveSpacingValue($matches[2]);
+        if (preg_match('/^(-?)(m|mx|my|mt|mr|mb|ml)-(.+)$/', $utility, $matches)) {
+            $value = $matches[3] === 'auto' && $matches[1] === ''
+                ? 'auto'
+                : $this->resolveSpacingValue($matches[3]);
             if ($value === null) {
                 return [];
             }
 
-            return $this->expandBoxSpacingDeclarations('margin', $matches[1], $value);
+            if ($matches[1] === '-') {
+                $value = $this->negateValue($value);
+            }
+
+            return $this->expandBoxSpacingDeclarations('margin', $matches[2], $value);
         }
 
         return [];
@@ -851,11 +837,7 @@ class TailwindCssFallbackGenerator
             return $this->isSafeCssValue($value) ? $value : null;
         }
 
-        if (preg_match('/^\d+$/', $token) === 1) {
-            return $this->resolveSpacingScale((int) $token);
-        }
-
-        return null;
+        return $this->resolveSpacingScale($token);
     }
 
     private function resolveSizeValue(string $token, string $axis = ''): ?string
@@ -920,7 +902,16 @@ class TailwindCssFallbackGenerator
 
     private function normalizeArbitraryValue(string $value): string
     {
-        return str_replace('_', ' ', trim($value));
+        return strtr(trim($value), ['\\_' => '_', '_' => ' ']);
+    }
+
+    private function negateValue(string $value): string
+    {
+        if (preg_match('/^-?(?:\d+|\d*\.\d+)(?:[a-z]+|%)?$/i', $value) === 1) {
+            return str_starts_with($value, '-') ? substr($value, 1) : '-' . $value;
+        }
+
+        return 'calc(' . $value . ' * -1)';
     }
 
     private function looksLikeColor(string $value): bool
@@ -1001,24 +992,44 @@ class TailwindCssFallbackGenerator
             && preg_match('/[;{}<>]|javascript\s*:/i', $value) !== 1;
     }
 
-    private function resolveSpacingScale(int $step): ?string
+    private function resolveSpacingScale(string $step): ?string
     {
         $scale = [
             0 => '0px',
+            'px' => '1px',
+            '0.5' => '0.125rem',
             1 => '0.25rem',
+            '1.5' => '0.375rem',
             2 => '0.5rem',
+            '2.5' => '0.625rem',
             3 => '0.75rem',
+            '3.5' => '0.875rem',
             4 => '1rem',
             5 => '1.25rem',
             6 => '1.5rem',
+            7 => '1.75rem',
             8 => '2rem',
+            9 => '2.25rem',
             10 => '2.5rem',
+            11 => '2.75rem',
             12 => '3rem',
+            14 => '3.5rem',
             16 => '4rem',
             20 => '5rem',
             24 => '6rem',
             28 => '7rem',
             32 => '8rem',
+            36 => '9rem',
+            40 => '10rem',
+            44 => '11rem',
+            48 => '12rem',
+            52 => '13rem',
+            56 => '14rem',
+            60 => '15rem',
+            64 => '16rem',
+            72 => '18rem',
+            80 => '20rem',
+            96 => '24rem',
         ];
 
         return $scale[$step] ?? null;
@@ -1026,10 +1037,16 @@ class TailwindCssFallbackGenerator
 
     private function escapeSelector(string $className): string
     {
-        return preg_replace_callback(
+        $escaped = preg_replace_callback(
             '/([^a-zA-Z0-9_-])/',
             static fn (array $matches): string => '\\' . $matches[1],
             $className
         ) ?? $className;
+
+        return preg_replace_callback(
+            '/^(-?)([0-9])/',
+            static fn (array $matches): string => $matches[1] . '\\' . dechex(ord($matches[2])) . ' ',
+            $escaped
+        ) ?? $escaped;
     }
 }

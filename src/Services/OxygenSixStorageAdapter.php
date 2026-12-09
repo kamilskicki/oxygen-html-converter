@@ -423,14 +423,24 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
             ];
         }
 
+        $payload = wp_json_encode([
+            'selectors' => $selectors,
+            'collections' => $collections,
+        ]);
+        if (!is_string($payload)) {
+            return [
+                'success' => false,
+                'status' => 500,
+                'message' => 'Failed to encode Oxygen selectors.',
+                'errors' => ['wp_json_encode returned a non-string value for the selector payload.'],
+            ];
+        }
+
         $breakdanceClassesPayload = $this->encodeJson($this->buildBreakdanceSelectorRecords($selectors));
         $this->invalidateSelectorCaches();
 
         if (function_exists('\Breakdance\BreakdanceOxygen\Selectors\saveSelectors')) {
-            \Breakdance\BreakdanceOxygen\Selectors\saveSelectors($this->encodeJson([
-                'selectors' => $selectors,
-                'collections' => $collections,
-            ]));
+            \Breakdance\BreakdanceOxygen\Selectors\saveSelectors($payload);
             $this->persistBreakdanceClassesPayload($breakdanceClassesPayload);
             $this->invalidateSelectorCaches();
             $this->regenerateGlobalSettingsCache();
@@ -504,10 +514,18 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
             ];
         }
 
-        $payload = $this->encodeJson([
+        $payload = wp_json_encode([
             'variables' => $variables,
             'collections' => $collections,
         ]);
+        if (!is_string($payload)) {
+            return [
+                'success' => false,
+                'status' => 500,
+                'message' => 'Failed to encode Oxygen variables.',
+                'errors' => ['wp_json_encode returned a non-string value for the variable payload.'],
+            ];
+        }
 
         if (function_exists('\Breakdance\Variables\saveVariables')) {
             \Breakdance\Variables\saveVariables($payload);
@@ -574,7 +592,15 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
             ];
         }
 
-        $encoded = $this->encodeJson($settings);
+        $encoded = wp_json_encode($settings);
+        if (!is_string($encoded)) {
+            return [
+                'success' => false,
+                'status' => 500,
+                'message' => 'Failed to encode Oxygen global settings.',
+                'errors' => ['wp_json_encode returned a non-string value for global settings.'],
+            ];
+        }
         $cacheRegenerated = false;
 
         if (function_exists('\Breakdance\Data\save_global_settings')) {
@@ -787,7 +813,7 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
             $rollbackMetaKey = is_string($rollbackSnapshot['blockPostRollbackMetaKey'] ?? null)
                 ? (string) $rollbackSnapshot['blockPostRollbackMetaKey']
                 : '_oxy_html_converter_previous_oxygen_block_post';
-            update_post_meta($postId, $rollbackMetaKey, wp_json_encode($postRollback));
+            update_post_meta($postId, $rollbackMetaKey, wp_slash(wp_json_encode($postRollback)));
         }
 
         $rollbackPostStore = $this->blockPostRollbackStore($postId, $isUpdate, $postRollback);
@@ -1266,7 +1292,7 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
             return false;
         }
 
-        update_post_meta($postId, $metaKey, $previous);
+        update_post_meta($postId, $metaKey, wp_slash($previous));
 
         return function_exists('get_post_meta') && get_post_meta($postId, $metaKey, true) === $previous;
     }
@@ -1306,7 +1332,7 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
         $rollbackAvailable = $previousMeta !== null && $previousMeta !== '';
 
         if ($rollbackAvailable && function_exists('update_post_meta')) {
-            update_post_meta($postId, $rollbackMetaKey, $previousMeta);
+            update_post_meta($postId, $rollbackMetaKey, wp_slash($previousMeta));
         }
 
         if (function_exists('\Breakdance\Data\set_meta')) {
@@ -1363,7 +1389,7 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
         $rollbackAvailable = $previousMeta !== null && $previousMeta !== '';
 
         if ($rollbackAvailable && function_exists('update_post_meta')) {
-            update_post_meta($postId, $rollbackMetaKey, $previousMeta);
+            update_post_meta($postId, $rollbackMetaKey, wp_slash($previousMeta));
         }
 
         if (function_exists('\Breakdance\Data\set_meta')) {
@@ -1459,6 +1485,11 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
         foreach ($selectors as $index => $selector) {
             $path = 'selectors.' . (int) $index;
 
+            if (!is_array($selector)) {
+                $errors[] = $path . ' must be an array.';
+                continue;
+            }
+
             if (!is_string($selector['id'] ?? null) || trim((string) $selector['id']) === '') {
                 $errors[] = $path . '.id must be a non-empty string.';
             }
@@ -1508,6 +1539,11 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
 
         foreach ($variables as $index => $variable) {
             $path = 'variables.' . (int) $index;
+
+            if (!is_array($variable)) {
+                $errors[] = $path . ' must be an array.';
+                continue;
+            }
 
             foreach (['id', 'cssVariableName', 'label', 'type', 'collection'] as $field) {
                 if (!is_string($variable[$field] ?? null) || trim((string) $variable[$field]) === '') {
@@ -1688,9 +1724,10 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
                 continue;
             }
 
+            $type = ($selector['type'] ?? 'class') === 'custom' ? 'custom' : 'class';
             $records[] = [
-                'name' => '.' . ltrim($name, '.'),
-                'type' => 'class',
+                'name' => $type === 'custom' ? $name : '.' . ltrim($name, '.'),
+                'type' => $type,
                 'properties' => new \stdClass(),
             ];
         }
@@ -1827,9 +1864,10 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
      */
     private function decodeObjectOption($value): array
     {
-        if (is_string($value)) {
-            $decoded = json_decode($value, true);
-            $value = is_array($decoded) ? $decoded : [];
+        // Native global settings store a JSON string through the data API,
+        // which adds another JSON encoding layer before writing the option.
+        for ($layer = 0; $layer < 2 && is_string($value); $layer++) {
+            $value = json_decode($value, true);
         }
 
         return is_array($value) ? $value : [];
@@ -1999,7 +2037,7 @@ final class OxygenSixStorageAdapter implements OxygenStorageAdapter
                     return true;
                 }
 
-                update_post_meta($postId, $key, $value);
+                update_post_meta($postId, $key, wp_slash($value));
                 return $this->adapterPostMetaExists($postId, $key) && get_post_meta($postId, $key, true) === $value;
             }
 

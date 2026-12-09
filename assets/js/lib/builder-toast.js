@@ -8,6 +8,8 @@
 })(typeof globalThis !== "undefined" ? globalThis : window, function () {
   "use strict";
 
+  const hideTimeouts = new WeakMap();
+
   function showToast(parentWindow, message, duration) {
     const parentDoc = parentWindow.document;
     const timeout = typeof duration === "number" ? duration : 3200;
@@ -41,10 +43,14 @@
     toast.style.opacity = "1";
     toast.style.transform = "translateY(0)";
 
-    parentWindow.setTimeout(function () {
+    if (hideTimeouts.has(toast)) {
+      parentWindow.clearTimeout(hideTimeouts.get(toast));
+    }
+    hideTimeouts.set(toast, parentWindow.setTimeout(function () {
       toast.style.opacity = "0";
       toast.style.transform = "translateY(-8px)";
-    }, timeout);
+      hideTimeouts.delete(toast);
+    }, timeout));
   }
 
   return {

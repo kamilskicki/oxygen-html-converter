@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OxyHtmlConverter\Services;
 
+use OxyHtmlConverter\ElementTypes;
 use OxyHtmlConverter\Validation\OutputValidator;
 
 /**
@@ -48,6 +49,7 @@ class BatchConvertRequestHandler
             $result = $builder->convert($html);
 
             if (!empty($result['success'])) {
+                $result = $this->includeHeadAssets($result);
                 $designDocument = $this->getDesignDocumentBuilder()->build($html, $result);
                 $result = $this->getTokenBindingService()->applyToConversionResult($result, [
                     'designDocument' => $designDocument,
@@ -148,6 +150,35 @@ class BatchConvertRequestHandler
             'status' => 200,
             'data' => apply_filters('oxy_html_converter_batch_response', $response, $results, $totalStats),
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $result
+     * @return array<string, mixed>
+     */
+    private function includeHeadAssets(array $result): array
+    {
+        $assets = [];
+        foreach (['headLinkElements', 'headScriptElements', 'iconScriptElements'] as $key) {
+            foreach (is_array($result[$key] ?? null) ? $result[$key] : [] as $asset) {
+                if (is_array($asset)) {
+                    $assets[] = $asset;
+                }
+            }
+        }
+
+        if ($assets !== []) {
+            // Keep head assets beside the content root, including when it is a leaf node.
+            $root = [
+                'id' => 0,
+                'data' => ['type' => ElementTypes::CONTAINER, 'properties' => []],
+                'children' => array_merge($assets, [$result['element']]),
+            ];
+            $root['id'] = $this->documentTree->calculateNextNodeId($root);
+            $result['element'] = $root;
+        }
+
+        return $result;
     }
 
     /**

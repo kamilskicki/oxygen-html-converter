@@ -51,8 +51,7 @@ class SelectorMatcher
         }
 
         if (preg_match('/^[a-z][a-z0-9-]*$/i', $selector)) {
-            $tagName = $this->getTagNameFromElement($element);
-            return $tagName !== null && strtolower($selector) === strtolower($tagName);
+            return strtolower($selector) === strtolower($node->tagName);
         }
 
         return $this->matchesDomPath($selector, $node);

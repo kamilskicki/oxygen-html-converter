@@ -82,7 +82,7 @@ class OxygenValueNormalizer
     public function normalizeForPath(array $path, $value, ?string $cssProperty = null)
     {
         $path = $this->withoutBreakpointSegments($path);
-        if ($path === []) {
+        if ($path === [] || !is_scalar($value)) {
             return null;
         }
 
@@ -186,6 +186,10 @@ class OxygenValueNormalizer
 
         if (preg_match('/^(-?(?:\d+|\d*\.\d+))(' . self::MEASUREMENT_UNITS . ')?$/i', $value, $matches) === 1) {
             $number = (float) $matches[1];
+            if (!is_finite($number)) {
+                return null;
+            }
+
             if ($number == (int) $number) {
                 $number = (int) $number;
             }
@@ -237,6 +241,11 @@ class OxygenValueNormalizer
 
         if (preg_match('/^#([0-9a-fA-F]{8})$/', $value, $matches) === 1) {
             return '#' . strtoupper($matches[1]);
+        }
+
+        if (preg_match('/^#([0-9a-fA-F]{4})$/', $value, $matches) === 1) {
+            $hex = strtoupper($matches[1]);
+            return '#' . $hex[0] . $hex[0] . $hex[1] . $hex[1] . $hex[2] . $hex[2] . $hex[3] . $hex[3];
         }
 
         if (preg_match('/^rgba?\(([^)]+)\)$/i', $value, $matches) === 1) {
@@ -308,12 +317,17 @@ class OxygenValueNormalizer
             return $value;
         }
 
+        $isPercentage = str_ends_with($value, '%');
+        if ($isPercentage) {
+            $value = substr($value, 0, -1);
+        }
+
         if (!is_numeric($value)) {
             return null;
         }
 
         $opacity = (float) $value;
-        if ($opacity >= 0 && $opacity <= 1) {
+        if (!$isPercentage && $opacity >= 0 && $opacity <= 1) {
             return (int) round($opacity * 100);
         }
 
@@ -386,6 +400,10 @@ class OxygenValueNormalizer
 
         if (preg_match('/^(?:\d+|\d*\.\d+)$/', $value) === 1) {
             $number = (float) $value;
+            if (!is_finite($number)) {
+                return null;
+            }
+
             if ($number == (int) $number) {
                 $number = (int) $number;
             }
@@ -527,7 +545,7 @@ class OxygenValueNormalizer
     private function normalizeRawString($value, bool $allowFunction)
     {
         if (is_int($value) || is_float($value)) {
-            return $value;
+            return is_finite((float) $value) ? $value : null;
         }
 
         if (!is_scalar($value)) {

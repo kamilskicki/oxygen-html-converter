@@ -28,7 +28,7 @@ class DocumentCssExtractor
         $styleTags = $doc->getElementsByTagName('style');
 
         foreach ($styleTags as $styleTag) {
-            $content = str_replace('fontFamily', 'font-family', (string) $styleTag->textContent);
+            $content = (string) $styleTag->textContent;
 
             if (trim($content) === '') {
                 continue;

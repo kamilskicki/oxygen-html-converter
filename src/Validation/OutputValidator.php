@@ -48,6 +48,11 @@ class OutputValidator
             return false;
         }
 
+        if (!is_bool($result['success'])) {
+            $this->errors[] = "Field 'success' must be a boolean";
+            return false;
+        }
+
         if (!$result['success']) {
             // Failed conversion - nothing more to validate
             return true;
@@ -65,28 +70,26 @@ class OutputValidator
             $this->validateElement($result['cssElement'], 'cssElement');
         }
 
-        if (isset($result['headLinkElements']) && is_array($result['headLinkElements'])) {
-            foreach ($result['headLinkElements'] as $index => $headElement) {
-                $this->validateElement($headElement, "headLinkElements[$index]");
+        foreach (['headLinkElements', 'headScriptElements', 'iconScriptElements'] as $field) {
+            if (!isset($result[$field])) {
+                continue;
             }
-        }
-
-        if (isset($result['headScriptElements']) && is_array($result['headScriptElements'])) {
-            foreach ($result['headScriptElements'] as $index => $headElement) {
-                $this->validateElement($headElement, "headScriptElements[$index]");
+            if (!is_array($result[$field])) {
+                $this->errors[] = "Field '$field' must be an array";
+                continue;
             }
-        }
-
-        // Validate icon script elements if present
-        if (isset($result['iconScriptElements']) && is_array($result['iconScriptElements'])) {
-            foreach ($result['iconScriptElements'] as $index => $iconElement) {
-                $this->validateElement($iconElement, "iconScriptElements[$index]");
+            foreach ($result[$field] as $index => $element) {
+                $this->validateElement($element, "{$field}[$index]");
             }
         }
 
         // Validate stats structure
         if (isset($result['stats'])) {
-            $this->validateStats($result['stats']);
+            if (!is_array($result['stats'])) {
+                $this->errors[] = "Field 'stats' must be an array";
+            } else {
+                $this->validateStats($result['stats']);
+            }
         }
 
         return empty($this->errors);
@@ -95,12 +98,18 @@ class OutputValidator
     /**
      * Validate a single Oxygen element
      *
-     * @param array $element The element to validate
+     * @param mixed $element The element to validate
      * @param string $path Current path for error messages
      * @return bool True if valid
      */
-    public function validateElement(array $element, string $path = 'element'): bool
+    public function validateElement($element, string $path = 'element'): bool
     {
+        if (!is_array($element)) {
+            $this->errors[] = "[$path] Element must be an array, got " . gettype($element);
+            return false;
+        }
+
+        $initialErrorCount = count($this->errors);
         $valid = true;
 
         // Check required fields
@@ -115,6 +124,9 @@ class OutputValidator
         if (!isset($element['data'])) {
             $this->errors[] = "[$path] Missing required 'data' field";
             $valid = false;
+        } elseif (!is_array($element['data'])) {
+            $this->errors[] = "[$path] Field 'data' must be an array";
+            $valid = false;
         } else {
             // Validate data structure
             if (!isset($element['data']['type'])) {
@@ -122,6 +134,9 @@ class OutputValidator
                 $valid = false;
             } elseif (!is_string($element['data']['type'])) {
                 $this->errors[] = "[$path] Field 'data.type' must be a string";
+                $valid = false;
+            } elseif (ElementContractRegistry::isForbidden($element['data']['type'])) {
+                $this->errors[] = "[$path] Forbidden element type: {$element['data']['type']}";
                 $valid = false;
             } elseif (!ElementTypes::isValid($element['data']['type'])) {
                 $this->warnings[] = "[$path] Unknown element type: {$element['data']['type']}";
@@ -135,8 +150,9 @@ class OutputValidator
                 $valid = false;
             } else {
                 // Validate properties structure
-                $this->validateProperties($element['data']['properties'], "$path.data.properties", (string) ($element['data']['type'] ?? ''));
-                if (!$this->validateContractProperties($element['data']['type'] ?? '', $element['data']['properties'], $path)) {
+                $type = is_string($element['data']['type'] ?? null) ? $element['data']['type'] : '';
+                $this->validateProperties($element['data']['properties'], "$path.data.properties", $type);
+                if (!$this->validateContractProperties($type, $element['data']['properties'], $path)) {
                     $valid = false;
                 }
             }
@@ -155,7 +171,9 @@ class OutputValidator
             }
         }
 
-        $schemaResult = $this->schemaValidator->validateNode($element, '$');
+        $schemaResult = is_array($element['data'] ?? null) && ($element['data']['type'] ?? null) === ElementTypes::COMPONENT
+            ? $this->schemaValidator->validateComponentInstance($element)
+            : $this->schemaValidator->validateNode($element, '$');
         if (!$schemaResult['valid']) {
             foreach ($schemaResult['errors'] as $error) {
                 $this->errors[] = sprintf(
@@ -171,7 +189,7 @@ class OutputValidator
             $valid = false;
         }
 
-        return $valid;
+        return $valid && count($this->errors) === $initialErrorCount;
     }
 
     /**
@@ -227,7 +245,11 @@ class OutputValidator
                 $this->errors[] = "[$path] Field 'settings.interactions.interactions' must be an array";
             } else {
                 foreach ($interactions as $index => $interaction) {
-                    $this->validateInteraction($interaction, "$path.settings.interactions.interactions[$index]");
+                    if (!is_array($interaction)) {
+                        $this->errors[] = "[$path.settings.interactions.interactions[$index]] Interaction must be an array";
+                    } else {
+                        $this->validateInteraction($interaction, "$path.settings.interactions.interactions[$index]");
+                    }
                 }
             }
         }
@@ -252,6 +274,8 @@ class OutputValidator
             foreach ($interaction['actions'] as $index => $action) {
                 if (is_array($action)) {
                     $this->validateInteractionAction($action, "$path.actions[$index]");
+                } else {
+                    $this->errors[] = "[$path.actions[$index]] Interaction action must be an array";
                 }
             }
         }
@@ -412,6 +436,11 @@ class OutputValidator
      */
     private function validateAdvancedAttribute(array $attr, string $path): void
     {
+        if (!is_string($attr['name'] ?? null) || !is_scalar($attr['value'] ?? null)) {
+            $this->errors[] = "[$path] Attribute name must be a string and value must be scalar";
+            return;
+        }
+
         $name = strtolower(trim((string) ($attr['name'] ?? '')));
         $value = (string) ($attr['value'] ?? '');
 
@@ -498,7 +527,7 @@ class OutputValidator
             return true;
         }
 
-        $requiredPaths = ElementContractRegistry::getRequiredPropertyPaths($type);
+        $requiredPaths = ElementContractRegistry::getRequiredPropertyPaths($type, $properties);
         if (empty($requiredPaths)) {
             return true;
         }

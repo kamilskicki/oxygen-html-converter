@@ -324,7 +324,7 @@ class OxygenSelectorImporter
         $customCss = [];
 
         foreach ($this->expandSpacingDeclarations($declarations) as $property => $value) {
-            $property = strtolower(trim((string) $property));
+            $property = trim((string) $property);
             $value = trim((string) $value);
             if ($property === '' || $value === '' || strpos($property, '_') === 0) {
                 continue;
@@ -466,7 +466,10 @@ class OxygenSelectorImporter
                 continue;
             }
 
-            $property = strtolower(trim((string) $property));
+            $property = trim((string) $property);
+            if (!str_starts_with($property, '--')) {
+                $property = strtolower($property);
+            }
             $value = trim((string) $value);
             if ($property === '' || $value === '') {
                 continue;
@@ -524,7 +527,7 @@ class OxygenSelectorImporter
                 continue;
             }
 
-            $normalizedClassKey = ltrim($conditionKey, '.');
+            $normalizedClassKey = $this->semanticClassFor(ltrim($conditionKey, '.'));
             $selectorId = $selectorIdsByClass[$normalizedClassKey] ?? null;
 
             if ($selectorId === null && isset($knownSelectorIds[$conditionKey])) {
@@ -592,8 +595,7 @@ class OxygenSelectorImporter
                 return null;
             }
 
-            $remainder = trim($pseudoMatches[2]);
-            $childName = '&' . $pseudoName . ($remainder === '' ? '' : ' ' . $remainder);
+            $childName = '&' . $pseudoName . $pseudoMatches[2];
             $pseudo = true;
         } elseif (preg_match('/^\s*>\s*(.+)$/', $tail, $childMatches) === 1) {
             $childName = '& > ' . trim($childMatches[1]);

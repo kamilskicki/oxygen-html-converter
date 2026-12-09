@@ -873,7 +873,12 @@ class Ajax
 
         try {
             $response = $this->batchHandler->handle($batch, $options, $skipped);
-            wp_send_json_success($response['data']);
+            if ($response['success']) {
+                wp_send_json_success($response['data']);
+                return;
+            }
+
+            wp_send_json_error($response['data'], $response['status']);
         } catch (\Throwable $e) {
             do_action('oxy_html_converter_batch_exception', $e);
             wp_send_json_error([
@@ -914,6 +919,13 @@ class Ajax
         $limitError = $this->validateSelectorPayloadLimits($payload);
         if ($limitError !== null) {
             wp_send_json_error(['message' => $limitError['message']], $limitError['status']);
+            return;
+        }
+
+        if ($this->arrayContainsExecutableStyleValue($payload) && !$this->currentUserCanUseExecutableImport($payload)) {
+            wp_send_json_error([
+                'message' => __('Executable selector content requires explicit approval and unfiltered HTML permission.', 'oxygen-html-converter'),
+            ], 403);
             return;
         }
 
@@ -1131,9 +1143,22 @@ class Ajax
             return;
         }
 
-        $postId = isset($_POST['postId']) ? (int) $_POST['postId'] : 0;
+        $rawPostId = $_POST['postId'] ?? 0;
+        $postId = is_int($rawPostId) || is_string($rawPostId)
+            ? filter_var($rawPostId === '' ? 0 : $rawPostId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]])
+            : false;
+        if ($postId === false) {
+            wp_send_json_error(['message' => __('Invalid post ID for rollback.', 'oxygen-html-converter')], 400);
+            return;
+        }
+
+        if (isset($_POST['rollbackId']) && !is_string($_POST['rollbackId'])) {
+            wp_send_json_error(['message' => __('Invalid rollback ID.', 'oxygen-html-converter')], 400);
+            return;
+        }
+
         // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Rollback ID is normalized and format-validated by the importer.
-        $rollbackId = isset($_POST['rollbackId']) ? sanitize_text_field(wp_unslash((string) $_POST['rollbackId'])) : '';
+        $rollbackId = isset($_POST['rollbackId']) ? sanitize_text_field(wp_unslash($_POST['rollbackId'])) : '';
 
         try {
             $result = $this->pageImporter->rollback($postId, $rollbackId);
@@ -1188,6 +1213,15 @@ class Ajax
         $limitError = $this->validateBrandLibraryPayloadLimits($payload);
         if ($limitError !== null) {
             wp_send_json_error(['message' => $limitError['message']], $limitError['status']);
+            return;
+        }
+
+        if (($this->brandLibraryPayloadContainsExecutableCode($payload) || $this->globalSettingsPayloadContainsExecutableCode($payload))
+            && !$this->currentUserCanUseExecutableImport($payload)
+        ) {
+            wp_send_json_error([
+                'message' => __('Executable brand library content requires explicit approval and unfiltered HTML permission.', 'oxygen-html-converter'),
+            ], 403);
             return;
         }
 

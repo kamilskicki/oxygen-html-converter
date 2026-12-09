@@ -11,6 +11,8 @@
   const stateUtils = window.OxyHtmlConverterAdminState || null;
   const state = stateUtils ? stateUtils.createAdminState() : null;
   let isApplyingPreset = false;
+  let requestVersion = 0;
+  let copyFeedbackTimeout = null;
 
   const $htmlInput = $("#oxy-html-input");
   const $previewBtn = $("#oxy-preview-btn");
@@ -50,6 +52,13 @@
 
   function hideLoading($btn) {
     $btn.removeClass("oxy-loading").prop("disabled", false);
+  }
+
+  function invalidatePendingRequest() {
+    requestVersion += 1;
+    hideLoading($previewBtn);
+    hideLoading($convertBtn);
+    return requestVersion;
   }
 
   function getCurrentOptions() {
@@ -230,6 +239,8 @@
   }
 
   function runRequest(action, $button, onSuccess, moveFocus) {
+    const version = invalidatePendingRequest();
+    clearResults();
     const html = String($htmlInput.val() || "").trim();
     if (!html) {
       showError({
@@ -241,12 +252,14 @@
       return;
     }
 
-    clearResults();
     showLoading($button);
 
     requestClient
       .request(action, html, getCurrentOptions())
       .then(function (response) {
+        if (version !== requestVersion) {
+          return;
+        }
         hideLoading($button);
 
         if (response.success) {
@@ -264,6 +277,9 @@
         showError(response.data || { message: "Request failed." }, moveFocus);
       })
       .catch(function (xhr) {
+        if (version !== requestVersion) {
+          return;
+        }
         hideLoading($button);
         showError(
           xhr.responseJSON?.data || {
@@ -285,28 +301,47 @@
     runRequest("oxy_html_convert", $convertBtn, renderConversion, !!moveFocus);
   }
 
-  function copyToClipboard() {
+  async function copyToClipboard() {
     if (!(state && state.hasLastConvertedJson())) {
       showError({ message: "Nothing to copy. Convert HTML first." });
       return;
     }
 
-    navigator.clipboard
-      .writeText(state.getLastConvertedJson())
-      .then(function () {
-        const originalText = $copyBtn.text();
-        $copyBtn.text(strings.copied || "Copied");
-        window.setTimeout(function () {
-          $copyBtn.text(originalText);
-        }, 1800);
-      })
-      .catch(function () {
-        const $temp = $("<textarea>");
+    const json = state.getLastConvertedJson();
+    let copied = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(json);
+        copied = true;
+      }
+    } catch (error) {
+      // Permission failures still allow the legacy clipboard path in some browsers.
+    }
+
+    if (!copied) {
+      const $temp = $("<textarea>");
+      try {
         $("body").append($temp);
-        $temp.val(state.getLastConvertedJson()).trigger("select");
-        document.execCommand("copy");
+        $temp.val(json).trigger("select");
+        copied = document.execCommand("copy") === true;
+      } catch (error) {
+        copied = false;
+      } finally {
         $temp.remove();
-      });
+      }
+    }
+
+    if (!copied) {
+      showError({ message: "Unable to copy JSON. Select the JSON output and copy it manually." });
+      setPanelHidden($jsonResult, false);
+      return;
+    }
+
+    window.clearTimeout(copyFeedbackTimeout);
+    $copyBtn.text(strings.copied || "Copied");
+    copyFeedbackTimeout = window.setTimeout(function () {
+      $copyBtn.text(strings.copyCta || "Copy JSON");
+    }, 1800);
   }
 
   function applyPreset(preset) {
@@ -332,10 +367,12 @@
   }
 
   function markOutputOutdated() {
+    invalidatePendingRequest();
     if (!(state && state.hasLastConvertedJson())) {
       return;
     }
 
+    state.clearLastConvertedJson();
     $copyBtn.prop("disabled", true);
     $jsonStatus.text(strings.outdated || "Output is outdated");
   }

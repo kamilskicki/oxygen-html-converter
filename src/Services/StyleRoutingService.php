@@ -392,41 +392,20 @@ class StyleRoutingService
      */
     private function partitionGlobalAssetSection(string $css): array
     {
-        $matches = [];
-        $matched = preg_match_all(
-            '/(?:\/\*.*?\*\/\s*)?(?:@import\s+[^;]+;|@font-face\s*\{[^{}]*\}|[^{}]+\{[^{}]*\})/is',
-            $css,
-            $matches
-        );
-
-        if ($matched === false || $matched === 0) {
-            return [
-                'global' => $css,
-                'page' => '',
-            ];
-        }
-
         $global = [];
         $page = [];
-        $remainder = $css;
 
-        foreach ($matches[0] as $match) {
-            $rule = trim((string) $match);
+        foreach ($this->splitTopLevelCssRules($css) as $rule) {
+            $rule = trim($rule);
             if ($rule === '') {
                 continue;
             }
 
-            $remainder = str_replace($match, '', $remainder);
             if ($this->isGlobalAssetRule($rule)) {
                 $global[] = $rule;
             } else {
                 $page[] = $rule;
             }
-        }
-
-        $remainder = trim($remainder);
-        if ($remainder !== '') {
-            $page[] = $remainder;
         }
 
         return [
@@ -435,11 +414,88 @@ class StyleRoutingService
         ];
     }
 
+    /**
+     * Keep conditional groups intact, including braces in CSS strings and URLs.
+     *
+     * @return list<string>
+     */
+    private function splitTopLevelCssRules(string $css): array
+    {
+        $rules = [];
+        $start = 0;
+        $depth = 0;
+        $parentheses = 0;
+        $brackets = 0;
+        $quote = '';
+        $inComment = false;
+        $length = strlen($css);
+
+        for ($i = 0; $i < $length; $i++) {
+            $char = $css[$i];
+            $next = $css[$i + 1] ?? '';
+            if ($inComment) {
+                if ($char === '*' && $next === '/') {
+                    $inComment = false;
+                    $i++;
+                }
+                continue;
+            }
+            if ($char === '\\') {
+                $i++;
+                continue;
+            }
+            if ($quote !== '') {
+                if ($char === $quote) {
+                    $quote = '';
+                }
+                continue;
+            }
+            if ($char === '/' && $next === '*') {
+                $inComment = true;
+                $i++;
+                continue;
+            }
+            if ($char === '"' || $char === "'") {
+                $quote = $char;
+                continue;
+            }
+            if ($char === '(') {
+                $parentheses++;
+            } elseif ($char === ')') {
+                $parentheses = max(0, $parentheses - 1);
+            } elseif ($char === '[') {
+                $brackets++;
+            } elseif ($char === ']') {
+                $brackets = max(0, $brackets - 1);
+            }
+            if ($parentheses !== 0 || $brackets !== 0) {
+                continue;
+            }
+            if ($char === '{') {
+                $depth++;
+            } elseif ($char === '}') {
+                $depth = max(0, $depth - 1);
+            }
+            if ($depth === 0 && ($char === '}' || $char === ';')) {
+                $rules[] = substr($css, $start, $i - $start + 1);
+                $start = $i + 1;
+            }
+        }
+        if ($start < $length) {
+            $rules[] = substr($css, $start);
+        }
+
+        return $rules;
+    }
+
     private function isGlobalAssetRule(string $css): bool
     {
-        return str_contains($css, '.material-symbols-outlined')
-            || preg_match('/@font-face/i', $css) === 1
-            || $this->containsGoogleFontImport($css);
+        $css = preg_replace('/\A(?:\s|\/\*.*?\*\/)*/s', '', $css) ?? $css;
+        $prelude = explode('{', $css, 2)[0];
+
+        return preg_match('/^@font-face\b/i', $prelude) === 1
+            || (preg_match('/^@import\b/i', $prelude) === 1 && $this->containsGoogleFontImport($prelude))
+            || (!str_starts_with($prelude, '@') && str_contains($prelude, '.material-symbols-outlined'));
     }
 
     private function containsGoogleFontImport(string $css): bool

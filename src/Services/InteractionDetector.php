@@ -96,6 +96,11 @@ class InteractionDetector
             $name = $this->normalizeAttributeName($attr->name);
             $value = $attr->value;
 
+            if ($this->stripEventHandlers && str_starts_with($name, 'on')) {
+                $toRemove[] = $attr->name;
+                continue;
+            }
+
             // Skip already-handled attributes
             if (in_array($name, self::SKIP_ATTRIBUTES, true)) {
                 continue;
@@ -180,14 +185,20 @@ class InteractionDetector
         if (!empty($attributes)) {
             $element['data']['properties']['settings'] = $element['data']['properties']['settings'] ?? [];
             $element['data']['properties']['settings']['advanced'] = $element['data']['properties']['settings']['advanced'] ?? [];
-            $element['data']['properties']['settings']['advanced']['attributes'] = $attributes;
+            $element['data']['properties']['settings']['advanced']['attributes'] = array_merge(
+                $element['data']['properties']['settings']['advanced']['attributes'] ?? [],
+                $attributes
+            );
         }
 
         // Store interactions (Oxygen's native event system)
         if (!empty($interactions)) {
             $element['data']['properties']['settings'] = $element['data']['properties']['settings'] ?? [];
             $element['data']['properties']['settings']['interactions'] = $element['data']['properties']['settings']['interactions'] ?? [];
-            $element['data']['properties']['settings']['interactions']['interactions'] = $interactions;
+            $element['data']['properties']['settings']['interactions']['interactions'] = array_merge(
+                $element['data']['properties']['settings']['interactions']['interactions'] ?? [],
+                $interactions
+            );
         }
     }
 
@@ -276,6 +287,17 @@ class InteractionDetector
      */
     private function isComplexHandler(string $code): bool
     {
+        // A native function action cannot reproduce return/default-prevention
+        // semantics or silently discard statements it cannot convert.
+        if (preg_match('/\breturn\b/', $code) === 1) {
+            return true;
+        }
+        foreach (array_filter(array_map('trim', explode(';', $code))) as $part) {
+            if (preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*\s*\([^;]*\)$/', $part) !== 1) {
+                return true;
+            }
+        }
+
         // Contains string literal arguments in function calls: alert('hello'), func("test")
         if (preg_match('/[a-zA-Z_]\s*\([^)]*[\'"][^)]*\)/', $code)) {
             return true;
@@ -360,7 +382,7 @@ class InteractionDetector
             return true;
         }
 
-        return preg_match('/(?:javascript|vbscript|data:text\/html|data:image\/svg\+xml)\s*:/i', $probe) === 1;
+        return preg_match('/(?:javascript|vbscript):|data:(?:text\/html|image\/svg\+xml)(?:[;,]|$)/i', $probe) !== 0;
     }
 
     // ─── JavaScript pattern detection ────────────────────────────────
@@ -383,7 +405,7 @@ class InteractionDetector
         // Step 1: Map variable assignments to element IDs
         // const navToggle = document.getElementById('navToggle');
         if (preg_match_all(
-            '/(?:const|let|var)\s+(\w+)\s*=\s*document\.getElementById\s*\(\s*[\'"](\w+)[\'"]\s*\)/',
+            '/(?:const|let|var)\s+(\w+)\s*=\s*document\.getElementById\s*\(\s*[\'"]([\w-]+)[\'"]\s*\)/',
             $jsCode,
             $matches,
             PREG_SET_ORDER
@@ -568,8 +590,9 @@ class InteractionDetector
 
                 $actions[] = [
                     'name' => $actionName,
-                    'target' => '#' . $targetId,
-                    'class_name' => $className,
+                    'target' => 'custom',
+                    'css_selector' => '#' . $targetId,
+                    'css_class' => $className,
                 ];
             }
         }
@@ -590,12 +613,32 @@ class InteractionDetector
 
         while ($pos < $length) {
             $char = $code[$pos];
-            $prevChar = $pos > 0 ? $code[$pos - 1] : '';
+            $nextChar = $code[$pos + 1] ?? '';
+
+            if ($inString && $char === '\\') {
+                $pos += 2;
+                continue;
+            }
+            if (!$inString && $char === '/' && $nextChar === '/') {
+                $pos += 2;
+                while ($pos < $length && $code[$pos] !== "\r" && $code[$pos] !== "\n") {
+                    $pos++;
+                }
+                continue;
+            }
+            if (!$inString && $char === '/' && $nextChar === '*') {
+                $commentEnd = strpos($code, '*/', $pos + 2);
+                if ($commentEnd === false) {
+                    return null;
+                }
+                $pos = $commentEnd + 2;
+                continue;
+            }
 
             if (!$inString && ($char === '"' || $char === "'" || $char === '`')) {
                 $inString = true;
                 $stringChar = $char;
-            } elseif ($inString && $char === $stringChar && $prevChar !== '\\') {
+            } elseif ($inString && $char === $stringChar) {
                 $inString = false;
             } elseif (!$inString) {
                 if ($char === '{') {

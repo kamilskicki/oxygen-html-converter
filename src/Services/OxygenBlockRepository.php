@@ -52,6 +52,7 @@ final class OxygenBlockRepository
         $errors = [];
         $postType = is_string($spec['post_type'] ?? null) ? (string) $spec['post_type'] : '';
         $postStatus = is_string($spec['post_status'] ?? null) ? (string) $spec['post_status'] : '';
+        $postId = $spec['ID'] ?? $spec['post_id'] ?? 0;
         $oxygenData = is_array($spec['_oxygen_data'] ?? null) ? $spec['_oxygen_data'] : null;
         $blockSettings = is_array($spec['_breakdance_block_settings'] ?? null)
             ? $spec['_breakdance_block_settings']
@@ -65,6 +66,10 @@ final class OxygenBlockRepository
             $errors[] = 'oxygen_block post_status must be publish.';
         }
 
+        if (!((is_int($postId) && $postId >= 0) || (is_string($postId) && ctype_digit($postId)))) {
+            $errors[] = 'Oxygen block post ID must be a non-negative integer or digit string.';
+        }
+
         if ($oxygenData === null) {
             $errors[] = '_oxygen_data must be an object with tree_json_string.';
         } else {
@@ -73,6 +78,9 @@ final class OxygenBlockRepository
         }
 
         if ($blockSettings === null) {
+            if (array_key_exists('_breakdance_block_settings', $spec)) {
+                $errors[] = '_breakdance_block_settings must be an object when present.';
+            }
             $blockSettings = [];
         }
 
@@ -126,7 +134,7 @@ final class OxygenBlockRepository
             $candidate['post_name'] ?? $candidate['slug'] ?? null,
             $this->sanitizeSlug($suggestedName)
         );
-        $postId = (int) ($candidate['ID'] ?? $candidate['postId'] ?? $candidate['post_id'] ?? 0);
+        $postId = $candidate['ID'] ?? $candidate['postId'] ?? $candidate['post_id'] ?? 0;
 
         $spec = [
             'post_type' => self::POST_TYPE,
@@ -147,7 +155,7 @@ final class OxygenBlockRepository
             ],
         ];
 
-        if ($postId > 0) {
+        if ($postId !== 0 && $postId !== '') {
             $spec['ID'] = $postId;
         }
 
@@ -273,9 +281,7 @@ final class OxygenBlockRepository
                 'settingsHash' => (string) ($write['settingsHash'] ?? ''),
                 'rollback' => is_array($write['rollback'] ?? null) ? $write['rollback'] : [],
             ]);
-            $componentProperties = is_array($candidate['componentProperties'] ?? null)
-                ? $candidate['componentProperties']
-                : $this->componentPropertiesFromBlockSpec($spec);
+            $componentProperties = $this->componentPropertiesFromBlockSpec($spec);
             if ($componentProperties !== []) {
                 $record['componentProperties'] = $componentProperties;
             }
@@ -456,7 +462,7 @@ final class OxygenBlockRepository
      */
     private function componentEditablePropertyCount(array $candidate, ?array $tree): int
     {
-        if (is_array($candidate['componentProperties'] ?? null)) {
+        if (is_array($candidate['componentProperties'] ?? null) && $candidate['componentProperties'] !== []) {
             $targets = is_array($candidate['componentProperties']['targets'] ?? null)
                 ? $candidate['componentProperties']['targets']
                 : [];
@@ -740,7 +746,7 @@ final class OxygenBlockRepository
     private function applyEditablePropertiesToNode(array $node, array $editableByNode): array
     {
         $nodeId = $node['id'] ?? null;
-        if (is_int($nodeId) && isset($editableByNode[$nodeId])) {
+        if (is_int($nodeId) && isset($editableByNode[$nodeId]) && is_array($node['data'] ?? null)) {
             $node['data']['properties'] = is_array($node['data']['properties'] ?? null) ? $node['data']['properties'] : [];
             $node['data']['properties']['meta'] = is_array($node['data']['properties']['meta'] ?? null)
                 ? $node['data']['properties']['meta']
@@ -792,20 +798,26 @@ final class OxygenBlockRepository
     /**
      * @param array<string, mixed> $candidate
      * @param list<array<string, mixed>> $componentCss
-     * @return array<string, mixed>
+     * @return mixed Invalid explicit settings are preserved for contract validation.
      */
-    private function blockSettingsFromCandidate(array $candidate, array $componentCss = []): array
+    private function blockSettingsFromCandidate(array $candidate, array $componentCss = []): mixed
     {
-        if (is_array($candidate['_breakdance_block_settings'] ?? null)) {
-            return $this->blockSettingsWithComponentCss($candidate['_breakdance_block_settings'], $componentCss);
+        if (array_key_exists('_breakdance_block_settings', $candidate)) {
+            return is_array($candidate['_breakdance_block_settings'])
+                ? $this->blockSettingsWithComponentCss($candidate['_breakdance_block_settings'], $componentCss)
+                : $candidate['_breakdance_block_settings'];
         }
 
-        if (is_array($candidate['blockSettings'] ?? null)) {
-            return $this->blockSettingsWithComponentCss($candidate['blockSettings'], $componentCss);
+        if (array_key_exists('blockSettings', $candidate)) {
+            return is_array($candidate['blockSettings'])
+                ? $this->blockSettingsWithComponentCss($candidate['blockSettings'], $componentCss)
+                : $candidate['blockSettings'];
         }
 
-        if (is_array($candidate['blockSpec']['_breakdance_block_settings'] ?? null)) {
-            return $this->blockSettingsWithComponentCss($candidate['blockSpec']['_breakdance_block_settings'], $componentCss);
+        if (is_array($candidate['blockSpec'] ?? null) && array_key_exists('_breakdance_block_settings', $candidate['blockSpec'])) {
+            return is_array($candidate['blockSpec']['_breakdance_block_settings'])
+                ? $this->blockSettingsWithComponentCss($candidate['blockSpec']['_breakdance_block_settings'], $componentCss)
+                : $candidate['blockSpec']['_breakdance_block_settings'];
         }
 
         return $this->blockSettingsWithComponentCss([

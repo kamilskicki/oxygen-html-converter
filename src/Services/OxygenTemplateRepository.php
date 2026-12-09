@@ -65,6 +65,7 @@ final class OxygenTemplateRepository
     {
         $errors = [];
         $postType = is_string($spec['post_type'] ?? null) ? (string) $spec['post_type'] : '';
+        $postId = $spec['ID'] ?? $spec['post_id'] ?? 0;
         $oxygenData = is_array($spec['_oxygen_data'] ?? null) ? $spec['_oxygen_data'] : null;
         $settingsJson = is_string($spec['_oxygen_template_settings'] ?? null)
             ? (string) $spec['_oxygen_template_settings']
@@ -72,6 +73,10 @@ final class OxygenTemplateRepository
 
         if (!in_array($postType, self::POST_TYPES, true)) {
             $errors[] = sprintf('Unsupported Oxygen template post type "%s".', $postType);
+        }
+
+        if (!((is_int($postId) && $postId >= 0) || (is_string($postId) && ctype_digit($postId)))) {
+            $errors[] = 'Oxygen template post ID must be a non-negative integer or digit string.';
         }
 
         if ($oxygenData === null) {
@@ -143,10 +148,16 @@ final class OxygenTemplateRepository
     {
         $postType = $this->postTypeForManifestSection($section);
         $tree = $this->extractDocumentTree($record) ?? [];
-        $settings = $this->extractTemplateSettings($record) ?? $this->defaultTemplateSettings();
         $treeJson = wp_json_encode($tree);
-        $settingsJson = wp_json_encode($settings);
-        $postId = (int) ($record['postId'] ?? $record['post_id'] ?? 0);
+        $settings = $record['templateSettings'] ?? $record['settings'] ?? null;
+        if ($settings !== null) {
+            $settingsJson = is_array($settings) ? wp_json_encode($settings) : false;
+        } elseif (array_key_exists('_oxygen_template_settings', $record)) {
+            $settingsJson = $record['_oxygen_template_settings'];
+        } else {
+            $settingsJson = wp_json_encode($this->defaultTemplateSettings());
+        }
+        $postId = $record['postId'] ?? $record['post_id'] ?? 0;
 
         $spec = [
             'post_type' => $postType,
@@ -156,10 +167,10 @@ final class OxygenTemplateRepository
             '_oxygen_data' => [
                 'tree_json_string' => is_string($treeJson) ? $treeJson : '[]',
             ],
-            '_oxygen_template_settings' => is_string($settingsJson) ? $settingsJson : '{}',
+            '_oxygen_template_settings' => is_string($settingsJson) ? $settingsJson : '',
         ];
 
-        if ($postId > 0) {
+        if ($postId !== 0 && $postId !== '') {
             $spec['ID'] = $postId;
         }
 

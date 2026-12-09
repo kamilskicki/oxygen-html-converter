@@ -26,7 +26,8 @@ class TailwindDetector
 
         // Typography
         '/^(text-|font-|leading-|tracking-|indent-|align-|whitespace-|break-|hyphens-)/',
-        '/^(uppercase|lowercase|capitalize|normal-case|truncate|line-clamp-)/',
+        '/^(uppercase|lowercase|capitalize|normal-case|truncate)$/',
+        '/^line-clamp-/',
         '/^(antialiased|subpixel-antialiased)$/',
 
         // Backgrounds
@@ -35,16 +36,17 @@ class TailwindDetector
         '/^bg-gradient-/',
 
         // Borders
-        '/^(border|rounded|ring|outline|divide)-?/',
+        '/^(border|rounded|ring|outline|divide)(?:-|$)/',
 
         // Effects
         '/^(shadow|opacity|mix-blend|bg-blend)-/',
-        '/^(blur|brightness|contrast|grayscale|hue-rotate|invert|saturate|sepia|backdrop-)-?/',
-        '/^drop-shadow/',
+        '/^(blur|brightness|contrast|grayscale|hue-rotate|invert|saturate|sepia)(?:-|$)/',
+        '/^backdrop-/',
+        '/^drop-shadow(?:-|$)/',
 
         // Filters & Transforms
         '/^(scale|rotate|translate|skew|origin)-/',
-        '/^transform/',
+        '/^transform(?:-|$)/',
 
         // Transitions & Animation
         '/^(transition|duration|ease|delay|animate)-/',
@@ -63,18 +65,18 @@ class TailwindDetector
         // Position
         '/^(static|fixed|absolute|relative|sticky)$/',
         '/^(inset|top|right|bottom|left|z)-/',
-        '/^(float|clear|isolate|isolation)-?/',
+        '/^(float|clear|isolate|isolation)(?:-|$)/',
         '/^(object|overflow|overscroll)-/',
 
         // Visibility
         '/^(visible|invisible|collapse)$/',
 
         // Flexbox/Grid specific
-        '/^(grow|shrink|basis)-?/',
+        '/^(grow|shrink|basis)(?:-|$)/',
         '/^auto-/',
 
         // Tables
-        '/^(table|border-collapse|border-spacing)-?/',
+        '/^(table|border-collapse|border-spacing)(?:-|$)/',
 
         // Lists
         '/^list-/',

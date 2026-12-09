@@ -24,13 +24,16 @@ class OxygenSelectorRepository
     public function savePayload(array $payload): array
     {
         $selectors = $this->normalizeSelectorRecords($payload['selectors'] ?? []);
-        $incomingCollections = $this->mergeSelectorCollections($selectors, $payload['collections'] ?? []);
+        $incomingCollections = $this->mergeSelectorCollections($selectors, array_merge(
+            $this->getExistingCollections(),
+            is_array($payload['collections'] ?? null) ? $payload['collections'] : []
+        ));
 
         if ($selectors === []) {
             return [
                 'saved' => 0,
                 'total' => count($this->getExistingSelectors()),
-                'collections' => $this->mergeSelectorCollections($this->getExistingSelectors(), $payload['collections'] ?? []),
+                'collections' => $this->mergeSelectorCollections($this->getExistingSelectors(), $incomingCollections),
             ];
         }
 
@@ -38,7 +41,7 @@ class OxygenSelectorRepository
 
         $existing = $this->getExistingSelectors();
         $merged = $this->mergeSelectorsById($existing, $selectors);
-        $collections = $this->mergeSelectorCollections($merged, $payload['collections'] ?? []);
+        $collections = $this->mergeSelectorCollections($merged, $incomingCollections);
         $this->assertValidSelectors($merged, $collections);
         $persistence = $this->persistSelectors($merged, $collections);
 
@@ -78,13 +81,14 @@ class OxygenSelectorRepository
                 continue;
             }
 
-            $properties = is_array($record['properties'] ?? null) ? $record['properties'] : [];
+            $properties = $record['properties'] ?? [];
+            $properties = is_array($properties) || $properties instanceof \stdClass ? $properties : [];
 
             // Drop importer-only fields such as "selector" and "persistence" before storing Oxygen selector options.
             $selectors[] = [
                 'id' => $id,
                 'name' => $name,
-                'type' => 'class',
+                'type' => is_string($record['type'] ?? null) ? $record['type'] : 'class',
                 'collection' => is_string($record['collection'] ?? null) && trim($record['collection']) !== ''
                     ? trim($record['collection'])
                     : 'Imported HTML',
@@ -121,7 +125,8 @@ class OxygenSelectorRepository
                 continue;
             }
 
-            $properties = is_array($record['properties'] ?? null) ? $record['properties'] : [];
+            $properties = $record['properties'] ?? [];
+            $properties = is_array($properties) || $properties instanceof \stdClass ? $properties : [];
             $child = [
                 'id' => $id,
                 'name' => $name,
@@ -185,6 +190,17 @@ class OxygenSelectorRepository
         }
 
         return array_values($mergedById);
+    }
+
+    /** @return array<int, mixed> */
+    private function getExistingCollections(): array
+    {
+        $collections = get_option('oxygen_oxy_selectors_collections_json_string', '[]');
+        if (is_string($collections)) {
+            $collections = json_decode($collections, true);
+        }
+
+        return is_array($collections) ? $collections : [];
     }
 
     /**

@@ -73,6 +73,7 @@ class TreeBuilder
     private bool $safeMode = true;
     private bool $allowExecutableCode = false;
     private ?bool $preferEssentialElements = null;
+    private int $startingNodeId = 1;
     private int $nodeIdCounter = 1;
     private string $extractedCss = '';
     private array $detectedIconLibraries = [];
@@ -171,7 +172,7 @@ class TreeBuilder
     public function convert(string $html): array
     {
         // Reset state
-        $this->nodeIdCounter = 1;
+        $this->nodeIdCounter = $this->startingNodeId;
         $this->extractedCss = '';
         $this->detectedIconLibraries = [];
         $this->cssRules = [];
@@ -483,7 +484,7 @@ class TreeBuilder
      */
     public function setStartingNodeId(int $id): void
     {
-        $this->nodeIdCounter = $id;
+        $this->startingNodeId = max(1, $id);
     }
 
     /**

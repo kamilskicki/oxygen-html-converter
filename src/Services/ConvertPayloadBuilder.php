@@ -129,10 +129,15 @@ class ConvertPayloadBuilder
     private function buildRootElement(array $result, array $options): array
     {
         $rootElement = $result['element'];
+        // Head assets need siblings of the content root, which may be a leaf element.
+        $wrapInContainer = !empty($options['wrapInContainer'])
+            || !empty($result['headLinkElements'])
+            || !empty($result['headScriptElements'])
+            || !empty($result['iconScriptElements']);
 
-        if (!empty($options['wrapInContainer'])) {
+        if ($wrapInContainer) {
             $rootElement = [
-                'id' => (int) $options['startingNodeId'],
+                'id' => (int) ($options['startingNodeId'] ?? 1),
                 'data' => [
                     'type' => ElementTypes::CONTAINER,
                     'properties' => [],
@@ -142,7 +147,7 @@ class ConvertPayloadBuilder
         }
 
         if (!empty($options['includeCssElement']) && !empty($result['cssElement'])) {
-            if (!empty($options['wrapInContainer'])) {
+            if ($wrapInContainer) {
                 array_unshift($rootElement['children'], $result['cssElement']);
             } else {
                 $rootElement = [

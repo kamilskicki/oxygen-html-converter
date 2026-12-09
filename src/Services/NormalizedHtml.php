@@ -181,6 +181,7 @@ final class NormalizedHtml
                 'sourceArtifactsRemoved' => count(array_filter(
                     $this->issues,
                     static fn (array $issue): bool => ($issue['type'] ?? '') === 'source_artifact_attribute'
+                        && ($issue['action'] ?? '') === 'removed'
                 )),
             ],
         ];

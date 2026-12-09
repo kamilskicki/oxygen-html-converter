@@ -379,7 +379,9 @@ class OxygenPageImporter
             'global_styles',
             'brand_library',
         ]);
-        $rollbackBaseline = [];
+        $rollbackBaseline = [
+            $this->captureOptionStore('site_kit_manifests', self::SITE_KIT_MANIFESTS_OPTION),
+        ];
         $objects = $this->emptySiteKitObjectReport();
         $selectorPersistence = ['saved' => 0, 'total' => 0, 'collections' => []];
         $globalStylePersistence = ['saved' => false, 'changes' => 0];
@@ -578,6 +580,15 @@ class OxygenPageImporter
         }
 
         $manifest = $this->loadRollbackManifest($postId, $rollbackId);
+        if ($rollbackId !== '' && $manifest === []) {
+            return [
+                'success' => false,
+                'status' => 404,
+                'message' => __('No rollback payload matches the requested rollback ID and post.', 'oxygen-html-converter'),
+                'errors' => [],
+            ];
+        }
+
         if ($manifest !== [] && !$this->currentUserCanRollbackSiteKitManifest($manifest)) {
             return [
                 'success' => false,
@@ -687,6 +698,16 @@ class OxygenPageImporter
 
         $metaKey = $this->getOxygenDataMetaKey();
         update_post_meta($postId, $metaKey, wp_slash($previousMeta));
+        if (get_post_meta($postId, $metaKey, true) !== $previousMeta) {
+            return [
+                'success' => false,
+                'status' => 500,
+                'postId' => $postId,
+                'message' => __('Failed to restore the previous Oxygen document. The rollback payload was retained.', 'oxygen-html-converter'),
+                'errors' => ['Stored Oxygen document does not match the rollback payload.'],
+            ];
+        }
+
         delete_post_meta($postId, self::ROLLBACK_META_KEY);
         $this->markManifestRolledBack($postId);
         $this->refreshRenderCache($postId);
@@ -1755,7 +1776,9 @@ class OxygenPageImporter
         $replaceExisting = !empty($payload['replaceExisting']);
         $postStatus = $this->normalizePostStatus($payload['postStatus'] ?? 'draft');
         $existingPost = $this->findExistingPageBySlug($slug);
-        $previousPost = $existingPost instanceof \WP_Post ? $this->snapshotPostRecord($existingPost) : null;
+        $previousPost = $replaceExisting && $existingPost instanceof \WP_Post
+            ? $this->snapshotPostRecord($existingPost)
+            : null;
 
         $postPayload = [
             'post_type' => 'page',
@@ -3541,7 +3564,7 @@ class OxygenPageImporter
 
         for ($index = count($stores) - 1; $index >= 0; $index--) {
             $entry = $stores[$index];
-            if (!is_array($entry)) {
+            if (!is_array($entry) || ($entry['storeType'] ?? '') === 'cache') {
                 continue;
             }
 
@@ -3555,20 +3578,26 @@ class OxygenPageImporter
 
         if ($failures !== []) {
             for ($index = count($preRestore) - 1; $index >= 0; $index--) {
-                $this->restoreSnapshotEntry($preRestore[$index], 'current');
+                if (($preRestore[$index]['storeType'] ?? '') !== 'cache') {
+                    $this->restoreSnapshotEntry($preRestore[$index], 'current');
+                }
             }
+        }
 
-            return [
-                'success' => false,
-                'restored' => $restored,
-                'errors' => $failures,
-            ];
+        // Generate derived caches only after the final persisted state is restored.
+        foreach ($stores as $entry) {
+            if (is_array($entry) && ($entry['storeType'] ?? '') === 'cache') {
+                $this->restoreSnapshotEntry($entry, 'old');
+                if ($failures === []) {
+                    $restored++;
+                }
+            }
         }
 
         return [
-            'success' => true,
+            'success' => $failures === [],
             'restored' => $restored,
-            'errors' => [],
+            'errors' => $failures,
         ];
     }
 
@@ -3683,7 +3712,10 @@ class OxygenPageImporter
         $value = $entry[$source . 'Value'] ?? null;
 
         if ($storeType === 'cache') {
-            $this->refreshRenderCache((int) ($entry['postId'] ?? 0));
+            $postId = (int) ($entry['postId'] ?? 0);
+            if ($this->postExists($postId)) {
+                $this->refreshRenderCache($postId);
+            }
             return true;
         }
 

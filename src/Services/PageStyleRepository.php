@@ -26,10 +26,10 @@ class PageStyleRepository
         $hasVisibleCssCodeFallback = $this->payloadContainsVisibleCssCodeFallback($payload);
         $pageCss = $hasVisibleCssCodeFallback ? '' : (is_string($payload['pageCss'] ?? null)
             ? trim($payload['pageCss'])
-            : trim((string) ($routing['pageCss'] ?? '')));
+            : (is_string($routing['pageCss'] ?? null) ? trim($routing['pageCss']) : ''));
         $pageScopedCss = is_string($payload['pageScopedCss'] ?? null)
             ? trim($payload['pageScopedCss'])
-            : trim((string) ($routing['pageScopedCss'] ?? ''));
+            : (is_string($routing['pageScopedCss'] ?? null) ? trim($routing['pageScopedCss']) : '');
         $pageStyleCss = $this->joinCssSections([$pageCss, $pageScopedCss]);
         $destinations = $hasVisibleCssCodeFallback ? ['page_scoped_styles'] : ['page_css', 'page_scoped_styles'];
         $routes = $this->routesForDestinations($routing, $destinations);

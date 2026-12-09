@@ -89,7 +89,7 @@ class FrameworkDetector
     public function hasHtmxAttributes(\DOMElement $node): bool
     {
         foreach ($node->attributes as $attr) {
-            if (str_starts_with($attr->name, 'hx-')) {
+            if (str_starts_with($attr->name, 'hx-') || str_starts_with($attr->name, 'data-hx-')) {
                 return true;
             }
         }
@@ -101,13 +101,13 @@ class FrameworkDetector
      */
     public function hasStimulusAttributes(\DOMElement $node): bool
     {
-        $stimulusAttrs = ['data-controller', 'data-action', 'data-target'];
-        foreach ($stimulusAttrs as $attrName) {
-            if ($node->hasAttribute($attrName)) {
-                return true;
-            }
+        if (trim($node->getAttribute('data-controller')) !== '') {
+            return true;
         }
-        return false;
+
+        // Generic data-action/data-target attributes are also used by other libraries.
+        return preg_match('/(?:^|\s)(?:[^\s]+->)?[\w-]+#[\w]+(?::[^\s]+)?(?=\s|$)/', $node->getAttribute('data-action')) === 1
+            || preg_match('/(?:^|\s)[\w-]+\.[\w-]+(?=\s|$)/', $node->getAttribute('data-target')) === 1;
     }
 
     /**
@@ -121,7 +121,7 @@ class FrameworkDetector
         }
 
         // HTMX
-        if (str_starts_with($name, 'hx-')) {
+        if (str_starts_with($name, 'hx-') || str_starts_with($name, 'data-hx-')) {
             return true;
         }
 

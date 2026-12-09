@@ -69,16 +69,52 @@ class HtmlParser
     {
         $html = trim($html);
 
-        // Pre-process special characters in attribute names that DOMDocument doesn't like
-        // Replace @ with data-oxy-at-
-        $html = preg_replace('/(\s)@([a-zA-Z0-9_\-\.]+)=/', '$1data-oxy-at-$2=', $html);
+        $fullDocument = false;
+        $encodingInserted = false;
 
-        // Check if it's a full HTML document
-        if (stripos($html, '<!DOCTYPE') !== false || stripos($html, '<html') !== false) {
-            // Ensure UTF-8 encoding
-            if (stripos($html, '<meta charset') === false && stripos($html, 'charset=') === false) {
-                $html = preg_replace('/<head>/i', '<head><meta charset="UTF-8">', $html, 1);
+        // Inspect actual opening tags, keeping comments, quoted values and raw text
+        // intact. A whole-string replacement corrupts literal " @click=value" text.
+        $tagPattern = <<<'REGEX'
+~<!--.*?(?:-->|$)
+|(?<raw_open><(?<raw_tag>script|style|textarea|title|xmp|iframe|noembed|noframes)(?=[\s/>])(?:[^<>"']++|"[^"]*"|'[^']*')*>)
+ (?<raw_content>.*?(?:</\k<raw_tag>\s*>|$))
+|<plaintext(?=[\s/>])(?:[^<>"']++|"[^"]*"|'[^']*')*>.*\z
+|<!DOCTYPE\b[^>]*>
+|<[a-z][a-z0-9:-]*(?:[^<>"']++|"[^"]*"|'[^']*')*>
+~isx
+REGEX;
+        $html = preg_replace_callback($tagPattern, static function (array $match) use (&$fullDocument, &$encodingInserted): string {
+            $tag = ($match['raw_open'] ?? '') !== '' ? $match['raw_open'] : $match[0];
+            if (str_starts_with($tag, '<!--') || preg_match('/^<plaintext(?=[\s\/>])/i', $tag)) {
+                return $match[0];
             }
+
+            if (preg_match('/^<!DOCTYPE\b|^<html(?=[\s\/>])/i', $tag)) {
+                $fullDocument = true;
+            }
+
+            $tag = preg_replace(
+                '~(?:"[^"]*"|\'[^\']*\')(*SKIP)(*F)|(\s)@([a-zA-Z0-9_\-.]+)(?=\s*=)~',
+                '$1data-oxy-at-$2',
+                $tag
+            );
+
+            // libxml honors the first charset meta even over the XML encoding hint.
+            // Input is UTF-8, so place that declaration before stale source metadata.
+            if ($fullDocument && !$encodingInserted) {
+                if (preg_match('/^<head(?=[\s\/>])/i', $tag)) {
+                    $tag .= '<meta charset="UTF-8">';
+                    $encodingInserted = true;
+                } elseif (preg_match('/^<meta(?=[\s\/>])/i', $tag)) {
+                    $tag = '<meta charset="UTF-8">' . $tag;
+                    $encodingInserted = true;
+                }
+            }
+
+            return $tag . ($match['raw_content'] ?? '');
+        }, $html);
+
+        if ($fullDocument) {
             return $html;
         }
 

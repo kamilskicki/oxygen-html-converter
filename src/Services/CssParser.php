@@ -290,7 +290,7 @@ class CssParser
             }
 
             [$property, $value] = $parsed;
-            $important = preg_match('/\s*!\s*important\s*$/i', $value) === 1;
+            $important = $this->importantOffset($value) !== null;
             $value = $this->stripImportant($value);
 
             if ($property !== '' && $value !== '') {
@@ -324,7 +324,7 @@ class CssParser
             [$property, $rawValue] = $parsed;
             // Custom property names are case-sensitive; ordinary properties are not.
             $property = str_starts_with($property, '--') ? $property : strtolower($property);
-            $isImportant = preg_match('/\s*!\s*important\s*$/i', $rawValue) === 1;
+            $isImportant = $this->importantOffset($rawValue) !== null;
             $value = $this->stripImportant($rawValue);
 
             if ($property === '' || $value === '') {
@@ -384,6 +384,11 @@ class CssParser
                 continue;
             }
 
+            if ($char === '\\') {
+                $current .= $char . ($declarationsRaw[++$i] ?? '');
+                continue;
+            }
+
             if ($char === '/' && $next === '*') {
                 $inComment = true;
                 $i++;
@@ -409,13 +414,13 @@ class CssParser
                 continue;
             }
 
-            if ($char === '[') {
+            if ($char === '[' && $parenDepth === 0) {
                 $bracketDepth++;
                 $current .= $char;
                 continue;
             }
 
-            if ($char === ']') {
+            if ($char === ']' && $parenDepth === 0) {
                 $bracketDepth = max(0, $bracketDepth - 1);
                 $current .= $char;
                 continue;
@@ -433,13 +438,13 @@ class CssParser
                 continue;
             }
 
-            if ($char === '{') {
+            if ($char === '{' && $parenDepth === 0 && $bracketDepth === 0) {
                 $braceDepth++;
                 $current .= $char;
                 continue;
             }
 
-            if ($char === '}') {
+            if ($char === '}' && $parenDepth === 0 && $bracketDepth === 0) {
                 $braceDepth = max(0, $braceDepth - 1);
                 $current .= $char;
                 continue;
@@ -494,6 +499,11 @@ class CssParser
                 if ($char === $stringChar && !$this->isEscaped($declaration, $i)) {
                     $inString = false;
                 }
+                continue;
+            }
+
+            if ($char === '\\') {
+                $i++;
                 continue;
             }
 
@@ -552,58 +562,7 @@ class CssParser
 
     private function skipNestedBlock(string $input, int &$offset): void
     {
-        $len = strlen($input);
-        $depth = 1;
-        $inString = false;
-        $stringChar = '';
-        $inComment = false;
-
-        for ($i = $offset + 1; $i < $len; $i++) {
-            $char = $input[$i];
-            $next = $input[$i + 1] ?? '';
-
-            if ($inComment) {
-                if ($char === '*' && $next === '/') {
-                    $inComment = false;
-                    $i++;
-                }
-                continue;
-            }
-
-            if ($inString) {
-                if ($char === $stringChar && !$this->isEscaped($input, $i)) {
-                    $inString = false;
-                }
-                continue;
-            }
-
-            if ($char === '/' && $next === '*') {
-                $inComment = true;
-                $i++;
-                continue;
-            }
-
-            if ($char === '"' || $char === "'") {
-                $inString = true;
-                $stringChar = $char;
-                continue;
-            }
-
-            if ($char === '{') {
-                $depth++;
-                continue;
-            }
-
-            if ($char === '}') {
-                $depth--;
-                if ($depth === 0) {
-                    $offset = $i;
-                    return;
-                }
-            }
-        }
-
-        $offset = $len - 1;
+        $offset = $this->findMatchingBlockEnd($input, $offset) ?? strlen($input) - 1;
     }
 
     private function findMatchingBlockEnd(string $input, int $blockStart): ?int
@@ -613,6 +572,8 @@ class CssParser
         $inString = false;
         $stringChar = '';
         $inComment = false;
+        $parenDepth = 0;
+        $bracketDepth = 0;
 
         for ($i = $blockStart + 1; $i < $len; $i++) {
             $char = $input[$i];
@@ -633,6 +594,11 @@ class CssParser
                 continue;
             }
 
+            if ($char === '\\') {
+                $i++;
+                continue;
+            }
+
             if ($char === '/' && $next === '*') {
                 $inComment = true;
                 $i++;
@@ -642,6 +608,20 @@ class CssParser
             if ($char === '"' || $char === "'") {
                 $inString = true;
                 $stringChar = $char;
+                continue;
+            }
+
+            if ($char === '(') {
+                $parenDepth++;
+            } elseif ($char === ')') {
+                $parenDepth = max(0, $parenDepth - 1);
+            } elseif ($char === '[' && $parenDepth === 0) {
+                $bracketDepth++;
+            } elseif ($char === ']' && $parenDepth === 0) {
+                $bracketDepth = max(0, $bracketDepth - 1);
+            }
+
+            if ($parenDepth !== 0 || $bracketDepth !== 0) {
                 continue;
             }
 
@@ -663,7 +643,20 @@ class CssParser
 
     private function stripImportant(string $value): string
     {
-        return trim((string) preg_replace('/\s*!\s*important\s*$/i', '', $value));
+        $offset = $this->importantOffset($value);
+
+        return trim($offset === null ? $value : substr($value, 0, $offset));
+    }
+
+    private function importantOffset(string $value): ?int
+    {
+        if (preg_match('/!\s*important\s*$/i', $value, $matches, PREG_OFFSET_CAPTURE) !== 1) {
+            return null;
+        }
+
+        $offset = $matches[0][1];
+
+        return $this->isEscaped($value, $offset) ? null : $offset;
     }
 
     private function isEscaped(string $input, int $offset): bool

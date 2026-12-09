@@ -305,19 +305,28 @@ final class OxygenSchemaValidator
             $errors = array_merge($errors, $this->validateNode($tree['root'], '$.root')['errors']);
         }
 
-        if (isset($tree['_nextNodeId'])) {
+        if (array_key_exists('_nextNodeId', $tree)) {
             if (!is_int($tree['_nextNodeId']) || $tree['_nextNodeId'] < 1) {
                 $errors[] = $this->error('$._nextNodeId', 'integer >= 1', $tree['_nextNodeId'], 'Recalculate the next available Oxygen node ID.');
             }
-        } else {
-            $errors[] = $this->error('$._nextNodeId', 'integer >= 1', null, 'Include _nextNodeId before persisting the tree.');
         }
 
-        if (isset($tree['exportedLookupTable']) && !is_array($tree['exportedLookupTable'])) {
-            $errors[] = $this->error('$.exportedLookupTable', 'object', $tree['exportedLookupTable'], 'Use an object or an empty object for exportedLookupTable.');
+        if (array_key_exists('exportedLookupTable', $tree)) {
+            if (!is_array($tree['exportedLookupTable'])) {
+                $errors[] = $this->error('$.exportedLookupTable', 'object', $tree['exportedLookupTable'], 'Use an object or an empty object for exportedLookupTable.');
+            } else {
+                foreach ($tree['exportedLookupTable'] as $key => $node) {
+                    $path = '$.exportedLookupTable.' . $key;
+                    if (!is_array($node)) {
+                        $errors[] = $this->error($path, 'TreeNode object', $node, 'Store only Oxygen nodes in exportedLookupTable.');
+                    } else {
+                        $errors = array_merge($errors, $this->validateNode($node, $path)['errors']);
+                    }
+                }
+            }
         }
 
-        if (!isset($tree['status']) || !is_string($tree['status']) || trim($tree['status']) === '') {
+        if (array_key_exists('status', $tree) && (!is_string($tree['status']) || trim($tree['status']) === '')) {
             $errors[] = $this->error('$.status', 'non-empty string', $tree['status'] ?? null, 'Set the Oxygen document export status before persisting the tree.');
         }
 
@@ -397,7 +406,7 @@ final class OxygenSchemaValidator
             $errors = array_merge($errors, $this->validateNodeData($node['data'], $path . '.data')['errors']);
         }
 
-        if (!isset($node['children']) || !is_array($node['children'])) {
+        if (!isset($node['children']) || !is_array($node['children']) || !array_is_list($node['children'])) {
             $errors[] = $this->error($path . '.children', 'array', $node['children'] ?? null, 'Use an empty array when the node has no children.');
         } else {
             foreach ($node['children'] as $index => $child) {
@@ -1033,8 +1042,8 @@ final class OxygenSchemaValidator
                     continue;
                 }
 
-                if (!isset($target['nodeId']) || !is_int($target['nodeId'])) {
-                    $errors[] = $this->error($targetPath . '.nodeId', 'integer', $target['nodeId'] ?? null, 'Point nodeId to a node inside the referenced block tree.');
+                if (!isset($target['nodeId']) || !is_int($target['nodeId']) || $target['nodeId'] < 0) {
+                    $errors[] = $this->error($targetPath . '.nodeId', 'integer >= 0', $target['nodeId'] ?? null, 'Point nodeId to a node inside the referenced block tree.');
                 }
 
                 foreach (['propertyKey', 'controlPath'] as $field) {
@@ -1645,6 +1654,8 @@ final class OxygenSchemaValidator
         foreach ($properties as $key => $value) {
             if (!isset($allowed[(string) $key])) {
                 $errors[] = $this->error($path . '.' . (string) $key, 'content, design, settings, or meta property group', $value, 'Remove converter-internal fields before writing Oxygen properties.');
+            } elseif (!$value instanceof \stdClass && (!is_array($value) || ($value !== [] && array_is_list($value)))) {
+                $errors[] = $this->error($path . '.' . (string) $key, 'object', $value, 'Store Oxygen property groups as objects.');
             }
         }
 

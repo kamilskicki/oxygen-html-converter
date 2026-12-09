@@ -360,7 +360,7 @@ class OxygenGlobalSettingsInferenceService
         }
 
         if (preg_match('/^(?:rgba?|hsla?)\([^)]+\)$/i', $value) === 1) {
-            return strtolower(preg_replace('/\s+/', '', $value) ?? $value);
+            return $value;
         }
 
         return '';
@@ -477,6 +477,10 @@ class OxygenGlobalSettingsInferenceService
         $properties = [];
 
         foreach ((new CssParser())->parse($cssText) as $rule) {
+            if (!empty($rule['media'])) {
+                continue;
+            }
+
             $selector = strtolower(trim((string) ($rule['selector'] ?? '')));
             if (!in_array($selector, [':root', 'html'], true)) {
                 continue;
@@ -783,6 +787,11 @@ class OxygenGlobalSettingsInferenceService
      */
     private function measurementFromCssValue(string $value): ?array
     {
+        $measurement = $this->parseMeasurement($value);
+        if ($measurement !== null) {
+            return $measurement;
+        }
+
         if (!preg_match('/(?:^|\s)(-?\d*\.?\d+(?:px|rem|em|vw|vh|%|ch|fr|ms|s))(?:\s|$)/i', trim($value), $matches)) {
             return null;
         }
@@ -849,6 +858,10 @@ class OxygenGlobalSettingsInferenceService
         $rules = [];
 
         foreach ((new CssParser())->parse($cssText) as $rule) {
+            if (!empty($rule['media'])) {
+                continue;
+            }
+
             $declarations = is_array($rule['declarations'] ?? null) ? $rule['declarations'] : [];
             $normalized = [];
             foreach ($declarations as $property => $value) {
@@ -944,14 +957,14 @@ class OxygenGlobalSettingsInferenceService
         }
 
         if (preg_match('/^radial-gradient/i', $gradient) === 1) {
-            return '<symbol id="%%GRADIENTID%%" viewBox="0 0 1 1"><radialGradient id="g">'
+            return '<symbol id="%%GRADIENTID%%" viewBox="0 0 1 1"><radialGradient id="%%GRADIENTID%%-fill">'
                 . implode('', $stops)
-                . '</radialGradient><rect width="1" height="1" fill="url(#g)"/></symbol>';
+                . '</radialGradient><rect width="1" height="1" fill="url(#%%GRADIENTID%%-fill)"/></symbol>';
         }
 
-        return '<symbol id="%%GRADIENTID%%" viewBox="0 0 1 1"><linearGradient id="g" x1="0" x2="1" y1="0" y2="1">'
+        return '<symbol id="%%GRADIENTID%%" viewBox="0 0 1 1"><linearGradient id="%%GRADIENTID%%-fill" x1="0" x2="1" y1="0" y2="1">'
             . implode('', $stops)
-            . '</linearGradient><rect width="1" height="1" fill="url(#g)"/></symbol>';
+            . '</linearGradient><rect width="1" height="1" fill="url(#%%GRADIENTID%%-fill)"/></symbol>';
     }
 
     /**

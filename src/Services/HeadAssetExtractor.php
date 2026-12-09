@@ -31,9 +31,9 @@ class HeadAssetExtractor
         $linkTags = $doc->getElementsByTagName('link');
 
         foreach ($linkTags as $linkTag) {
-            $rel = strtolower($linkTag->getAttribute('rel'));
+            $rel = strtolower(trim($linkTag->getAttribute('rel')));
 
-            if ($rel !== 'stylesheet') {
+            if (!in_array('stylesheet', preg_split('/\s+/', $rel) ?: [], true)) {
                 continue;
             }
 
@@ -42,8 +42,8 @@ class HeadAssetExtractor
                 continue;
             }
 
-            $signature = strtolower($rel) . '|' . trim((string) $linkTag->getAttribute('href')) . '|' . trim((string) $linkTag->getAttribute('as'));
-            if ($signature === '|' || isset($seenSignatures[$signature])) {
+            $signature = md5((string) $html);
+            if (isset($seenSignatures[$signature])) {
                 continue;
             }
 
@@ -93,7 +93,7 @@ class HeadAssetExtractor
             }
             $html = $this->normalizeScriptHtml((string) $html, $scriptTag);
 
-            $signature = $src !== '' ? 'src|' . $src : 'inline|' . md5(trim((string) $html));
+            $signature = md5(trim((string) $html));
             if (isset($seenSignatures[$signature])) {
                 continue;
             }
@@ -267,7 +267,7 @@ class HeadAssetExtractor
 
     public static function isTemporaryExternalUrl(string $source): bool
     {
-        if (preg_match('/^https?:\/\//i', $source) !== 1) {
+        if (preg_match('/^(?:https?:)?\/\//i', $source) !== 1) {
             return false;
         }
 

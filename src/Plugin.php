@@ -177,7 +177,7 @@ class Plugin
 
         foreach (['post', 'post_id', 'id', 'page_id'] as $key) {
             // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route detection for scoped CSS.
-            if (!isset($_GET[$key])) {
+            if (!isset($_GET[$key]) || !is_scalar($_GET[$key])) {
                 continue;
             }
 
@@ -318,7 +318,7 @@ class Plugin
     public function isToolPage(string $hook = ''): bool
     {
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route detection for asset bootstrapping.
-        $page = isset($_GET['page']) ? sanitize_text_field(wp_unslash((string) $_GET['page'])) : '';
+        $page = isset($_GET['page']) && is_scalar($_GET['page']) ? sanitize_text_field(wp_unslash((string) $_GET['page'])) : '';
 
         if ($page === 'oxy-html-converter-tool' || $page === 'oxy-html-converter') {
             return true;
@@ -334,9 +334,9 @@ class Plugin
     public function isOxygenBuilderRequest(): bool
     {
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route detection for asset bootstrapping.
-        $oxygenParam = isset($_GET['oxygen']) ? sanitize_text_field(wp_unslash((string) $_GET['oxygen'])) : '';
+        $oxygenParam = isset($_GET['oxygen']) && is_scalar($_GET['oxygen']) ? sanitize_text_field(wp_unslash((string) $_GET['oxygen'])) : '';
         // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route detection for asset bootstrapping.
-        $breakdanceParam = isset($_GET['breakdance']) ? sanitize_text_field(wp_unslash((string) $_GET['breakdance'])) : '';
+        $breakdanceParam = isset($_GET['breakdance']) && is_scalar($_GET['breakdance']) ? sanitize_text_field(wp_unslash((string) $_GET['breakdance'])) : '';
 
         $isBuilderLoader = $oxygenParam === 'builder'
             || $breakdanceParam === 'builder'

@@ -287,7 +287,9 @@ class HtmlCodeSanitizer
             $parts = explode('/', str_replace('\\', '/', $url));
             $filename = end($parts);
 
-            return $filename;
+            // A basename can itself contain a scheme (for example
+            // file:///javascript:alert(1)); validate the value we will emit.
+            $url = trim((string) $filename);
         }
 
         if (strpos($url, '//') === 0) {

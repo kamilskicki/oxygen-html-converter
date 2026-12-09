@@ -68,7 +68,7 @@ class GridDetector
      */
     public function getGridProperties(string $classes): array
     {
-        $classNames = array_filter(array_map('trim', explode(' ', $classes)));
+        $classNames = preg_split('/\s+/', trim($classes), -1, PREG_SPLIT_NO_EMPTY) ?: [];
         $properties = [];
         $isGrid = false;
 
