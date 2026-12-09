@@ -1,135 +1,79 @@
 # Oxygen HTML Converter
 
-[![Core CI](https://github.com/kamilskicki/oxygen-html-converter/actions/workflows/ci.yml/badge.svg)](https://github.com/kamilskicki/oxygen-html-converter/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/kamilskicki/oxygen-html-converter?include_prereleases&sort=semver)](https://github.com/kamilskicki/oxygen-html-converter/releases)
-[![PHP 8.2+](https://img.shields.io/badge/PHP-8.2%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
-[![WordPress 6.5+](https://img.shields.io/badge/WordPress-6.5%2B-21759B?logo=wordpress&logoColor=white)](https://wordpress.org/)
-[![License: GPL v2 or later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
+Compile foreign HTML, CSS, and Tailwind pages in your browser into Oxygen 6.2 dialect HTML/CSS and import them natively through Oxygen Builder's own `html-to-page` importer.
 
-Convert pasted HTML into native Oxygen Builder 6 content that can be edited and saved in the builder.
-
-This repository is the public `Core` plugin. The long-term product goal is simple: paste HTML, get a native Oxygen document, and continue editing without validation errors or broken document state.
-
-Current staging candidate:
-
-- `v0.9.1-beta`, the compatibility and import-integrity update; public publication is separate from staging deployment.
-- WordPress.org promotion uses the numeric stable tag `0.9.1`; the plugin runtime retains the `0.9.1-beta` prerelease version.
-
-## What Core Does
-
-- Converts full HTML fragments and pages into native Oxygen elements
-- Preserves IDs, classes, data attributes, and inline styles
-- Supports builder paste/import flows
-- Maps supported safe interactions; executable script fallback requires explicit unsafe opt-in and permission
-- Keeps imported content editable in Oxygen Builder
-
-## Supported Scope
-
-Core is intended for:
-- single-page marketing and landing-page HTML
-- inline styles
-- utility-first markup, especially Tailwind-like classes
-- native Oxygen conversion of supported utility styling
-- common frontend interactions such as nav toggles, anchor scroll, reveal-on-scroll, counters, and simple inline handlers
-
-Core is not yet a promise of perfect conversion for every arbitrary frontend stack on the web.
-
-Detailed scope:
-- [Supported Scope](docs/SUPPORTED_SCOPE.md)
-- [Definition of Done for v0.9.1-beta](docs/DOD-0.9.1-BETA.md)
-
-## Import Methods
-
-- Admin page: `Tools -> Oxygen HTML Converter`
-- Builder paste: `Ctrl+V`
-- Builder import modal: `Ctrl+Shift+H`
+Imported pages are stored in Oxygen's native document tree, selectors, variables, and (when needed) a single native `OxygenElements\CssCode` element. Nothing imported by `1.0.0-beta.1` depends on this plugin at runtime.
 
 ## Requirements
 
-- WordPress `6.5+`
-- PHP `8.2+`
-- Oxygen Builder `6.1.0` or `6.1.3` (stable); `6.2.0-beta.8` is an explicitly
-  experimental compatibility target. Other unverified versions fail closed.
-- Logged-in user with `manage_options` by default
+- WordPress **6.9+**
+- PHP **8.2+** with `dom` and `libxml` extensions
+- Oxygen Builder **6.2+** running in Oxygen mode with **Oxygen → Settings → Agents & MCP** enabled
 
-The required capability can be changed with `oxy_html_converter_required_capability`.
+Oxygen 6.1 and Breakdance mode are not supported.
 
-## Open Core Model
+## What It Does
 
-This repo contains only the public `Core`.
+- Compiles pasted or uploaded `.html`/`.htm` pages inside a sandboxed browser iframe (`sandbox="allow-scripts"`, no `allow-same-origin`, CSP enforced).
+- Resolves CSS cascade, `@layer`, `@supports`, Tailwind CDN utilities, inline styles, pseudo-states, ancestor state rules (`.card:hover .img`), and responsive media queries across Oxygen's registered breakpoints.
+- Synthesizes one prefixed class per distinct resolved style signature, so Oxygen's per-selector CSS emission order cannot flip the cascade or collide with existing site classes.
+- Places leftover CSS that Oxygen's selector importer does not represent natively (web font `@import`, used `@font-face`, `@property`, non-breakpoint `@media` queries) into one native `OxygenElements\CssCode` element inside the imported wrapper.
+- Sanitises HTML, SVG, and CSS independently on the server before invoking Oxygen's locked importer.
+- Journals each import per post (`_ohc_import_journal`) for opt-in replace and selective undo.
 
-- Core owns conversion, builder-safe serialization, editability, and baseline parity
-- Pro should extend Core through hooks, not patch Core files
-- Core must not require Pro for the import/editability guarantee
+## What It Does Not Do
 
-More detail:
-- [Open Core Model](docs/OPEN_CORE.md)
+- Does not import or execute JavaScript in the final Oxygen page (scripts are stripped before import).
+- Does not download or sideload remote images or web fonts (external URLs stay remote and are listed in the analysis report).
+- Does not generate dynamic data loops, WooCommerce templates, reusable components, or site-kit/brand libraries (use Oxygen's first-party tools for those).
+- Does not intercept `Ctrl+V` inside the Oxygen builder.
 
-## Project Docs
+## Admin Workflow (`Tools → HTML to Oxygen`)
 
-- [Documentation Index](docs/README.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security Policy](SECURITY.md)
-- [Release Checklist](docs/RELEASE_CHECKLIST.md)
-- [Upgrade Guide](docs/UPGRADE.md)
-- [Operations and Cache Permissions](docs/OPERATIONS.md)
-- [Changelog](CHANGELOG.md)
+1. Paste HTML or upload a `.html`/`.htm` file. Optionally expand **Advanced options** (class prefix, scripts policy during analysis, strict breakpoints, keep authored class names).
+2. Click **Analyze** to compile in the sandboxed iframe, inspect the scriptless preview across `1440 / 1100 / 900 / 600 / 390px`, and review the plain-language report.
+3. Choose **New draft page** or **Existing page or template** (with **Replace my previous import on this page** shown when a prior import journal exists).
+4. Click **Import into Oxygen**. On success, open **Edit in Oxygen**, **View page**, or **Undo this import**.
 
-## Installation
+## CLI & AI Agent Workflow
 
-1. Download the plugin ZIP attached to the [latest GitHub release](https://github.com/kamilskicki/oxygen-html-converter/releases/latest).
-2. In WordPress admin, go to `Plugins -> Add New -> Upload Plugin`.
-3. Upload the ZIP and activate it.
-4. Ensure a supported Oxygen Builder version is installed and active.
+Compile a local HTML file to Oxygen dialect with Playwright/Chromium:
 
-Do not install GitHub's automatically generated “Source code” archives as the
-WordPress plugin package. Use the attached `oxygen-html-converter-*.zip`
-artifact, which is built and verified by the repository release tooling.
+```bash
+node bin/ohc-compile.cjs page.html --out out/
+```
 
-## Testing
+This writes `out/dialect.html`, `out/leftover.css`, `out/compiled.html`, and `out/report.json`.
 
-- Canonical reproducible inputs and their stable contract: `fixtures/html/fixture-index.json`
-- Fast gate: `npm run check`
-- PHP unit gate: `composer test`
-- JS tests: `npm run test:js`
-- Hermetic fixture gate: `npm run test:fixtures:local`
-- Build and hash the exact release artifact: `npm run build:zip`
-- Install that explicit ZIP on the maintained SSH staging target using the
-  commands in `docs/RELEASE_CHECKLIST.md`
-- Focused staging fixture gate: `npm run test:fixtures -- --ssh-host=oxyconvo.lab --wordpress-root=/var/www/wordpress`
-- Staging browser round-trip: `npm run test:staging:browser -- --base-url=https://oxyconvo.lab --page-id=<id>`
-- Release verification: `npm run release:verify`
-- Build release ZIP: `npm run build:zip`
+When WordPress 6.9+ Abilities API is available, the plugin registers two MCP-exposed abilities under category `oxygen-html-converter`:
 
-## Extension Hooks
+- `oxygen-html-converter/import-compiled` — accepts `{ html, css, leftoverCss, report, target, options }`, sanitises on the server, imports through Oxygen's importer, stores leftover CSS in a `CssCode` element, and journals for replace/undo.
+- `oxygen-html-converter/undo-import` — accepts `{ postId, force }` and selectively reverts the last recorded import on that post.
 
-Core exposes versioned extension points for add-ons, including Pro:
+## Known Limits
 
-- `oxy_html_converter_before_boot`
-- `oxy_html_converter_core_init`
-- `oxy_html_converter_loaded`
-- `oxy_html_converter_feature_flags`
-- `oxy_html_converter_builder_script_data`
-- `oxy_html_converter_after_enqueue_builder_scripts`
-- `oxy_html_converter_convert_options`
-- `oxy_html_converter_required_capability`
-- `oxy_html_converter_preview_options`
-- `oxy_html_converter_batch_options`
-- `oxy_html_converter_tree_builder`
-- `oxy_html_converter_conversion_result`
-- `oxy_html_converter_convert_response`
-- `oxy_html_converter_batch_response`
-- `oxy_html_converter_preview_response`
-- `oxy_html_converter_expose_error_details`
+- **Scripts removed**: Interactive JS behavior (icon loaders, counters, toggles) does not run on imported pages. Selecting *Run page scripts to capture final state* during analysis captures the post-script DOM snapshot before stripping scripts.
+- **Breakpoint snapping**: By default, width queries within 1px of an Oxygen breakpoint edge (such as `max-width: 768px` vs Oxygen's `767px`) snap to the Oxygen band and are listed in the report. Enable **Strict breakpoints** to keep them verbatim in leftover CSS instead.
+- **Remote assets**: External image and font URLs remain remote; cross-origin stylesheets without CORS headers cannot be read in the browser sandbox and are reported.
+- **Legacy 0.9.x pages**: Pages imported by `0.9.x` stored runtime CSS in `_oxy_html_converter_page_styles` and `oxy_html_converter_global_styles`. A read-only `LegacyStyleEmitter` keeps emitting that CSS while such data exists, and shows an admin notice + **Legacy styles** section on the tool page. Keep the plugin active until those pages are re-imported.
 
-API compatibility is versioned via `OXY_HTML_CONVERTER_API_VERSION`.
+## Development & Tests
 
-## License
+```bash
+composer install
+npm ci
 
-GPL-2.0-or-later. See [LICENSE](LICENSE).
+npm run build:compiler   # Rebuild compiler/ohc-compiler.js from compiler/src/*.js
+npm run test:js          # JS unit tests + compiler bundle freshness check
+npm run test:visual      # Dialect linter & visual diff self-test
+npm run test:compiler    # Compiler render-parity tests (requires Chromium)
+npm run test:admin-ui    # Headless Chromium admin UI harness
+composer test            # PHPUnit unit suite
+composer lint:phpstan    # PHPStan level 5 across src/
+composer lint:phpcs      # PHPCS security & i18n gate
+composer validate:readme # WordPress.org readme.txt validator
+```
 
-## Support And Security
+Set `OHC_CHROMIUM=/path/to/chromium` if Chromium is not at `/usr/bin/chromium`.
 
-- Read [SUPPORT.md](SUPPORT.md) before opening a question or bug report.
-- Use the structured [GitHub issue forms](https://github.com/kamilskicki/oxygen-html-converter/issues/new/choose) for reproducible bugs and feature requests.
-- Follow [SECURITY.md](SECURITY.md) and report vulnerabilities privately.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md), and [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).

@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.0-beta.1] — 2026-12-09
+
+### Changed (Reshaped Architecture)
+- Replaced the legacy server-side PHP conversion and Oxygen persistence stack with a **browser-side HTML/CSS/Tailwind compiler** (`compiler/ohc-compiler.js`) paired with a **server-side sanitisation and import bridge** (`src/Import/`) that delegates document, selector, and variable persistence to Oxygen Builder 6.2+'s first-party `html-to-page` importer.
+- Raised minimum requirements to **WordPress 6.9+**, **PHP 8.2+**, and **Oxygen Builder 6.2+** (Oxygen mode with **Agents & MCP** enabled).
+- Pages imported by `1.0.0-beta.1` store styles natively in Oxygen selectors and a single native `OxygenElements\CssCode` element for leftover CSS, eliminating any runtime dependency on this plugin.
+
+### Added
+- Single-screen admin tool at **Tools → HTML to Oxygen** (also linked under the Oxygen menu when present) with vanilla JS/CSS (no jQuery), HTML paste/file upload, collapsed Advanced options, `sandbox="allow-scripts"` + CSP compiler host, `sandbox=""` responsive preview (`1440 / 1100 / 900 / 600 / 390px`), plain-language analysis report, searchable target selector, opt-in replace, and one-level selective undo.
+- Slim AJAX controller (`src/Ajax/ImportController.php`): `oxy_html_import_compiled`, `oxy_html_undo_import`, `oxy_html_search_targets`, and `oxy_html_site_info`.
+- WordPress 6.9+ Abilities (`src/Abilities/ImportAbilities.php`) under category `oxygen-html-converter`: `oxygen-html-converter/import-compiled` and `oxygen-html-converter/undo-import`, exposed to MCP and marked destructive.
+- Independent server-side `DialectSanitizer` + streaming `CssTokenizer`, diff-based `ImportJournal` (`_ohc_import_journal`, `ohc_import_pending`) with ownership carry-forward and unmodified record pruning across replace imports, and `uninstall.php` cleanup for new journal keys.
+- Read-only `src/Legacy/LegacyStyleEmitter.php` + admin notice and tool-page section preserving runtime CSS for pages previously imported by `0.9.x` (`_oxy_html_converter_page_styles` and `oxy_html_converter_global_styles`).
+- Playwright CLI (`bin/ohc-compile.cjs`), compiler test suite (`tests/compiler/`), visual/dialect-lint harness (`tests/visual/`), headless admin UI harness (`tests/admin-ui/`), and compiler bundle freshness test.
+
+### Removed
+The following `0.9.x` features and hooks were removed because Oxygen 6.2's first-party importer owns persistence and the legacy stack drifted from Oxygen 6.2, dropped page CSS/variables in UI paths, and wrote base Tailwind utilities to unrendered `properties.design` paths:
+- **Builder `Ctrl+V` paste interception** and **builder import modal** (could not safely persist full CSS/variables and raced with open builder saves).
+- **Batch conversion endpoint** (`oxy_html_batch_convert`).
+- **Site-kit and brand-library import** (`SiteConfigurationImporter`, `BrandLibraryRepository`).
+- **Component auto-extraction** (`ComponentDetector`, `DesignDocumentBuilder`).
+- **WindPress class mode and cache reset** (`WindPressCacheResetService`, WindPress settings).
+- **Oxygen 6.1 support** and custom Oxygen storage/schema adapters (`TreeBuilder`, `ElementMapper`, `HtmlParser`, `StyleExtractor`, `OxygenSixStorageAdapter`, `OxygenPageImporter`, `OxygenSchemaValidator`, contract JSONs).
+- **Plugin settings page** (`register_setting` options for old class/element mapping modes).
+- **Obsolete hooks removed**: `oxy_html_converter_before_boot`, `oxy_html_converter_loaded`, `oxy_html_converter_core_init`, `oxy_html_converter_builder_script_data`, `oxy_html_converter_after_enqueue_builder_scripts`, and internal hooks from deleted `TreeBuilder`/`Ajax`/`Services` classes. (`oxy_html_converter_required_capability` is kept; `oxy_html_converter_import_requires_unfiltered_html` is available for multisite control.)
+
 ## [0.9.1-beta] — 2026-09-06
 
 ### Changed
