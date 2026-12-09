@@ -1,0 +1,602 @@
+// OHC Compiler - Stylesheet & CSS Rule Collection
+
+function parseDeclBlock(cssText) {
+  const decls = [];
+  if (!cssText) return decls;
+  const s = stripCssComments(cssText);
+  let i = 0;
+  const len = s.length;
+  while (i < len) {
+    while (i < len && /[\s;]/.test(s[i])) i++;
+    if (i >= len) break;
+    const colon = s.indexOf(':', i);
+    if (colon === -1) break;
+    const rawProp = s.slice(i, colon).trim();
+    const prop = rawProp.startsWith('--') ? rawProp : rawProp.toLowerCase();
+    i = colon + 1;
+    let valStart = i;
+    let paren = 0;
+    while (i < len) {
+      const ch = s[i];
+      if (ch === '\\') { i = skipEscape(s, i); continue; }
+      if (ch === '"' || ch === "'") { i = skipString(s, i); continue; }
+      if (ch === '(') paren++;
+      else if (ch === ')' && paren > 0) paren--;
+      else if (ch === ';' && paren === 0) break;
+      i++;
+    }
+    const rawSlice = s.slice(valStart, i);
+    let rawVal = rawSlice.trim();
+    if (i < len && s[i] === ';') i++;
+    if (!prop) continue;
+    if (!rawVal) {
+      if (prop.startsWith('--') && rawSlice.length > 0) {
+        decls.push({ prop, value: ' ', important: false });
+      }
+      continue;
+    }
+    let important = false;
+    const impMatch = /\s*!important\s*$/i.exec(rawVal);
+    if (impMatch) {
+      important = true;
+      rawVal = rawVal.slice(0, impMatch.index).trim();
+    }
+    if (rawVal || (prop.startsWith('--') && rawSlice.length > 0)) {
+      decls.push({ prop, value: rawVal || ' ', important });
+    }
+  }
+  return decls;
+}
+
+function splitTopLevelSpaces(val) {
+  const tokens = [];
+  let start = 0;
+  let paren = 0;
+  let i = 0;
+  const s = val.trim();
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === '\\') { i = skipEscape(s, i); continue; }
+    if (ch === '"' || ch === "'") { i = skipString(s, i); continue; }
+    if (ch === '(') paren++;
+    else if (ch === ')' && paren > 0) paren--;
+    else if (/\s/.test(ch) && paren === 0) {
+      if (i > start) tokens.push(s.slice(start, i));
+      while (i < s.length && /\s/.test(s[i])) i++;
+      start = i;
+      continue;
+    }
+    i++;
+  }
+  if (start < s.length) tokens.push(s.slice(start));
+  return tokens;
+}
+
+const BORDER_STYLES = new Set([
+  'none', 'hidden', 'dotted', 'dashed', 'solid', 'double', 'groove', 'ridge', 'inset', 'outset'
+]);
+
+function tryExpandVarBorderShorthand(prop, value, important) {
+  // Expand unambiguous border[-side]: <width> <style> <color> where one token uses var()
+  const sideMatch = /^border(?:-(top|right|bottom|left))?$/.exec(prop);
+  if (!sideMatch) return null;
+  const tokens = splitTopLevelSpaces(value);
+  if (tokens.length < 2 || tokens.length > 3) return null;
+  let width = null, style = null, color = null;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (BORDER_STYLES.has(t.toLowerCase()) && style === null) {
+      style = t;
+    } else if (/^(?:0|\d*\.?\d+(?:px|em|rem|%|pt|vw|vh)|thin|medium|thick)$/i.test(t) && width === null) {
+      width = t;
+    } else if (color === null) {
+      color = t;
+    } else {
+      return null;
+    }
+  }
+  if (!style) return null;
+  const sides = sideMatch[1] ? [sideMatch[1]] : ['top', 'right', 'bottom', 'left'];
+  const out = [];
+  for (let i = 0; i < sides.length; i++) {
+    const s = sides[i];
+    out.push({ prop: 'border-' + s + '-width', value: width || 'medium', important, isVarShorthand: false, coveredLonghands: null });
+    out.push({ prop: 'border-' + s + '-style', value: style, important, isVarShorthand: false, coveredLonghands: null });
+    out.push({ prop: 'border-' + s + '-color', value: color || 'currentcolor', important, isVarShorthand: false, coveredLonghands: null });
+  }
+  return out;
+}
+
+function findRawRuleDeclsFromCss(rawCss, selectorText) {
+  if (!rawCss || !selectorText) return null;
+  const clean = stripCssComments(rawCss);
+  // Normalize whitespace in target selector for tolerant matching
+  const targetNorm = selectorText.replace(/\s+/g, ' ').trim();
+  let i = 0;
+  const len = clean.length;
+  const matchedBodies = [];
+
+  function scanBlock(start, end) {
+    let pos = start;
+    while (pos < end) {
+      while (pos < end && /\s/.test(clean[pos])) pos++;
+      if (pos >= end) break;
+      const headerStart = pos;
+      while (pos < end && clean[pos] !== '{' && clean[pos] !== ';') {
+        if (clean[pos] === '\\') { pos = skipEscape(clean, pos); continue; }
+        if (clean[pos] === '"' || clean[pos] === "'") { pos = skipString(clean, pos); continue; }
+        pos++;
+      }
+      if (pos >= end) break;
+      if (clean[pos] === ';') { pos++; continue; }
+      const header = clean.slice(headerStart, pos).replace(/\s+/g, ' ').trim();
+      const closeBrace = skipBalanced(clean, pos, '{', '}');
+      const bodyStart = pos + 1;
+      const bodyEnd = closeBrace - 1;
+      if (header.startsWith('@')) {
+        if (/^@(?:media|supports|layer|container|document|scope)\b/i.test(header)) {
+          scanBlock(bodyStart, bodyEnd);
+        }
+      } else if (header === targetNorm) {
+        matchedBodies.push(clean.slice(bodyStart, bodyEnd));
+      }
+      pos = closeBrace;
+    }
+  }
+
+  scanBlock(0, len);
+  return matchedBodies.length > 0 ? matchedBodies.join(';') : null;
+}
+
+function extractDeclarations(styleDecl, scratchStyle, rawFallbackText, lazyRawCssGetter, rawSelectorText) {
+  const decls = [];
+  const emptyLonghands = new Set();
+  for (let i = 0; i < styleDecl.length; i++) {
+    const prop = styleDecl[i];
+    const val = styleDecl.getPropertyValue(prop);
+    const important = styleDecl.getPropertyPriority(prop) === 'important';
+    if (prop.startsWith('--')) {
+      // Preserve CSS valid-empty custom property values like `--tw-blur: ;`
+      const trimmed = val.trim();
+      decls.push({ prop, value: trimmed === '' ? ' ' : trimmed, important, isVarShorthand: false, coveredLonghands: null });
+    } else if (val === '') {
+      emptyLonghands.add(prop);
+    } else {
+      decls.push({ prop, value: val.trim(), important, isVarShorthand: false, coveredLonghands: null });
+    }
+  }
+
+  function applyVarShorthandsFromText(sourceText, prepend) {
+    const rawDecls = parseDeclBlock(sourceText);
+    const added = [];
+    for (let i = 0; i < rawDecls.length; i++) {
+      const rd = rawDecls[i];
+      if (rd.prop.startsWith('--')) continue;
+      if (rd.value.indexOf('var(') === -1) continue;
+      scratchStyle.cssText = '';
+      scratchStyle.setProperty(rd.prop, rd.value);
+      const covered = [];
+      for (let j = 0; j < scratchStyle.length; j++) {
+        covered.push(scratchStyle[j]);
+      }
+      if (covered.length === 0) continue;
+      const touchesEmpty = covered.some(p => emptyLonghands.has(p));
+      if (!touchesEmpty) continue;
+
+      const expandedBorder = tryExpandVarBorderShorthand(rd.prop, rd.value, rd.important);
+      if (expandedBorder) {
+        for (let k = 0; k < expandedBorder.length; k++) {
+          if (emptyLonghands.has(expandedBorder[k].prop)) {
+            added.push(expandedBorder[k]);
+            emptyLonghands.delete(expandedBorder[k].prop);
+          }
+        }
+      } else {
+        added.push({
+          prop: rd.prop,
+          value: rd.value,
+          important: rd.important,
+          isVarShorthand: true,
+          coveredLonghands: covered
+        });
+        for (let k = 0; k < covered.length; k++) emptyLonghands.delete(covered[k]);
+      }
+    }
+    if (added.length > 0) {
+      if (prepend) {
+        for (let i = added.length - 1; i >= 0; i--) decls.unshift(added[i]);
+      } else {
+        for (let i = 0; i < added.length; i++) decls.push(added[i]);
+      }
+    }
+  }
+
+  if (emptyLonghands.size > 0) {
+    applyVarShorthandsFromText(rawFallbackText || styleDecl.cssText, false);
+  }
+  // When a single rule overrides one longhand of a var() shorthand (e.g. padding: var(--p); padding-top: 6px;),
+  // Blink drops the shorthand from style.cssText. Recover it from raw stylesheet text!
+  if (emptyLonghands.size > 0 && typeof lazyRawCssGetter === 'function') {
+    const rawCss = lazyRawCssGetter();
+    const rawBody = findRawRuleDeclsFromCss(rawCss, rawSelectorText);
+    if (rawBody) {
+      // Prepend so explicit longhands in the same rule (like padding-top: 6px) keep higher declOrder!
+      applyVarShorthandsFromText(rawBody, true);
+    }
+  }
+
+  return decls;
+}
+
+function createLayerRegistry() {
+  const root = { name: '', children: [], map: new Map() };
+  let anonCounter = 0;
+
+  function ensurePath(fullName) {
+    const parts = fullName.split('.').filter(Boolean);
+    let node = root;
+    for (let i = 0; i < parts.length; i++) {
+      const seg = parts[i];
+      let child = node.map.get(seg);
+      if (!child) {
+        child = { name: node.name ? node.name + '.' + seg : seg, children: [], map: new Map() };
+        node.map.set(seg, child);
+        node.children.push(child);
+      }
+      node = child;
+    }
+    return node.name;
+  }
+
+  function registerStatement(prefix, nameList) {
+    for (let i = 0; i < nameList.length; i++) {
+      const n = String(nameList[i] || '').trim();
+      if (!n) continue;
+      ensurePath(prefix ? prefix + '.' + n : n);
+    }
+  }
+
+  function enterBlock(prefix, name) {
+    const clean = String(name || '').trim();
+    const seg = clean || ('__anon_' + (++anonCounter));
+    return ensurePath(prefix ? prefix + '.' + seg : seg);
+  }
+
+  function computeRanks() {
+    const ranks = new Map();
+    let idx = 0;
+    function walk(node) {
+      for (let i = 0; i < node.children.length; i++) {
+        walk(node.children[i]);
+      }
+      if (node.name) {
+        ranks.set(node.name, idx++);
+      }
+    }
+    walk(root);
+    return ranks;
+  }
+
+  return { registerStatement, enterBlock, computeRanks };
+}
+
+function resolveNestedSelector(parentSel, childSel) {
+  const parentParts = splitSelectorList(parentSel);
+  const childParts = splitSelectorList(childSel);
+  const combined = [];
+  for (let i = 0; i < parentParts.length; i++) {
+    const p = parentParts[i];
+    for (let j = 0; j < childParts.length; j++) {
+      const c = childParts[j];
+      if (c.indexOf('&') !== -1) {
+        combined.push(c.replace(/&/g, ':is(' + p + ')'));
+      } else {
+        combined.push(p + ' ' + c);
+      }
+    }
+  }
+  return combined.join(', ');
+}
+
+function extractImportsFromCssText(cssText) {
+  const imports = [];
+  const stripped = cssText.replace(/@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^)\s;]+))(?:\s*\))?([^;]*);/gi, (m, u1, u2, u3, media) => {
+    const url = u1 || u2 || u3 || '';
+    if (url) imports.push({ url: url.trim(), media: (media || '').trim() });
+    return '';
+  });
+  return { imports, stripped };
+}
+
+async function collectAllRules(options, reportData) {
+  const scratchEl = document.createElement('div');
+  const scratchStyle = scratchEl.style;
+
+  const styleRules = [];
+  const keyframes = new Map(); // name -> { name, cssText, order }
+  const fontFaces = [];
+  const propertyRules = [];
+  const fontImports = [];
+  const fontImportSet = new Set();
+  const seenSheetHrefs = new Set();
+  const layerRegistry = createLayerRegistry();
+  let orderCounter = 0;
+
+  function addFontImport(url) {
+    if (!url || fontImportSet.has(url)) return;
+    fontImportSet.add(url);
+    fontImports.push(url);
+    reportData.externalAssets.fonts.push(url);
+  }
+
+  async function parseExternalCss(href, parentMediaStack, layerPrefix, isFontSheet) {
+    if (!href || seenSheetHrefs.has(href)) return;
+    seenSheetHrefs.add(href);
+    if (typeof options.fetchStylesheet !== 'function') {
+      if (!isFontSheet) {
+        reportData.unreadableStylesheets.push(href);
+        reportData.warnings.push('Cross-origin stylesheet unreadable (no fetchStylesheet callback): ' + href);
+      }
+      return;
+    }
+    let text = null;
+    try {
+      text = await options.fetchStylesheet(href);
+    } catch (err) {
+      if (!isFontSheet) {
+        reportData.unreadableStylesheets.push(href);
+        reportData.warnings.push('Failed to fetch stylesheet ' + href + ': ' + (err && err.message ? err.message : String(err)));
+      }
+      return;
+    }
+    if (!text) {
+      if (!isFontSheet) {
+        reportData.unreadableStylesheets.push(href);
+      }
+      return;
+    }
+    const { imports, stripped } = extractImportsFromCssText(text);
+    for (let i = 0; i < imports.length; i++) {
+      let impUrl = imports[i].url;
+      try { impUrl = new URL(impUrl, href).href; } catch (e) {}
+      const impIsFont = isGoogleFontUrl(impUrl);
+      if (impIsFont) addFontImport(impUrl);
+      const nextMedia = imports[i].media && imports[i].media !== 'all'
+        ? parentMediaStack.concat([imports[i].media])
+        : parentMediaStack;
+      await parseExternalCss(impUrl, nextMedia, layerPrefix, impIsFont);
+    }
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(stripped);
+      await walkRuleList(sheet.cssRules, parentMediaStack, layerPrefix, null, isFontSheet, href, () => stripped);
+    } catch (err) {
+      reportData.warnings.push('Failed to parse fetched CSS from ' + href + ': ' + (err && err.message ? err.message : String(err)));
+    }
+  }
+
+  async function walkRuleList(cssRules, mediaStack, layerPrefix, parentSelector, skipFontFace, baseHref, rawCssGetter) {
+    if (!cssRules) return;
+    for (let i = 0; i < cssRules.length; i++) {
+      const rule = cssRules[i];
+      if (!rule) continue;
+      const ctorName = rule.constructor ? rule.constructor.name : '';
+
+      if (ctorName === 'CSSLayerStatementRule' || (rule.nameList && !rule.cssRules)) {
+        layerRegistry.registerStatement(layerPrefix, rule.nameList || []);
+        continue;
+      }
+
+      if (ctorName === 'CSSLayerBlockRule') {
+        const fullLayer = layerRegistry.enterBlock(layerPrefix, rule.name || '');
+        await walkRuleList(rule.cssRules, mediaStack, fullLayer, parentSelector, skipFontFace, baseHref, rawCssGetter);
+        continue;
+      }
+
+      if (rule.type === CSSRule.IMPORT_RULE) {
+        const href = rule.href;
+        let absHref = href;
+        try { absHref = new URL(href, baseHref || document.baseURI).href; } catch (e) {}
+        const impIsFont = isGoogleFontUrl(absHref);
+        if (impIsFont) addFontImport(absHref);
+        const mediaText = rule.media ? normalizeMediaCondition(rule.media.mediaText) : '';
+        const nextMedia = mediaText && mediaText !== 'all' ? mediaStack.concat([mediaText]) : mediaStack;
+        let childRules = null;
+        try {
+          if (rule.styleSheet) childRules = rule.styleSheet.cssRules;
+        } catch (e) {
+          childRules = null;
+        }
+        if (childRules) {
+          await walkRuleList(childRules, nextMedia, layerPrefix, parentSelector, skipFontFace || impIsFont, absHref, null);
+        } else {
+          await parseExternalCss(absHref, nextMedia, layerPrefix, impIsFont);
+        }
+        continue;
+      }
+
+      if (rule.type === CSSRule.MEDIA_RULE) {
+        const cond = normalizeMediaCondition(rule.conditionText || (rule.media ? rule.media.mediaText : ''));
+        const nextMedia = cond && cond !== 'all' ? mediaStack.concat([cond]) : mediaStack;
+        await walkRuleList(rule.cssRules, nextMedia, layerPrefix, parentSelector, skipFontFace, baseHref, rawCssGetter);
+        continue;
+      }
+
+      if (rule.type === CSSRule.SUPPORTS_RULE) {
+        const cond = rule.conditionText || '';
+        let supported = false;
+        try {
+          supported = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' ? CSS.supports(cond) : true;
+        } catch (e) {
+          supported = false;
+        }
+        if (supported) {
+          await walkRuleList(rule.cssRules, mediaStack, layerPrefix, parentSelector, skipFontFace, baseHref, rawCssGetter);
+        }
+        continue;
+      }
+
+      if (rule.type === CSSRule.KEYFRAMES_RULE) {
+        if (rule.name) {
+          keyframes.set(rule.name, { name: rule.name, cssText: rule.cssText, order: ++orderCounter });
+        }
+        continue;
+      }
+
+      if (rule.type === CSSRule.FONT_FACE_RULE) {
+        if (!skipFontFace) {
+          const fam = rule.style ? rule.style.getPropertyValue('font-family') : '';
+          fontFaces.push({
+            fontFamily: fam.replace(/^['"]|['"]$/g, '').trim().toLowerCase(),
+            cssText: rule.cssText,
+            order: ++orderCounter
+          });
+        }
+        continue;
+      }
+
+      if (ctorName === 'CSSPropertyRule') {
+        propertyRules.push({ name: rule.name || '', cssText: rule.cssText });
+        continue;
+      }
+
+      if (ctorName === 'CSSNestedDeclarations' && parentSelector && rule.style) {
+        const decls = extractDeclarations(rule.style, scratchStyle, null, rawCssGetter, parentSelector);
+        if (decls.length > 0) {
+          const rawSelectors = splitSelectorList(parentSelector);
+          const ruleOrder = ++orderCounter;
+          const expanded = [];
+          for (let s = 0; s < rawSelectors.length; s++) {
+            const vars = expandDynamicIsWhere(rawSelectors[s]);
+            for (let v = 0; v < vars.length; v++) {
+              const analyzed = analyzeSelector(vars[v].selector, vars[v].specificity);
+              if (analyzed) expanded.push(analyzed);
+            }
+          }
+          if (expanded.length > 0) {
+            styleRules.push({
+              order: ruleOrder,
+              layerName: layerPrefix || null,
+              layerRank: Infinity,
+              mediaStack: mediaStack.slice(),
+              mediaKey: mediaStack.join(' && '),
+              selectors: expanded,
+              declarations: decls,
+              rawSelectorText: parentSelector
+            });
+          }
+        }
+        continue;
+      }
+
+      if (rule.type === CSSRule.STYLE_RULE) {
+        const selText = parentSelector ? resolveNestedSelector(parentSelector, rule.selectorText) : rule.selectorText;
+        const decls = extractDeclarations(rule.style, scratchStyle, null, rawCssGetter, rule.selectorText);
+        if (decls.length > 0 && selText) {
+          const rawSelectors = splitSelectorList(selText);
+          const ruleOrder = ++orderCounter;
+          const expanded = [];
+          for (let s = 0; s < rawSelectors.length; s++) {
+            const vars = expandDynamicIsWhere(rawSelectors[s]);
+            for (let v = 0; v < vars.length; v++) {
+              const analyzed = analyzeSelector(vars[v].selector, vars[v].specificity);
+              if (analyzed) expanded.push(analyzed);
+            }
+          }
+          if (expanded.length > 0) {
+            styleRules.push({
+              order: ruleOrder,
+              layerName: layerPrefix || null,
+              layerRank: Infinity, // filled after layer tree walk
+              mediaStack: mediaStack.slice(),
+              mediaKey: mediaStack.join(' && '),
+              selectors: expanded,
+              declarations: decls,
+              rawSelectorText: selText
+            });
+          }
+        }
+        // CSS Nesting: handle nested rules inside CSSStyleRule
+        if (rule.cssRules && rule.cssRules.length > 0) {
+          await walkRuleList(rule.cssRules, mediaStack, layerPrefix, selText, skipFontFace, baseHref, rawCssGetter);
+        }
+        continue;
+      }
+
+      if (ctorName === 'CSSContainerRule' || ctorName === 'CSSScopeRule' || ctorName === 'CSSStartingStyleRule') {
+        reportData.warnings.push('Unsupported at-rule skipped/partial: ' + ctorName);
+        continue;
+      }
+    }
+  }
+
+  // First scan <link rel="stylesheet"> to ensure Google Fonts links are captured even if offline
+  const linkEls = document.querySelectorAll('link[rel]');
+  for (let i = 0; i < linkEls.length; i++) {
+    const rel = (linkEls[i].getAttribute('rel') || '').toLowerCase().split(/\s+/);
+    if (rel.includes('stylesheet')) {
+      const href = linkEls[i].href || linkEls[i].getAttribute('href');
+      if (href && isGoogleFontUrl(href)) {
+        addFontImport(href);
+      }
+    }
+  }
+
+  // Walk document.styleSheets in cascade order
+  const sheets = Array.from(document.styleSheets || []);
+  reportData.input.stylesheets = sheets.length;
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i];
+    if (sheet.disabled) continue;
+    // Skip any synthetic host/compiler style elements if present
+    if (sheet.ownerNode && sheet.ownerNode.hasAttribute && (
+      sheet.ownerNode.hasAttribute('data-ohc-host') ||
+      sheet.ownerNode.hasAttribute('data-ohc-harness')
+    )) {
+      continue;
+    }
+    const href = sheet.href || null;
+    const isFontSheet = href ? isGoogleFontUrl(href) : false;
+    if (isFontSheet) addFontImport(href);
+    const ownerMedia = sheet.media ? normalizeMediaCondition(sheet.media.mediaText) : '';
+    const initMedia = ownerMedia && ownerMedia !== 'all' ? [ownerMedia] : [];
+
+    let cssRules = null;
+    try {
+      cssRules = sheet.cssRules;
+    } catch (e) {
+      cssRules = null;
+    }
+
+    if (cssRules) {
+      if (href) seenSheetHrefs.add(href);
+      const rawGetter = (sheet.ownerNode && sheet.ownerNode.tagName && sheet.ownerNode.tagName.toLowerCase() === 'style')
+        ? () => sheet.ownerNode.textContent || ''
+        : null;
+      await walkRuleList(cssRules, initMedia, '', null, isFontSheet, href, rawGetter);
+    } else if (href) {
+      await parseExternalCss(href, initMedia, '', isFontSheet);
+    }
+  }
+
+  // Finalize @layer ranks
+  const layerRanks = layerRegistry.computeRanks();
+  for (let i = 0; i < styleRules.length; i++) {
+    const r = styleRules[i];
+    if (r.layerName) {
+      r.layerRank = layerRanks.has(r.layerName) ? layerRanks.get(r.layerName) : 0;
+    } else {
+      r.layerRank = Infinity;
+    }
+  }
+
+  reportData.input.rules = styleRules.length;
+
+  return {
+    styleRules,
+    keyframes,
+    fontFaces,
+    propertyRules,
+    fontImports
+  };
+}

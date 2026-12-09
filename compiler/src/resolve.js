@@ -1,0 +1,787 @@
+// OHC Compiler - Post-Cascade Resolution, Host-Default Elision, Custom Props, SVG Box & Band Compression
+
+const SAFE_BOILERPLATE_INHERITED = new Set([
+  'font-variant-ligatures', 'font-variant-caps', 'font-variant-numeric',
+  'font-variant-east-asian', 'font-variant-alternates', 'font-variant-position',
+  'font-variant-emoji', 'font-optical-sizing', 'font-size-adjust',
+  'font-kerning', 'font-feature-settings', 'font-variation-settings',
+  'font-language-override'
+]);
+
+const BORDER_SIDES = ['top', 'right', 'bottom', 'left'];
+
+const ROOT_DROP_PROPS = new Set([
+  'margin-top', 'margin-right', 'margin-bottom', 'margin-left'
+]);
+
+function finalizeRecord(rec, bands) {
+  const bandMaps = [];
+  for (let b = 0; b < bands.length; b++) {
+    const tMap = new Map();
+    for (const [tKey, w] of rec.bandTargets[b].entries()) {
+      const fin = finalizeWinnerMap(w);
+      if (fin.size > 0) tMap.set(tKey, fin);
+    }
+    bandMaps.push(tMap);
+  }
+  const verbatimMaps = new Map();
+  for (const [mKey, tMap] of rec.verbatimTargets.entries()) {
+    const outT = new Map();
+    for (const [tKey, w] of tMap.entries()) {
+      const fin = finalizeWinnerMap(w);
+      if (fin.size > 0) outT.set(tKey, fin);
+    }
+    if (outT.size > 0) verbatimMaps.set(mKey, outT);
+  }
+  return {
+    el: rec.el,
+    docOrder: rec.docOrder,
+    isSvgDescendant: rec.isSvgDescendant,
+    owningSvg: rec.owningSvg,
+    isRoot: false,
+    tag: rec.el && rec.el.tagName ? rec.el.tagName.toLowerCase() : 'div',
+    inputType: rec.el && rec.el.tagName && rec.el.tagName.toLowerCase() === 'input'
+      ? (rec.el.getAttribute('type') || 'text').toLowerCase()
+      : null,
+    bandMaps,
+    verbatimMaps,
+    ctxMeta: rec.ctxMeta,
+    // Populated after band compression:
+    compressedBands: null, // array of Map<targetKey, Map<prop, {value, important, isVarShorthand, afterShorthand}>>
+    compressedVerbatim: null // Map<mediaKey, Map<targetKey, Map<prop, ...>>>
+  };
+}
+
+function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel) {
+  const rootFin = {
+    el: rootSentinel,
+    docOrder: -1,
+    isSvgDescendant: false,
+    owningSvg: null,
+    isRoot: true,
+    tag: 'div',
+    inputType: null,
+    bandMaps: [],
+    verbatimMaps: new Map(),
+    ctxMeta: new Map(),
+    compressedBands: null,
+    compressedVerbatim: null
+  };
+
+  for (let b = 0; b < bands.length; b++) {
+    const mergedT = new Map();
+    const allTargets = new Set();
+    for (const k of htmlFin.bandMaps[b].keys()) allTargets.add(k);
+    for (const k of bodyFin.bandMaps[b].keys()) allTargets.add(k);
+
+    for (const tKey of allTargets) {
+      const hProps = htmlFin.bandMaps[b].get(tKey);
+      const bProps = bodyFin.bandMaps[b].get(tKey);
+      const out = new Map();
+      if (hProps) {
+        for (const [p, entry] of hProps.entries()) {
+          if (tKey === 'self' && ROOT_DROP_PROPS.has(p)) continue;
+          if (tKey === 'self' && (p === 'width' || p === 'height') && entry.value === '100%') continue;
+          out.set(p, entry);
+        }
+      }
+      if (bProps) {
+        for (const [p, entry] of bProps.entries()) {
+          if (tKey === 'self' && ROOT_DROP_PROPS.has(p)) continue;
+          // Body wins over html for the same property
+          out.set(p, entry);
+        }
+      }
+      if (out.size > 0) mergedT.set(tKey, out);
+    }
+    rootFin.bandMaps.push(mergedT);
+  }
+
+  // Merge verbatim maps from html and body (body wins)
+  const allMedia = new Set();
+  for (const k of htmlFin.verbatimMaps.keys()) allMedia.add(k);
+  for (const k of bodyFin.verbatimMaps.keys()) allMedia.add(k);
+  for (const mKey of allMedia) {
+    const hM = htmlFin.verbatimMaps.get(mKey);
+    const bM = bodyFin.verbatimMaps.get(mKey);
+    const outT = new Map();
+    const tKeys = new Set();
+    if (hM) for (const k of hM.keys()) tKeys.add(k);
+    if (bM) for (const k of bM.keys()) tKeys.add(k);
+    for (const tKey of tKeys) {
+      const out = new Map();
+      if (hM && hM.has(tKey)) {
+        for (const [p, e] of hM.get(tKey).entries()) {
+          if (tKey === 'self' && ROOT_DROP_PROPS.has(p)) continue;
+          out.set(p, e);
+        }
+      }
+      if (bM && bM.has(tKey)) {
+        for (const [p, e] of bM.get(tKey).entries()) {
+          if (tKey === 'self' && ROOT_DROP_PROPS.has(p)) continue;
+          out.set(p, e);
+        }
+      }
+      if (out.size > 0) outT.set(tKey, out);
+    }
+    if (outT.size > 0) rootFin.verbatimMaps.set(mKey, outT);
+  }
+
+  // If root has a visible background in B0 and no min-height, add min-height: 100vh so viewport canvas matches body
+  const baseSelf = rootFin.bandMaps[0].get('self');
+  if (baseSelf) {
+    const bgc = baseSelf.get('background-color');
+    const bgi = baseSelf.get('background-image');
+    const bgSh = baseSelf.get('background');
+    const hasBg = Boolean(
+      (bgc && bgc.value !== 'transparent' && bgc.value !== 'rgba(0, 0, 0, 0)' && bgc.value !== 'initial') ||
+      (bgi && bgi.value !== 'none' && bgi.value !== 'initial') ||
+      bgSh
+    );
+    if (hasBg && !baseSelf.has('min-height')) {
+      for (let b = 0; b < bands.length; b++) {
+        let sMap = rootFin.bandMaps[b].get('self');
+        if (!sMap) {
+          sMap = new Map();
+          rootFin.bandMaps[b].set('self', sMap);
+        }
+        if (!sMap.has('min-height')) {
+          sMap.set('min-height', { value: '100vh', important: false, prio: [-1, 0, 0, 0, 0, 0, 0] });
+        }
+      }
+    }
+  }
+
+  return rootFin;
+}
+
+function seedUaVsHostDeltas(fin, bands, hostDefaults) {
+  if (fin.isRoot || fin.isSvgDescendant || fin.tag === 'svg') return;
+  const diffs = hostDefaults.getHostVsUaDiffs(fin.tag, fin.inputType);
+  if (!diffs || diffs.size === 0) return;
+
+  const isAnchorWithHref = fin.tag === 'a' && fin.el && fin.el.hasAttribute && fin.el.hasAttribute('href');
+  const baseSelf = fin.bandMaps[0].get('self');
+  const hasExplicitBoxSize = baseSelf && (
+    baseSelf.has('width') || baseSelf.has('height') ||
+    baseSelf.has('min-width') || baseSelf.has('max-width') ||
+    baseSelf.has('min-height') || baseSelf.has('max-height')
+  );
+  const hasPadOrBorder = baseSelf && (
+    baseSelf.has('padding-top') || baseSelf.has('padding-right') ||
+    baseSelf.has('padding-bottom') || baseSelf.has('padding-left') ||
+    baseSelf.has('border-top-width') || baseSelf.has('border-left-width') ||
+    baseSelf.has('padding') || baseSelf.has('border')
+  );
+
+  for (const [prop, diff] of diffs.entries()) {
+    if (prop === 'box-sizing' && !(hasExplicitBoxSize && hasPadOrBorder)) continue;
+    if (fin.tag === 'a' && !isAnchorWithHref && (prop === 'color' || prop === 'text-decoration-line')) continue;
+    // Do not seed color on non-link elements unless UA differs (e.g. button/input inherits or has UA color)
+    if (prop === 'color' && fin.tag !== 'a' && fin.tag !== 'button' && fin.tag !== 'input' && fin.tag !== 'select' && fin.tag !== 'textarea') continue;
+    // Skip cursor seeding on button if author didn't care (no visual impact on static screenshot)
+    if (prop === 'cursor') continue;
+
+    for (let b = 0; b < bands.length; b++) {
+      let sMap = fin.bandMaps[b].get('self');
+      if (sMap && sMap.has(prop)) continue;
+      // Check if covered by a varShorthand
+      if (sMap) {
+        let covered = false;
+        for (const [k, v] of sMap.entries()) {
+          if (v.isVarShorthand && prop.startsWith(k)) { covered = true; break; }
+        }
+        if (covered) continue;
+      }
+      if (!sMap) {
+        sMap = new Map();
+        fin.bandMaps[b].set('self', sMap);
+      }
+      sMap.set(prop, {
+        value: diff.uaVal,
+        important: false,
+        prio: [-1, 0, 0, 0, 0, 0, 0],
+        isUaSeed: true
+      });
+    }
+  }
+}
+
+function pruneUselessPseudoElements(fin, bands) {
+  const peTargets = new Set();
+  for (let b = 0; b < bands.length; b++) {
+    for (const tKey of fin.bandMaps[b].keys()) {
+      if (tKey.endsWith('::before') || tKey.endsWith('::after')) peTargets.add(tKey);
+    }
+  }
+  for (const tMap of fin.verbatimMaps.values()) {
+    for (const tKey of tMap.keys()) {
+      if (tKey.endsWith('::before') || tKey.endsWith('::after')) peTargets.add(tKey);
+    }
+  }
+
+  for (const tKey of peTargets) {
+    let hasContent = false;
+    for (let b = 0; b < bands.length; b++) {
+      const pMap = fin.bandMaps[b].get(tKey);
+      if (pMap && pMap.has('content')) {
+        const cv = pMap.get('content').value;
+        if (cv && cv !== 'none' && cv !== 'normal') { hasContent = true; break; }
+      }
+    }
+    if (!hasContent) {
+      for (const tMap of fin.verbatimMaps.values()) {
+        const pMap = tMap.get(tKey);
+        if (pMap && pMap.has('content')) {
+          const cv = pMap.get('content').value;
+          if (cv && cv !== 'none' && cv !== 'normal') { hasContent = true; break; }
+        }
+      }
+    }
+    if (!hasContent) {
+      for (let b = 0; b < bands.length; b++) fin.bandMaps[b].delete(tKey);
+      for (const tMap of fin.verbatimMaps.values()) tMap.delete(tKey);
+    }
+  }
+}
+
+function filterOutrankedStatesAndVerbatim(fin, bands) {
+  // Step 5: drop self:state declarations strictly outranked by self winner in same band
+  for (let b = 0; b < bands.length; b++) {
+    const selfMap = fin.bandMaps[b].get('self');
+    if (!selfMap) continue;
+    for (const [tKey, tMap] of fin.bandMaps[b].entries()) {
+      if (tKey === 'self' || tKey.indexOf('::') !== -1) continue;
+      for (const [prop, entry] of Array.from(tMap.entries())) {
+        const selfEntry = selfMap.get(prop);
+        if (selfEntry && !selfEntry.isUaSeed && comparePriority(selfEntry.prio, entry.prio) > 0) {
+          tMap.delete(prop);
+        }
+      }
+      if (tMap.size === 0) fin.bandMaps[b].delete(tKey);
+    }
+  }
+
+  // Step 4: drop verbatim media declarations strictly outranked by band winner across all bands
+  for (const [mKey, tMap] of Array.from(fin.verbatimMaps.entries())) {
+    for (const [tKey, pMap] of Array.from(tMap.entries())) {
+      for (const [prop, entry] of Array.from(pMap.entries())) {
+        let outrankedInAllBands = true;
+        for (let b = 0; b < bands.length; b++) {
+          const bandT = fin.bandMaps[b].get(tKey);
+          const bandEntry = bandT ? bandT.get(prop) : null;
+          if (!bandEntry || bandEntry.isUaSeed || comparePriority(entry.prio, bandEntry.prio) >= 0) {
+            outrankedInAllBands = false;
+            break;
+          }
+        }
+        if (outrankedInAllBands) {
+          pMap.delete(prop);
+        }
+      }
+      if (pMap.size === 0) tMap.delete(tKey);
+    }
+    if (tMap.size === 0) fin.verbatimMaps.delete(mKey);
+  }
+}
+
+function pruneZeroWidthBorders(fin, bands, hostDefaults) {
+  if (fin.isRoot || fin.isSvgDescendant) return;
+  for (let s = 0; s < BORDER_SIDES.length; s++) {
+    const side = BORDER_SIDES[s];
+    const wProp = 'border-' + side + '-width';
+    const sProp = 'border-' + side + '-style';
+    const cProp = 'border-' + side + '-color';
+
+    const hostW = hostDefaults.getHostComputed(fin.tag, fin.inputType, wProp);
+    if (hostW !== '0px') continue;
+
+    let hasNonZeroWidth = false;
+    function checkMap(pMap) {
+      if (!pMap) return;
+      if (pMap.has('border') || pMap.has('border-' + side) || pMap.has('border-width')) {
+        hasNonZeroWidth = true;
+        return;
+      }
+      const sEntry = pMap.get(sProp);
+      if (sEntry && (sEntry.value === 'none' || sEntry.value === 'hidden')) {
+        return;
+      }
+      const wEntry = pMap.get(wProp);
+      if (wEntry && wEntry.value !== '0px' && wEntry.value !== '0' && wEntry.value !== 'initial') {
+        hasNonZeroWidth = true;
+      }
+    }
+
+    for (let b = 0; b < bands.length; b++) {
+      for (const pMap of fin.bandMaps[b].values()) {
+        checkMap(pMap);
+        if (hasNonZeroWidth) break;
+      }
+      if (hasNonZeroWidth) break;
+    }
+    if (!hasNonZeroWidth) {
+      for (const tMap of fin.verbatimMaps.values()) {
+        for (const pMap of tMap.values()) {
+          checkMap(pMap);
+          if (hasNonZeroWidth) break;
+        }
+        if (hasNonZeroWidth) break;
+      }
+    }
+
+    if (!hasNonZeroWidth) {
+      for (let b = 0; b < bands.length; b++) {
+        const selfMap = fin.bandMaps[b].get('self');
+        if (selfMap) {
+          selfMap.delete(wProp);
+          selfMap.delete(sProp);
+          selfMap.delete(cProp);
+        }
+      }
+    }
+  }
+}
+
+function elideHostDefaults(fin, bands, hostDefaults) {
+  if (fin.isRoot || fin.isSvgDescendant) return;
+  const allSelfProps = new Set();
+  for (let b = 0; b < bands.length; b++) {
+    const sm = fin.bandMaps[b].get('self');
+    if (sm) for (const p of sm.keys()) allSelfProps.add(p);
+  }
+
+  for (const prop of allSelfProps) {
+    if (prop.startsWith('--')) continue;
+    // Never elide width/height/display on <svg> root (wrapper rules depend on them)
+    if (fin.tag === 'svg' && (prop === 'width' || prop === 'height' || prop === 'display')) continue;
+
+    if (SAFE_BOILERPLATE_INHERITED.has(prop)) {
+      let allDefault = true;
+      for (let b = 0; b < bands.length; b++) {
+        const sm = fin.bandMaps[b].get('self');
+        const e = sm ? sm.get(prop) : null;
+        if (e && e.value !== 'initial' && e.value !== 'normal' && e.value !== 'auto' && e.value !== 'none') {
+          allDefault = false;
+          break;
+        }
+      }
+      if (allDefault) {
+        for (let b = 0; b < bands.length; b++) {
+          const sm = fin.bandMaps[b].get('self');
+          if (sm) sm.delete(prop);
+        }
+      }
+      continue;
+    }
+
+    if (isInheritedProp(prop)) continue;
+
+    // Non-inherited property: if all bands match host default (or absent), elide!
+    let allMatchHost = true;
+    for (let b = 0; b < bands.length; b++) {
+      const sm = fin.bandMaps[b].get('self');
+      const e = sm ? sm.get(prop) : null;
+      if (!e) continue;
+      if (e.isVarShorthand || !hostDefaults.matchesHostDefault(fin.tag, fin.inputType, prop, e.value)) {
+        allMatchHost = false;
+        break;
+      }
+    }
+    if (allMatchHost) {
+      for (let b = 0; b < bands.length; b++) {
+        const sm = fin.bandMaps[b].get('self');
+        if (sm) sm.delete(prop);
+      }
+    }
+  }
+}
+
+function normalizeSvgAttrLength(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  if (/^\d+(?:\.\d+)?$/.test(s)) return s + 'px';
+  return s;
+}
+
+function finalizeSvgBoxSizing(fin, bands, svgBoxes) {
+  if (fin.tag !== 'svg' || fin.isSvgDescendant) return;
+  const box = svgBoxes.get(fin.el);
+  const attrW = normalizeSvgAttrLength(fin.el.getAttribute('width'));
+  const attrH = normalizeSvgAttrLength(fin.el.getAttribute('height'));
+  const fallbackW = attrW || (box && box.width > 0 ? (Math.round(box.width * 100) / 100) + 'px' : null);
+  const fallbackH = attrH || (box && box.height > 0 ? (Math.round(box.height * 100) / 100) + 'px' : null);
+
+  for (let b = 0; b < bands.length; b++) {
+    let sm = fin.bandMaps[b].get('self');
+    if (!sm) {
+      sm = new Map();
+      fin.bandMaps[b].set('self', sm);
+    }
+    if (!sm.has('width') && fallbackW) {
+      sm.set('width', { value: fallbackW, important: false, prio: [-1, 0, 0, 0, 0, 0, 0] });
+    }
+    if (!sm.has('height') && fallbackH) {
+      sm.set('height', { value: fallbackH, important: false, prio: [-1, 0, 0, 0, 0, 0, 0] });
+    }
+    // Wrapper <div class="GEN ohc-svg"> defaults to display:inline-flex.
+    // A <div> with display:inline ignores width/height, so map inline -> inline-flex!
+    const curDisp = sm.get('display');
+    if (curDisp && curDisp.value === 'inline') {
+      sm.set('display', { value: 'inline-flex', important: curDisp.important, prio: curDisp.prio });
+    } else if (!curDisp && box && box.display && box.display !== 'inline' && box.display !== 'inline-flex') {
+      sm.set('display', { value: box.display, important: false, prio: [-1, 0, 0, 0, 0, 0, 0] });
+    }
+  }
+}
+
+function pruneAndHoistCustomProps(rootFin, allFins, bands, keyframes, propertyRules) {
+  // 1. Collect all var(--x) references transitively
+  const referenced = new Set();
+  const varDefDeps = new Map(); // --x -> Set<--y>
+
+  function scanDecls(pMap) {
+    if (!pMap) return;
+    for (const [prop, entry] of pMap.entries()) {
+      if (prop.startsWith('--')) {
+        if (entry.value && entry.value.indexOf('var(') !== -1) {
+          let deps = varDefDeps.get(prop);
+          if (!deps) { deps = new Set(); varDefDeps.set(prop, deps); }
+          extractVarRefs(entry.value, deps);
+        }
+      } else {
+        extractVarRefs(entry.value, referenced);
+      }
+    }
+  }
+
+  const allWithRoot = [rootFin].concat(allFins);
+  for (let i = 0; i < allWithRoot.length; i++) {
+    const fin = allWithRoot[i];
+    for (let b = 0; b < bands.length; b++) {
+      for (const pMap of fin.bandMaps[b].values()) scanDecls(pMap);
+    }
+    for (const tMap of fin.verbatimMaps.values()) {
+      for (const pMap of tMap.values()) scanDecls(pMap);
+    }
+  }
+  for (const kf of keyframes.values()) extractVarRefs(kf.cssText, referenced);
+  for (let i = 0; i < propertyRules.length; i++) {
+    if (propertyRules[i].name) referenced.add(propertyRules[i].name);
+    extractVarRefs(propertyRules[i].cssText, referenced);
+  }
+
+  // Transitive closure over varDefDeps
+  const queue = Array.from(referenced);
+  while (queue.length > 0) {
+    const v = queue.pop();
+    const deps = varDefDeps.get(v);
+    if (!deps) continue;
+    for (const d of deps) {
+      if (!referenced.has(d)) {
+        referenced.add(d);
+        queue.push(d);
+      }
+    }
+  }
+
+  // 2. Drop all unreferenced custom properties everywhere
+  for (let i = 0; i < allWithRoot.length; i++) {
+    const fin = allWithRoot[i];
+    for (let b = 0; b < bands.length; b++) {
+      for (const pMap of fin.bandMaps[b].values()) {
+        for (const prop of Array.from(pMap.keys())) {
+          if (prop.startsWith('--') && !referenced.has(prop)) {
+            pMap.delete(prop);
+          }
+        }
+      }
+    }
+    for (const tMap of fin.verbatimMaps.values()) {
+      for (const pMap of tMap.values()) {
+        for (const prop of Array.from(pMap.keys())) {
+          if (prop.startsWith('--') && !referenced.has(prop)) {
+            pMap.delete(prop);
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Identify root custom-prop defaults (in B0..B4) and prune redundant universal resets on descendants
+  // Build fast lookup: element -> fin
+  const finByEl = new Map();
+  for (let i = 0; i < allFins.length; i++) finByEl.set(allFins[i].el, allFins[i]);
+
+  // Precompute which elements have non-root values for each referenced custom prop (in ANY band/target/verbatim)
+  const rootBaseSelf = rootFin.bandMaps[0].get('self') || new Map();
+  const rootVarDefaults = new Map();
+  for (const [p, e] of rootBaseSelf.entries()) {
+    if (p.startsWith('--')) rootVarDefaults.set(p, e.value);
+  }
+
+  // Track which elements override each custom prop to something != root default (or in state/verbatim)
+  const overriddenByEl = new Map(); // el -> Set<--prop>
+  for (let i = 0; i < allFins.length; i++) {
+    const fin = allFins[i];
+    let ovSet = null;
+    for (let b = 0; b < bands.length; b++) {
+      for (const [tKey, pMap] of fin.bandMaps[b].entries()) {
+        for (const [p, e] of pMap.entries()) {
+          if (!p.startsWith('--')) continue;
+          const rootVal = rootVarDefaults.get(p);
+          if (tKey !== 'self' || rootVal === undefined || e.value !== rootVal) {
+            if (!ovSet) { ovSet = new Set(); overriddenByEl.set(fin.el, ovSet); }
+            ovSet.add(p);
+          }
+        }
+      }
+    }
+    for (const tMap of fin.verbatimMaps.values()) {
+      for (const pMap of tMap.values()) {
+        for (const p of pMap.keys()) {
+          if (p.startsWith('--')) {
+            if (!ovSet) { ovSet = new Set(); overriddenByEl.set(fin.el, ovSet); }
+            ovSet.add(p);
+          }
+        }
+      }
+    }
+  }
+
+  // Also check if root changes a custom prop across bands/verbatim/states
+  const rootDynamicVars = new Set();
+  for (let b = 1; b < bands.length; b++) {
+    const sm = rootFin.bandMaps[b].get('self');
+    if (sm) {
+      for (const [p, e] of sm.entries()) {
+        if (p.startsWith('--') && e.value !== rootVarDefaults.get(p)) rootDynamicVars.add(p);
+      }
+    }
+  }
+  for (const tMap of rootFin.verbatimMaps.values()) {
+    for (const pMap of tMap.values()) {
+      for (const p of pMap.keys()) if (p.startsWith('--')) rootDynamicVars.add(p);
+    }
+  }
+
+  // For each element, drop `--p: val` from `self` bands if it equals rootVarDefaults.get(p) in all bands
+  // AND no ancestor overrides `--p` AND root doesn't dynamically change `--p` differently!
+  for (let i = 0; i < allFins.length; i++) {
+    const fin = allFins[i];
+    const baseSelf = fin.bandMaps[0].get('self');
+    if (!baseSelf) continue;
+
+    // Collect custom props overridden by any ancestor
+    const ancOverrides = new Set();
+    let cur = fin.el ? fin.el.parentElement : null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const ov = overriddenByEl.get(cur);
+      if (ov) for (const p of ov) ancOverrides.add(p);
+      cur = cur.parentElement;
+    }
+
+    for (const [p, e] of Array.from(baseSelf.entries())) {
+      if (!p.startsWith('--')) continue;
+      if (!rootVarDefaults.has(p)) continue;
+      if (rootDynamicVars.has(p)) continue;
+      if (ancOverrides.has(p)) continue;
+      const rootVal = rootVarDefaults.get(p);
+      let allMatchRoot = true;
+      for (let b = 0; b < bands.length; b++) {
+        const sm = fin.bandMaps[b].get('self');
+        const be = sm ? sm.get(p) : null;
+        if (!be || be.value !== rootVal) { allMatchRoot = false; break; }
+      }
+      if (allMatchRoot) {
+        for (let b = 0; b < bands.length; b++) {
+          const sm = fin.bandMaps[b].get('self');
+          if (sm) sm.delete(p);
+        }
+      }
+    }
+  }
+}
+
+function getConcreteResetValue(fin, prop, hostDefaults) {
+  if (isInheritedProp(prop)) return 'inherit';
+  if (!fin.isRoot && !fin.isSvgDescendant) {
+    const hc = hostDefaults.getHostComputed(fin.tag, fin.inputType, prop);
+    if (hc && hc !== '') {
+      // Avoid emitting resolved px for width/height/top/left/right/bottom when auto is true initial
+      if (prop === 'width' || prop === 'height' || prop === 'top' || prop === 'right' || prop === 'bottom' || prop === 'left') {
+        return 'auto';
+      }
+      if (prop === 'transform' && hc === 'none') return 'none';
+      return hc;
+    }
+  }
+  return INITIAL_PROP_VALUES[prop] || 'initial';
+}
+
+function compressBandsForFin(fin, bands, hostDefaults, reportData) {
+  const allTargets = new Set();
+  for (let b = 0; b < bands.length; b++) {
+    for (const tKey of fin.bandMaps[b].keys()) allTargets.add(tKey);
+  }
+
+  const outBands = bands.map(() => new Map());
+
+  for (const tKey of allTargets) {
+    const b0 = fin.bandMaps[0].get(tKey) || new Map();
+    const active = new Map();
+    if (b0.size > 0) {
+      const copy = new Map();
+      for (const [p, e] of b0.entries()) {
+        copy.set(p, { value: e.value, important: e.important, isVarShorthand: Boolean(e.isVarShorthand), afterShorthand: Boolean(e.afterShorthand) });
+        active.set(p, { value: e.value, important: e.important });
+      }
+      outBands[0].set(tKey, copy);
+    }
+
+    for (let b = 1; b < bands.length; b++) {
+      const cur = fin.bandMaps[b].get(tKey) || new Map();
+      const diff = new Map();
+
+      // Properties present in cur that differ from active
+      for (const [p, e] of cur.entries()) {
+        const prev = active.get(p);
+        if (!prev || prev.value !== e.value || prev.important !== e.important) {
+          diff.set(p, { value: e.value, important: e.important, isVarShorthand: Boolean(e.isVarShorthand), afterShorthand: Boolean(e.afterShorthand) });
+          active.set(p, { value: e.value, important: e.important });
+        }
+      }
+
+      // Properties present in active that are ABSENT in cur -> synthesize concrete reset!
+      for (const [p, prev] of Array.from(active.entries())) {
+        if (!cur.has(p)) {
+          const resetVal = getConcreteResetValue(fin, p, hostDefaults);
+          if (resetVal !== prev.value || prev.important) {
+            diff.set(p, { value: resetVal, important: false, isVarShorthand: false, afterShorthand: false });
+            active.set(p, { value: resetVal, important: false });
+            reportData.synthesizedResets++;
+          }
+        }
+      }
+
+      if (diff.size > 0) {
+        outBands[b].set(tKey, diff);
+      }
+    }
+  }
+
+  fin.compressedBands = outBands;
+
+  // Strip internal prio metadata from verbatimMaps
+  const compVerb = new Map();
+  for (const [mKey, tMap] of fin.verbatimMaps.entries()) {
+    const outT = new Map();
+    for (const [tKey, pMap] of tMap.entries()) {
+      const outP = new Map();
+      for (const [p, e] of pMap.entries()) {
+        outP.set(p, { value: e.value, important: e.important, isVarShorthand: Boolean(e.isVarShorthand), afterShorthand: Boolean(e.afterShorthand) });
+      }
+      if (outP.size > 0) outT.set(tKey, outP);
+    }
+    if (outT.size > 0) compVerb.set(mKey, outT);
+  }
+  fin.compressedVerbatim = compVerb;
+}
+
+function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframes, propertyRules, reportData) {
+  const htmlFin = finalizeRecord(cascadeData.htmlRec, bands);
+  const bodyFin = finalizeRecord(cascadeData.bodyRec, bands);
+  const rootFin = mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, cascadeData.rootSentinel);
+
+  // If host reset sets html { line-height: 1.5 } (differing from UA normal) and source
+  // did not declare line-height on html/body, seed line-height: normal on root once.
+  const rootLhDiff = hostDefaults.getRootLineHeightDiff ? hostDefaults.getRootLineHeightDiff() : null;
+  if (rootLhDiff) {
+    for (let b = 0; b < bands.length; b++) {
+      let sm = rootFin.bandMaps[b].get('self');
+      if (sm && sm.has('line-height')) continue;
+      if (!sm) { sm = new Map(); rootFin.bandMaps[b].set('self', sm); }
+      sm.set('line-height', { value: rootLhDiff.uaVal, important: false, prio: [-1, 0, 0, 0, 0, 0, 0], isUaSeed: true });
+    }
+  }
+
+  const allFins = [];
+  const finByEl = new Map();
+  finByEl.set(cascadeData.rootSentinel, rootFin);
+
+  for (let i = 0; i < cascadeData.orderedRecords.length; i++) {
+    const fin = finalizeRecord(cascadeData.orderedRecords[i], bands);
+    allFins.push(fin);
+    finByEl.set(fin.el, fin);
+  }
+
+  // Prune useless ::before/::after on root and elements
+  pruneUselessPseudoElements(rootFin, bands);
+  filterOutrankedStatesAndVerbatim(rootFin, bands);
+
+  for (let i = 0; i < allFins.length; i++) {
+    const fin = allFins[i];
+    seedUaVsHostDeltas(fin, bands, hostDefaults);
+    pruneUselessPseudoElements(fin, bands);
+    filterOutrankedStatesAndVerbatim(fin, bands);
+    finalizeSvgBoxSizing(fin, bands, svgBoxes);
+    pruneZeroWidthBorders(fin, bands, hostDefaults);
+    elideHostDefaults(fin, bands, hostDefaults);
+  }
+
+  // Prune redundant ::selection on non-root elements when identical to root ::selection
+  const rootSelB0 = rootFin.bandMaps[0].get('self::selection');
+  const rootSelSig = rootSelB0 ? canonicalStringify(Array.from(rootSelB0.entries()).map(([k, v]) => [k, v.value, v.important])) : null;
+  if (rootSelSig) {
+    for (let i = 0; i < allFins.length; i++) {
+      const fin = allFins[i];
+      const elSel = fin.bandMaps[0].get('self::selection');
+      if (!elSel) continue;
+      let allMatch = true;
+      for (let b = 0; b < bands.length; b++) {
+        const bm = fin.bandMaps[b].get('self::selection');
+        if (!bm) { allMatch = false; break; }
+        const sig = canonicalStringify(Array.from(bm.entries()).map(([k, v]) => [k, v.value, v.important]));
+        if (sig !== rootSelSig) { allMatch = false; break; }
+      }
+      if (allMatch) {
+        for (let b = 0; b < bands.length; b++) fin.bandMaps[b].delete('self::selection');
+      }
+    }
+  }
+
+  // Prune and hoist custom properties
+  pruneAndHoistCustomProps(rootFin, allFins, bands, keyframes, propertyRules);
+
+  // Desktop-first band compression
+  compressBandsForFin(rootFin, bands, hostDefaults, reportData);
+  let hiddenEveryBandCount = 0;
+  for (let i = 0; i < allFins.length; i++) {
+    const fin = allFins[i];
+    compressBandsForFin(fin, bands, hostDefaults, reportData);
+    // Count elements with display:none in every band and no revealing state/ctx
+    let hiddenAll = true;
+    for (let b = 0; b < bands.length; b++) {
+      const sm = fin.bandMaps[b].get('self');
+      const d = sm ? sm.get('display') : null;
+      if (!d || d.value !== 'none') { hiddenAll = false; break; }
+    }
+    if (hiddenAll) {
+      let hasStateReveal = false;
+      for (let b = 0; b < bands.length; b++) {
+        for (const [tk, pm] of fin.bandMaps[b].entries()) {
+          if (tk !== 'self' && pm.has('display') && pm.get('display').value !== 'none') {
+            hasStateReveal = true; break;
+          }
+        }
+        if (hasStateReveal) break;
+      }
+      if (!hasStateReveal) hiddenEveryBandCount++;
+    }
+  }
+
+  reportData.hiddenElements = hiddenEveryBandCount;
+
+  return { rootFin, allFins, finByEl };
+}
