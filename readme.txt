@@ -3,7 +3,7 @@ Tags: oxygen builder, html import, tailwind, css compiler, page builder
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 8.2
-Stable tag: 1.0.0
+Stable tag: 1.0.0-beta.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,9 +24,9 @@ Imported pages are stored in Oxygen's native document tree, global selectors, va
 = What it does =
 
 * Single-screen admin tool at **Tools > HTML to Oxygen** (and under the Oxygen menu when present).
-* Compiles source HTML in an isolated browser iframe (`sandbox="allow-scripts"`, no `allow-same-origin`, CSP enforced).
-* Previews the compiled page in a scriptless iframe (`sandbox=""`) across `1440 / 1100 / 900 / 600 / 390px` alongside a plain-language report (elements, classes created, CSS size, snapped breakpoints, leftover CSS reasons, removed scripts, reveal fixups, external assets, warnings).
-* Imports into a new draft page or an existing page/template with opt-in replacement of your previous import and selective one-level undo.
+* Compiles source HTML using a two-stage sandbox (`sandbox="allow-scripts"`, no `allow-same-origin`, CSP enforced; page scripts never share a nonce or runtime with the compiler).
+* Previews the exact frozen payload to be imported in a scriptless iframe (`sandbox=""`) scaled cleanly across `1440 / 1100 / 900 / 600 / 390px` alongside a parent-verified report (elements, classes, CSS sizes, links, external hosts, hidden elements, snapped breakpoints, leftover CSS reasons, removed scripts, reveal fixups, warnings).
+* Imports into a new draft page or an existing page, template, header, footer, block, part, or popup with opt-in replacement of your previous import and cross-post-safe selective one-level undo.
 * Exposes WordPress 6.9+ Abilities (`oxygen-html-converter/import-compiled` and `oxygen-html-converter/undo-import`) for MCP agents.
 * Keeps pages imported by 0.9.x styled via a read-only legacy style emitter until they are re-imported.
 
@@ -60,7 +60,7 @@ Oxygen 6.2 only loads its `html-to-page` importer and design-store lock API when
 
 = Are scripts from pasted HTML executed in WordPress admin? =
 
-No. Analysis runs inside an opaque-origin `sandbox="allow-scripts"` iframe with a Content-Security-Policy header and `DOMParser` pre-filtering. The default policy only permits Tailwind CDN scripts, and all scripts are stripped before server import.
+No. Analysis uses a two-stage opaque-origin `sandbox="allow-scripts"` iframe architecture with Content-Security-Policy headers and `DOMParser` pre-filtering. The default policy only permits exact pattern-validated Tailwind and icon CDN URLs plus pure-data `tailwind.config` literals (never granting any nonce to page scripts), compiles in a separate scriptless iframe, and strips all scripts before server import. Note that an opaque-origin iframe cannot read WordPress cookies or admin DOM, but can still issue uncredentialed network requests; Chromium is recommended if you explicitly enable running untrusted page scripts.
 
 == Screenshots ==
 
@@ -72,8 +72,8 @@ No. Analysis runs inside an opaque-origin `sandbox="allow-scripts"` iframe with 
 
 = 1.0.0-beta.1 =
 * Reshaped the plugin around a browser-side HTML/CSS/Tailwind compiler and Oxygen 6.2's first-party `html-to-page` importer.
-* Added single-screen **Tools > HTML to Oxygen** tool with sandboxed compiler iframe, scriptless responsive preview, plain-language report, target search, opt-in replace, and selective undo.
-* Added independent server-side `DialectSanitizer` + `CssTokenizer` and diff-based `ImportJournal` with replace ownership carry-forward.
+* Added single-screen **Tools > HTML to Oxygen** tool with two-stage sandboxed compiler, scriptless scaled responsive preview, parent-verified report, target search, opt-in replace, idempotency protection, and cross-post-safe selective undo.
+* Added independent server-side `DialectSanitizer` + `CssTokenizer` (strict prefix/scoping enforcement, safe CSS SVG data URIs, byte-exact `@property` syntax) and diff-based `ImportJournal` with cross-post ownership tracking.
 * Added WordPress 6.9+ Abilities `oxygen-html-converter/import-compiled` and `oxygen-html-converter/undo-import`.
-* Added read-only `LegacyStyleEmitter` for backwards compatibility with 0.9.x imported pages.
-* Removed the legacy PHP conversion/storage stack, builder Ctrl+V paste, builder modal, batch endpoint, site-kit/brand-library import, component auto-extraction, WindPress mode, and Oxygen 6.1 support.
+* Added read-only `LegacyStyleEmitter` with per-user dismissible notice and automatic legacy CSS retirement on re-import.
+* Removed the legacy PHP conversion/storage stack, 0.9.x rollback/manifests, builder Ctrl+V paste, builder modal, batch endpoint, site-kit/brand-library import, component auto-extraction, WindPress mode, legacy Pro hooks, and Oxygen 6.1 support.

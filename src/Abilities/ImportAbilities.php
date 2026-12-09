@@ -79,7 +79,7 @@ final class ImportAbilities
             [
                 'label' => __('Import Compiled HTML', 'oxygen-html-converter'),
                 'description' => __(
-                    'Imports HTML and CSS that were compiled by the OHC compiler CLI (node bin/ohc-compile.cjs) or already written in Oxygen\'s dialect. Sanitises HTML and CSS on the server, imports through Oxygen\'s native html-to-page importer, stores leftover CSS (web fonts, verbatim media queries) in a native Oxygen CSS Code element inside the imported wrapper, and records a diff journal for selective replace or undo.',
+                    'Imports HTML and CSS that were compiled by the OHC compiler (via the admin tool or source-repository CLI `node bin/ohc-compile.cjs`, excluded from release ZIPs) or already written in Oxygen\'s dialect. Sanitises HTML and CSS on the server, imports through Oxygen\'s native html-to-page importer, stores leftover CSS (web fonts, verbatim media queries) in a native Oxygen CSS Code element inside the imported wrapper, and records a diff journal for selective replace or undo.',
                     'oxygen-html-converter'
                 ),
                 'category' => self::CATEGORY,

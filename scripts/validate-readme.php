@@ -69,9 +69,9 @@ foreach (['tested up to' => 'Tested up to', 'requires at least' => 'Requires at 
 }
 
 if (isset($headers['stable tag']) && $headers['stable tag'] !== ''
-    && preg_match('/^(?:trunk|\d+(?:\.\d+)*)$/', $headers['stable tag']) !== 1
+    && preg_match('/^(?:trunk|\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?)$/', $headers['stable tag']) !== 1
 ) {
-    $errors[] = 'Header "Stable tag" must be "trunk" or a numeric WordPress.org tag such as 0.9.0.';
+    $errors[] = 'Header "Stable tag" must be "trunk" or a valid semver tag such as 1.0.0 or 1.0.0-beta.1.';
 }
 
 $shortDescription = '';
@@ -308,11 +308,7 @@ function pluginVersion(string $pluginFile): ?string
 
 function wordpressStableTag(string $pluginVersion): string
 {
-    if (preg_match('/^(\d+(?:\.\d+)*)(?:[-+].+)?$/', $pluginVersion, $matches) !== 1) {
-        return $pluginVersion;
-    }
-
-    return $matches[1];
+    return trim($pluginVersion);
 }
 
 /**
