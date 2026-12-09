@@ -3,6 +3,8 @@
 .gitattributes
 .gitignore
 .distignore
+.overhaul
+.php
 .phpunit.cache
 .phpstan
 .worktrees
@@ -11,13 +13,18 @@
 .tmp-*
 .tmp-*/
 artifacts
+bin
+compiler/src
 fixtures
+out
+pairs
 vendor
 node_modules
 tests
 docs
 scripts
 *.zip
+composer.json
 composer.lock
 package.json
 package-lock.json

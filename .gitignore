@@ -1,5 +1,7 @@
 vendor/
 .worktrees/
+.overhaul/
+.php
 .phpunit.cache/
 .phpstan/
 *.zip
@@ -8,6 +10,8 @@ node_modules/
 *.log
 artifacts/
 tmp/
+out/
+pairs/
 .screens/
 .tmp-*/
 .tmp-*.json

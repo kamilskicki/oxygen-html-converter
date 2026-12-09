@@ -1,6 +1,7 @@
 const tests = [
   ["admin-sandbox", require("./admin-sandbox.test.cjs")],
   ["admin-report", require("./admin-report.test.cjs")],
+  ["compiler-bundle-freshness", require("./compiler-bundle-freshness.test.cjs")],
 ];
 
 let passed = 0;
