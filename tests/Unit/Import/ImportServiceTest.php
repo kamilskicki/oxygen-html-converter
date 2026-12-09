@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OxyHtmlConverter\Tests\Unit\Import;
 
+use InvalidArgumentException;
 use OxyHtmlConverter\Import\DialectPayload;
 use OxyHtmlConverter\Import\DialectSanitizer;
 use OxyHtmlConverter\Import\ImportJournal;
@@ -38,7 +39,7 @@ final class ImportServiceTest extends TestCase
         $this->service = new ImportService($this->runtime, new DialectSanitizer(), $this->journal);
     }
 
-    public function testHappyPathCreatesDraftSanitizesAndImportsViaFirstPartyRuntime(): void
+    public function testHappyPathCreatesDraftStampsMarkerAcquiresDesignLockAndRecordsDiffJournal(): void
     {
         $this->runtime->nextWarnings = ['Converted <button> to a TextLink without a href'];
         $this->runtime->nextCreatedSelectors = 3;
@@ -47,44 +48,669 @@ final class ImportServiceTest extends TestCase
         $payload = new DialectPayload(
             html: '<div class="ohc-root"><script>evil()</script><h1 class="ohc-title">Hello</h1></div>',
             css: '.ohc-root { display: flex; } .ohc-title { font-size: 32px; }',
-            leftoverCss: '',
-            report: ['classes' => 2],
         );
 
         $result = $this->service->import($payload, ImportTarget::createDraft('Landing Hero', 'page'));
 
         $this->assertTrue($result->success);
         $this->assertSame(10, $result->postId);
+        $this->assertNotNull($result->importId);
+        $this->assertSame(12, strlen($result->importId));
         $this->assertSame('http://example.test/?oxygen=builder&id=10', $result->editUrl);
         $this->assertSame('http://example.test/?page_id=10', $result->viewUrl);
         $this->assertSame([100], $result->insertedElementIds);
         $this->assertNull($result->cssCodeElementId);
-        $this->assertSame(3, $result->counts['createdSelectors']);
-        $this->assertSame(1, $result->counts['createdVariables']);
-        $this->assertSame(0, $result->counts['hasCssCodeElement']);
         $this->assertSame(['Converted <button> to a TextLink without a href'], $result->vendorWarnings);
         $this->assertNotEmpty($result->sanitizerFindings);
-        $this->assertGreaterThanOrEqual(0.0, $result->durationMs);
 
-        // Draft created with expected fields.
-        $this->assertArrayHasKey(10, $GLOBALS['__wp_posts']);
-        $this->assertSame('draft', $GLOBALS['__wp_posts'][10]->post_status);
-        $this->assertSame('Landing Hero', $GLOBALS['__wp_posts'][10]->post_title);
+        // Design lock held across entire import sequence (nested inside htmlToPage, 0 unlocked calls).
+        $this->assertSame(1, $this->runtime->lockAcquisitions);
+        $this->assertSame(1, $this->runtime->nestedLockCalls);
+        $this->assertSame(0, $this->runtime->htmlToPageCallsOutsideLock);
+        $this->assertSame(0, $this->runtime->lockDepth);
 
-        // Runtime called with sanitized <style>...</style>{html} and default collection.
-        $this->assertCount(1, $this->runtime->htmlToPageCalls);
+        // Marker attribute stamped directly on single root wrapper before passing to vendor.
         $call = $this->runtime->htmlToPageCalls[0];
-        $this->assertSame(10, $call['postId']);
-        $this->assertSame(ImportService::DEFAULT_COLLECTION, $call['args']['collection']);
-        $this->assertStringContainsString('<style>', $call['html']);
-        $this->assertStringContainsString('.ohc-root { display: flex; }', $call['html']);
+        $this->assertStringContainsString('data-ohc-import="' . $result->importId . '"', $call['html']);
         $this->assertStringNotContainsString('<script>', $call['html']);
 
-        // Journal recorded inserted element IDs.
-        $this->assertSame([100], $this->journal->previousInsertedElementIds(10));
+        // Diff journal finalised (no pending entries left).
+        $record = $this->journal->read(10);
+        $this->assertNotNull($record);
+        $this->assertSame(ImportJournal::STATUS_COMPLETED, $record['status']);
+        $this->assertSame($result->importId, $record['importId']);
+        $this->assertNotEmpty($record['subtreeHash']);
+        $this->assertCount(1, $record['createdSelectors']);
+        $this->assertSame([], $this->journal->readPendingEntries());
     }
 
-    public function testReplaceOnReimportRemovesOnlyPreviouslyInsertedElementsAndPreservesUserElements(): void
+    public function testReimportAppendsByDefaultAndReplacesOnlyWhenReplaceOptionIsTrue(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+
+        $first = $this->service->import(
+            new DialectPayload('<div class="ohc-v1"><p>Version 1</p></div>', '.ohc-v1 { color: red; }', '@media print { .ohc-v1 { color: black; } }'),
+            ImportTarget::existingPost($postId),
+            ['position' => 1]
+        );
+        $this->assertTrue($first->success);
+        $this->assertSame([10, 100, 20], array_column($this->runtime->trees[$postId]['root']['children'], 'id'));
+
+        // Default replace=false appends without removing previous import.
+        $appended = $this->service->import(
+            new DialectPayload('<div class="ohc-v2"><p>Version 2</p></div>', '.ohc-v2 { color: green; }'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($appended->success);
+        $this->assertSame(0, $appended->counts['removedPreviousElements']);
+        $this->assertCount(4, $this->runtime->trees[$postId]['root']['children']);
+
+        // Re-import with replace=true removes ONLY the latest marked import (appended), leaving user nodes & v1 untouched.
+        $replaced = $this->service->import(
+            new DialectPayload('<div class="ohc-v3"><p>Version 3</p></div>', '.ohc-v3 { color: blue; }'),
+            ImportTarget::existingPost($postId),
+            ['replace' => true]
+        );
+        $this->assertTrue($replaced->success);
+        $this->assertSame(1, $replaced->counts['removedPreviousElements']);
+        $this->assertCount(4, $this->runtime->trees[$postId]['root']['children']);
+        $ids = array_column($this->runtime->trees[$postId]['root']['children'], 'id');
+        $this->assertSame(10, $ids[0]);
+        $this->assertSame(100, $ids[1]);
+        $this->assertSame(20, $ids[2]);
+        $this->assertNotContains($appended->insertedElementIds[0], $ids);
+    }
+
+    public function testMarkerIdentityPreventsDeletingUserElementOnNumericIdReuse(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+
+        // First import gets numeric ID 100 with marker M1.
+        $first = $this->service->import(
+            new DialectPayload('<div class="ohc-v1"><p>V1</p></div>'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($first->success);
+        $this->assertSame([100], $first->insertedElementIds);
+
+        // Simulate stale browser tab / revision restore: user deleted our node and created
+        // a brand-new user element that reused numeric ID 100 (without our data-ohc-import marker!).
+        $this->runtime->trees[$postId]['root']['children'][2] = [
+            'id' => 100,
+            'data' => ['type' => 'OxygenElements\\Container', 'properties' => ['meta' => ['label' => 'User Reused ID 100']]],
+            'children' => [],
+        ];
+
+        $second = $this->service->import(
+            new DialectPayload('<div class="ohc-v2"><p>V2</p></div>'),
+            ImportTarget::existingPost($postId),
+            ['replace' => true]
+        );
+        $this->assertTrue($second->success);
+        $this->assertSame(0, $second->counts['removedPreviousElements']);
+
+        // User element with reused numeric ID 100 MUST still exist!
+        $remainingLabels = array_map(
+            static fn (array $n): string => (string) ($n['data']['properties']['meta']['label'] ?? ''),
+            $this->runtime->trees[$postId]['root']['children']
+        );
+        $this->assertContains('User Reused ID 100', $remainingLabels);
+    }
+
+    public function testReplaceRefusesWhenSubtreeWasEditedUnlessForceReplaceIsTrue(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+
+        $first = $this->service->import(
+            new DialectPayload('<div class="ohc-v1"><p>Original</p></div>'),
+            ImportTarget::existingPost($postId),
+            ['position' => 1]
+        );
+        $this->assertTrue($first->success);
+
+        // User edits text inside our imported subtree.
+        $this->runtime->trees[$postId]['root']['children'][1]['children'][0]['data']['properties']['content']['content']['text'] = 'User edited copy';
+
+        $refused = $this->service->import(
+            new DialectPayload('<div class="ohc-v2"><p>Overwrite</p></div>'),
+            ImportTarget::existingPost($postId),
+            ['replace' => true]
+        );
+        $this->assertFalse($refused->success);
+        $this->assertSame('reimport_conflict', $refused->errorCode);
+        $this->assertStringContainsString('edited', strtolower((string) $refused->error));
+        $this->assertSame('User edited copy', $this->runtime->trees[$postId]['root']['children'][1]['children'][0]['data']['properties']['content']['content']['text']);
+
+        // Passing force_replace=true overrides the guard and replaces at index 1.
+        $forced = $this->service->import(
+            new DialectPayload('<div class="ohc-v2"><p>Forced</p></div>'),
+            ImportTarget::existingPost($postId),
+            ['replace' => true, 'force_replace' => true]
+        );
+        $this->assertTrue($forced->success);
+        $this->assertSame(1, $forced->counts['removedPreviousElements']);
+        $this->assertSame($forced->insertedElementIds[0], $this->runtime->trees[$postId]['root']['children'][1]['id']);
+    }
+
+    public function testReimportPreservesNestedParentAndPositionWhenMovedByUser(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+
+        // First import inserted inside User Header container (ID 10) at index 0.
+        $this->runtime->trees[$postId]['root']['children'][0]['children'] = [
+            ['id' => 11, 'data' => ['type' => 'OxygenElements\\Text', 'properties' => []], 'children' => []],
+            ['id' => 12, 'data' => ['type' => 'OxygenElements\\Text', 'properties' => []], 'children' => []],
+        ];
+
+        $first = $this->service->import(
+            new DialectPayload('<div class="ohc-nested"><p>Nested v1</p></div>'),
+            ImportTarget::existingPost($postId),
+            ['parentId' => 10, 'position' => 1]
+        );
+        $this->assertTrue($first->success);
+        $this->assertSame([11, 100, 12], array_column($this->runtime->trees[$postId]['root']['children'][0]['children'], 'id'));
+
+        // Re-import with replace=true (without specifying parentId/position) preserves parentId=10 and index=1!
+        $second = $this->service->import(
+            new DialectPayload('<div class="ohc-nested"><p>Nested v2</p></div>'),
+            ImportTarget::existingPost($postId),
+            ['replace' => true]
+        );
+        $this->assertTrue($second->success);
+        $nestedIds = array_column($this->runtime->trees[$postId]['root']['children'][0]['children'], 'id');
+        $this->assertCount(3, $nestedIds);
+        $this->assertSame(11, $nestedIds[0]);
+        $this->assertSame($second->insertedElementIds[0], $nestedIds[1]);
+        $this->assertSame(12, $nestedIds[2]);
+    }
+
+    public function testPopupPostPlacesLeftoverCssCodeInsideOurInsertedWrapperNeverPageRoot(): void
+    {
+        $postId = (int) wp_insert_post(['post_type' => 'oxygen_popup', 'post_status' => 'draft', 'post_title' => 'Promo Popup']);
+        $this->runtime->isPopupPost = true;
+        $this->runtime->trees[$postId] = [
+            'root' => [
+                'id' => 1,
+                'data' => ['type' => 'root', 'properties' => []],
+                'children' => [[
+                    'id' => 2,
+                    'data' => ['type' => 'EssentialElements\\Popup', 'properties' => []],
+                    'children' => [],
+                ]],
+            ],
+            '_nextNodeId' => 100,
+            'status' => 'exported',
+        ];
+
+        $result = $this->service->import(
+            new DialectPayload(
+                html: '<div class="ohc-a">A</div><p class="ohc-b">B</p>',
+                css: '.ohc-a { display: flex; }',
+                leftoverCss: '@media (prefers-reduced-motion: reduce) { .ohc-a { animation: none; } }'
+            ),
+            ImportTarget::existingPost($postId)
+        );
+
+        $this->assertTrue($result->success);
+        $this->assertNotNull($result->cssCodeElementId);
+
+        $tree = $this->runtime->readTree($postId);
+        $this->assertNotNull($tree);
+
+        // Page root still holds ONLY the Popup element (never a CssCode child!).
+        $this->assertCount(1, $tree['root']['children']);
+        $this->assertSame('EssentialElements\\Popup', $tree['root']['children'][0]['data']['type']);
+
+        // Inside the Popup sits our single marked wrapper, whose LAST child is CssCode.
+        $popupChildren = $tree['root']['children'][0]['children'];
+        $this->assertCount(1, $popupChildren);
+        $wrapper = $popupChildren[0];
+        $lastChild = end($wrapper['children']);
+        $this->assertIsArray($lastChild);
+        $this->assertSame('OxygenElements\\CssCode', $lastChild['data']['type']);
+        $this->assertSame($result->cssCodeElementId, $lastChild['id']);
+    }
+
+    public function testLeftoverCssRefusesPageRootFallbackAndRollsBackWhenMarkedRootIsNotContainer(): void
+    {
+        $this->runtime->insertedRootType = 'OxygenElements\\Text';
+
+        $result = $this->service->import(
+            new DialectPayload('<div class="ohc-root"><p>Body</p></div>', '.ohc-root { color: red; }', '@media print { .ohc-root { color: black; } }'),
+            ImportTarget::createDraft('Non-Container Runtime')
+        );
+
+        $this->assertFalse($result->success);
+        $this->assertTrue($result->rolledBack);
+        $this->assertStringContainsString('not a container', strtolower((string) $result->error));
+        $this->assertSame([], $GLOBALS['__wp_posts']);
+    }
+
+    public function testTargetedUndoPreservesConcurrentStoreWritesOuterTreeEditsAndEditedCreatedSelectors(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+
+        $existingSel = ['id' => 'existing-1', 'name' => 'site-btn', 'type' => 'class', 'collection' => 'Default', 'properties' => ['color' => 'blue']];
+        $existingVar = ['id' => 'var-existing', 'cssVariableName' => 'brand', 'type' => 'color', 'value' => '#111', 'collection' => 'Default'];
+        $this->runtime->designStore = [
+            'selectors' => [$existingSel],
+            'selectorCollections' => ['Default'],
+            'variables' => [$existingVar],
+            'variableCollections' => ['Default'],
+        ];
+        $this->runtime->nextVariablesToCreate = [
+            ['id' => 'var-imp-1', 'cssVariableName' => 'imp-a', 'type' => 'color', 'value' => '#aaa'],
+            ['id' => 'var-imp-2', 'cssVariableName' => 'imp-b', 'type' => 'color', 'value' => '#bbb'],
+        ];
+
+        $importResult = $this->service->import(
+            new DialectPayload('<div class="ohc-block"><p>Imported</p></div>', '.ohc-block { display: flex; }'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($importResult->success);
+
+        // After import, user:
+        // 1. Adds a new section OUTSIDE our imported subtree.
+        $this->runtime->trees[$postId]['root']['children'][] = [
+            'id' => 500,
+            'data' => ['type' => 'OxygenElements\\Container', 'properties' => ['meta' => ['label' => 'Tuesday User Section']]],
+            'children' => [],
+        ];
+        // 2. Adds a brand-new unrelated selector and variable for another page.
+        $this->runtime->designStore['selectors'][] = ['id' => 'tuesday-sel', 'name' => 'tuesday-card', 'type' => 'class', 'collection' => 'Default'];
+        $this->runtime->designStore['variables'][] = ['id' => 'tuesday-var', 'cssVariableName' => 'tuesday-color', 'type' => 'color', 'value' => '#222', 'collection' => 'Default'];
+        // 3. Edits one of the variables created by our import (`var-imp-2`).
+        foreach ($this->runtime->designStore['variables'] as $idx => $v) {
+            if ($v['id'] === 'var-imp-2') {
+                $this->runtime->designStore['variables'][$idx]['value'] = '#user-tweaked';
+            }
+        }
+
+        $undoResult = $this->service->undo($postId);
+        $this->assertTrue($undoResult->success);
+        $this->assertSame(1, $undoResult->counts['removedSubtree']);
+        $this->assertSame(1, $undoResult->counts['removedSelectors']);
+        $this->assertSame(1, $undoResult->counts['removedVariables']);
+        $this->assertSame(1, $undoResult->counts['keptEditedVariables']);
+        $this->assertContains('kept edited variable imp-b', $undoResult->notices);
+
+        // Tree: ONLY our marked subtree was removed; user sections 10, 20, and Tuesday section 500 ALL survive!
+        $remainingTreeIds = array_column($this->runtime->trees[$postId]['root']['children'], 'id');
+        $this->assertSame([10, 20, 500], $remainingTreeIds);
+
+        // Selectors: our unedited created selector was removed; existing-1 and tuesday-sel BOTH survive!
+        $remainingSelIds = array_column($this->runtime->designStore['selectors'], 'id');
+        $this->assertSame(['existing-1', 'tuesday-sel'], $remainingSelIds);
+
+        // Variables: unedited var-imp-1 was removed; existing, tuesday-var, and user-edited var-imp-2 ALL survive!
+        $remainingVarIds = array_column($this->runtime->designStore['variables'], 'id');
+        $this->assertSame(['var-existing', 'var-imp-2', 'tuesday-var'], $remainingVarIds);
+
+        // Second undo returns journal_empty.
+        $this->assertSame('journal_empty', $this->service->undo($postId)->errorCode);
+    }
+
+    public function testSameNameSelectorOverwriteIsReportedAndRestoredSelectivelyOnUndo(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+        $originalSelector = [
+            'id' => 'sel-existing-btn',
+            'name' => 'btn',
+            'type' => 'class',
+            'collection' => 'Default',
+            'properties' => ['breakpoint_base' => ['typography' => ['color' => '#0000ff']]],
+            'children' => [],
+        ];
+        $this->runtime->designStore = [
+            'selectors' => [$originalSelector],
+            'selectorCollections' => ['Default'],
+            'variables' => [],
+            'variableCollections' => [],
+        ];
+        $this->runtime->overwriteExistingSelectorName = 'btn';
+
+        $importResult = $this->service->import(
+            new DialectPayload('<div class="btn"><p>Hi</p></div>', '.btn { color: red; }'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($importResult->success);
+        $this->assertSame(1, $importResult->counts['overwrittenSelectors']);
+        $this->assertContains('overwritten existing selector btn', $importResult->notices);
+        $this->assertSame('#ff0000', $this->runtime->designStore['selectors'][0]['properties']['breakpoint_base']['typography']['color']);
+
+        // Undo while unchanged restores the single previous record.
+        $undoResult = $this->service->undo($postId);
+        $this->assertTrue($undoResult->success);
+        $this->assertSame(1, $undoResult->counts['restoredSelectors']);
+        $this->assertSame($originalSelector, $this->runtime->designStore['selectors'][0]);
+
+        // Re-import overwriting `btn`, then user edits `btn` -> undo MUST keep user's edit and report it.
+        $this->runtime->overwriteExistingSelectorName = 'btn';
+        $import2 = $this->service->import(
+            new DialectPayload('<div class="btn"><p>Hi 2</p></div>', '.btn { color: red; }'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($import2->success);
+        $this->runtime->designStore['selectors'][0]['properties']['breakpoint_base']['typography']['color'] = '#00ff00';
+
+        $undo2 = $this->service->undo($postId);
+        $this->assertTrue($undo2->success);
+        $this->assertSame(0, $undo2->counts['restoredSelectors']);
+        $this->assertSame(1, $undo2->counts['keptEditedSelectors']);
+        $this->assertContains('kept edited selector btn', $undo2->notices);
+        $this->assertSame('#00ff00', $this->runtime->designStore['selectors'][0]['properties']['breakpoint_base']['typography']['color']);
+    }
+
+    public function testUndoRefusesEditedSubtreeUnlessForceIsTrueAndDeletesEmptyTreeOnPlainPost(): void
+    {
+        $postId = (int) wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Plain WP Page']);
+        $this->assertNull($this->runtime->readTree($postId));
+
+        $importResult = $this->service->import(
+            new DialectPayload('<div class="ohc-first"><p>First</p></div>'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($importResult->success);
+
+        // User edits inside our subtree.
+        $this->runtime->trees[$postId]['root']['children'][0]['children'][0]['data']['properties']['content']['content']['text'] = 'Edited';
+
+        $refused = $this->service->undo($postId);
+        $this->assertFalse($refused->success);
+        $this->assertSame('stale_subtree', $refused->errorCode);
+        $this->assertNotNull($this->journal->read($postId));
+
+        // Force undo removes subtree and deletes empty Oxygen tree (since post had no tree before).
+        $forced = $this->service->undo($postId, ['force' => true]);
+        $this->assertTrue($forced->success);
+        $this->assertNull($this->runtime->readTree($postId));
+        $this->assertContains($postId, $this->runtime->deletedTreePostIds);
+    }
+
+    public function testRollbackOnWpErrorAndExceptionRevertsOnlyOurDiffAndPreservesConcurrentWrites(): void
+    {
+        $originalSel = ['id' => 'existing-1', 'name' => 'site-btn', 'type' => 'class', 'collection' => 'Default'];
+        $this->runtime->designStore = [
+            'selectors' => [$originalSel],
+            'selectorCollections' => ['Default'],
+            'variables' => [],
+            'variableCollections' => [],
+        ];
+
+        // 1. WP_Error after partial mutation of design store -> created draft deleted, leaked selector removed, existing kept.
+        $this->runtime->htmlToPageHandler = static function (int $postId, string $html, array $args, FakeOxygenRuntime $rt): WP_Error {
+            unset($postId, $html, $args);
+            $rt->designStore['selectors'][] = ['id' => 'leaked-by-failed-run', 'name' => 'ohc-leaked', 'collection' => 'Imported HTML'];
+            return new WP_Error('Simulated Oxygen importer WP_Error.');
+        };
+
+        $res1 = $this->service->import(
+            new DialectPayload('<div class="ohc-a"><p>Hello</p></div>', '.ohc-a { color: red; }'),
+            ImportTarget::createDraft('Doomed Draft')
+        );
+        $this->assertFalse($res1->success);
+        $this->assertTrue($res1->rolledBack);
+        $this->assertSame([], $GLOBALS['__wp_posts']);
+        $this->assertSame([$originalSel], $this->runtime->designStore['selectors']);
+        $this->assertContains(0, $this->runtime->regeneratedPostIds);
+
+        // 2. Throwing vendor after mutating store on existing post -> selective rollback keeps unrelated concurrent selector.
+        $postId = $this->createExistingPostWithUserSections();
+        $this->runtime->htmlToPageHandler = null;
+        $this->runtime->onSaveTree = static function (array $tree, int $pid, int $callNumber): void {
+            unset($tree, $pid);
+            if ($callNumber === 1) {
+                throw new RuntimeException('Disk full writing CssCode node.');
+            }
+        };
+
+        $res2 = $this->service->import(
+            new DialectPayload('<div class="ohc-b"><p>Fail on CssCode</p></div>', '.ohc-b { color: blue; }', '@media print { .ohc-b { color: black; } }'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertFalse($res2->success);
+        $this->assertTrue($res2->rolledBack);
+        $this->assertSame([10, 20], array_column($this->runtime->trees[$postId]['root']['children'], 'id'));
+        $this->assertSame([$originalSel], $this->runtime->designStore['selectors']);
+        $this->assertNull($this->journal->read($postId));
+    }
+
+    public function testFailedReplaceRestoresPreviousMarkedSubtreeJournalAndConcurrentStoreWrites(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+        $first = $this->service->import(
+            new DialectPayload('<div class="ohc-v1"><p>Version 1</p></div>', '.ohc-v1 { color: red; }'),
+            ImportTarget::existingPost($postId),
+            ['position' => 1]
+        );
+        $this->assertTrue($first->success);
+        $v1Tree = $this->runtime->readTree($postId);
+
+        // Concurrent selector written before the second import acquires the design lock.
+        $this->runtime->designStore['selectors'][] = [
+            'id' => 'concurrent-sel',
+            'name' => 'other-agent-card',
+            'type' => 'class',
+            'collection' => 'Default',
+        ];
+
+        // Vendor throws during replace AFTER old marked subtree was removed.
+        $this->runtime->nextThrowMessage = 'Vendor crashed mid-replace.';
+
+        $failedReplace = $this->service->import(
+            new DialectPayload('<div class="ohc-v2"><p>Version 2</p></div>', '.ohc-v2 { color: blue; }'),
+            ImportTarget::existingPost($postId),
+            ['replace' => true]
+        );
+
+        $this->assertFalse($failedReplace->success);
+        $this->assertTrue($failedReplace->rolledBack);
+        $this->assertStringContainsString('Vendor crashed mid-replace.', (string) $failedReplace->error);
+
+        // Previous marked subtree restored at index 1, previous journal intact, concurrent selector preserved!
+        $this->assertSame($v1Tree, $this->runtime->readTree($postId));
+        $restoredJournal = $this->journal->read($postId);
+        $this->assertNotNull($restoredJournal);
+        $this->assertSame(ImportJournal::STATUS_COMPLETED, $restoredJournal['status']);
+        $this->assertSame($first->importId, $restoredJournal['importId']);
+        $this->assertContains('concurrent-sel', array_column($this->runtime->designStore['selectors'], 'id'));
+
+        // Also test WP_Error shortcut property on FakeOxygenRuntime.
+        $this->runtime->nextWpError = new WP_Error('Direct WP_Error from vendor.');
+        $wpErrRes = $this->service->import(
+            new DialectPayload('<div class="ohc-v3"><p>V3</p></div>'),
+            ImportTarget::createDraft('WP Error Draft')
+        );
+        $this->assertFalse($wpErrRes->success);
+        $this->assertTrue($wpErrRes->rolledBack);
+        $this->assertStringContainsString('Direct WP_Error from vendor.', (string) $wpErrRes->error);
+    }
+
+    public function testCrashRecoveryDetectsPendingExistingPostAndOrphanedDraftEntries(): void
+    {
+        $postId = $this->createExistingPostWithUserSections();
+
+        // Simulate a prior completed import (#1) followed by a fatal crash mid-import (#2) that left
+        // a partial node carrying crash-marker `crashed11111` on $postId AND an orphaned draft #77.
+        $prevCompleted = [
+            'importId' => 'good11111111',
+            'hadTreeBefore' => true,
+            'subtreeHash' => 'h-good',
+            'createdSelectors' => [],
+            'overwrittenSelectors' => [],
+            'createdSelectorCollections' => [],
+            'createdVariables' => [],
+            'overwrittenVariables' => [],
+            'createdVariableCollections' => [],
+        ];
+        $this->runtime->trees[$postId]['root']['children'][] = [
+            'id' => 999,
+            'data' => [
+                'type' => 'OxygenElements\\Container',
+                'properties' => ['settings' => ['advanced' => ['attributes' => [['name' => 'data-ohc-import', 'value' => 'crashed11111']]]]],
+            ],
+            'children' => [],
+        ];
+        $this->journal->savePending($postId, 'crashed11111', null, true, $prevCompleted);
+
+        $orphanDraftId = (int) wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Crashed Draft']);
+        $this->runtime->trees[$orphanDraftId] = [
+            'root' => [
+                'id' => 1,
+                'data' => ['type' => 'root', 'properties' => []],
+                'children' => [[
+                    'id' => 100,
+                    'data' => [
+                        'type' => 'OxygenElements\\Container',
+                        'properties' => ['settings' => ['advanced' => ['attributes' => [['name' => 'data-ohc-import', 'value' => 'crashed22222']]]]],
+                    ],
+                    'children' => [],
+                ]],
+            ],
+            '_nextNodeId' => 101,
+        ];
+        $this->journal->savePending($orphanDraftId, 'crashed22222', $orphanDraftId, false, null);
+
+        $result = $this->service->import(
+            new DialectPayload('<div class="ohc-fresh"><p>Recovered run</p></div>'),
+            ImportTarget::existingPost($postId)
+        );
+
+        $this->assertTrue($result->success);
+        $this->assertSame(2, $result->counts['recoveredPendingImports']);
+        $this->assertNotContains(999, array_column($this->runtime->trees[$postId]['root']['children'], 'id'));
+        $this->assertArrayNotHasKey($orphanDraftId, $GLOBALS['__wp_posts']);
+        $this->assertSame([], $this->journal->readPendingEntries());
+        $this->assertNotEmpty(array_filter(
+            $result->notices,
+            static fn (string $n): bool => str_contains($n, 'crashed11111')
+        ));
+        $this->assertNotEmpty(array_filter(
+            $result->notices,
+            static fn (string $n): bool => str_contains($n, 'crashed22222')
+        ));
+    }
+
+    public function testMultisiteUnfilteredHtmlCapabilityIsRequiredByDefaultAndFilterable(): void
+    {
+        $postId = (int) wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'MS Page']);
+
+        // Site admin on multisite: has manage_options, edit_pages, edit_post — lacks unfiltered_html.
+        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'unfiltered_html';
+
+        $denied = $this->service->import(
+            new DialectPayload('<div>Hi</div>'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertFalse($denied->success);
+        $this->assertSame('capability_denied', $denied->errorCode);
+        $this->assertStringContainsString('unfiltered_html', (string) $denied->error);
+
+        // Opting out via filter allows the import.
+        add_filter('oxy_html_converter_import_requires_unfiltered_html', static fn (): bool => false);
+        $allowed = $this->service->import(
+            new DialectPayload('<div>Hi</div>'),
+            ImportTarget::existingPost($postId)
+        );
+        $this->assertTrue($allowed->success);
+    }
+
+    public function testCapabilityDenialBlocksImportAndHonorsRequiredCapabilityFilter(): void
+    {
+        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'manage_options';
+
+        $deniedDefault = $this->service->import(new DialectPayload('<div>Hi</div>'), ImportTarget::createDraft('Denied'));
+        $this->assertFalse($deniedDefault->success);
+        $this->assertSame('capability_denied', $deniedDefault->errorCode);
+        $this->assertSame([], $GLOBALS['__wp_posts']);
+
+        add_filter('oxy_html_converter_required_capability', static fn (): string => 'oxy_custom_import');
+        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => in_array($cap, ['oxy_custom_import', 'unfiltered_html', 'edit_pages', 'edit_post'], true);
+
+        $allowed = $this->service->import(new DialectPayload('<div>Hi</div>'), ImportTarget::createDraft('Allowed'));
+        $this->assertTrue($allowed->success);
+
+        remove_all_filters();
+        $postId = (int) wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Locked']);
+        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'edit_post';
+
+        $deniedPost = $this->service->import(new DialectPayload('<div>Hi</div>'), ImportTarget::existingPost($postId));
+        $this->assertFalse($deniedPost->success);
+        $this->assertSame('capability_denied', $deniedPost->errorCode);
+    }
+
+    public function testUndoChecksCapabilitiesPerCapabilityIncludingEditPost(): void
+    {
+        $postId = (int) wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Undo Cap']);
+        $import = $this->service->import(new DialectPayload('<div>Undoable</div>'), ImportTarget::existingPost($postId));
+        $this->assertTrue($import->success);
+
+        // 1. Has manage_options and unfiltered_html, but LACKS per-post edit_post -> MUST be denied!
+        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'edit_post';
+        $deniedEditPost = $this->service->undo($postId);
+        $this->assertFalse($deniedEditPost->success);
+        $this->assertSame('capability_denied', $deniedEditPost->errorCode);
+
+        // 2. Has edit_post and unfiltered_html, but LACKS manage_options -> MUST be denied!
+        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'manage_options';
+        $deniedManage = $this->service->undo($postId);
+        $this->assertFalse($deniedManage->success);
+        $this->assertSame('capability_denied', $deniedManage->errorCode);
+
+        // 3. Has manage_options and edit_post, but LACKS unfiltered_html -> MUST be denied!
+        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'unfiltered_html';
+        $deniedUnfiltered = $this->service->undo($postId);
+        $this->assertFalse($deniedUnfiltered->success);
+        $this->assertSame('capability_denied', $deniedUnfiltered->errorCode);
+
+        // 4. All three granted -> succeeds.
+        $GLOBALS['__wp_current_user_can'] = true;
+        $this->assertTrue($this->service->undo($postId)->success);
+    }
+
+    public function testUnsupportedRuntimeEmptyHtmlRejectedPayloadAndMissingPost(): void
+    {
+        $this->runtime->supported = false;
+        $this->runtime->unsupportedReason = 'Oxygen\'s "Agents & MCP" access is disabled.';
+        $unsupported = $this->service->import(new DialectPayload('<div>Hi</div>'), ImportTarget::createDraft('No'));
+        $this->assertSame('runtime_unsupported', $unsupported->errorCode);
+        $this->assertSame([], $GLOBALS['__wp_posts']);
+
+        $this->runtime->supported = true;
+
+        $empty = $this->service->import(new DialectPayload('<script>alert(1)</script>'), ImportTarget::createDraft('Empty'));
+        $this->assertSame('empty_html', $empty->errorCode);
+        $this->assertSame([], $GLOBALS['__wp_posts']);
+
+        $rejectedCss = $this->service->import(
+            new DialectPayload('<p>x</p>', '.a { content: "<![CDATA["; }'),
+            ImportTarget::createDraft('Bad CSS')
+        );
+        $this->assertSame('payload_rejected', $rejectedCss->errorCode);
+        $this->assertSame([], $GLOBALS['__wp_posts']);
+
+        $missing = $this->service->import(new DialectPayload('<div>Hi</div>'), ImportTarget::existingPost(9999));
+        $this->assertSame('post_not_found', $missing->errorCode);
+    }
+
+    public function testImportTargetRejectsInvalidPostIdAndPostType(): void
+    {
+        try {
+            ImportTarget::existingPost(0);
+            $this->fail('Expected InvalidArgumentException for non-positive post ID.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('positive integer', $e->getMessage());
+        }
+
+        try {
+            ImportTarget::createDraft('Title', '!!!');
+            $this->fail('Expected InvalidArgumentException for invalid post type.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('post type', $e->getMessage());
+        }
+    }
+
+    private function createExistingPostWithUserSections(): int
     {
         $postId = (int) wp_insert_post([
             'post_type' => 'page',
@@ -92,7 +718,6 @@ final class ImportServiceTest extends TestCase
             'post_title' => 'Existing Page',
         ]);
 
-        // Existing page already has two user-authored sections (IDs 10 and 20).
         $this->runtime->trees[$postId] = [
             'root' => [
                 'id' => 1,
@@ -114,469 +739,6 @@ final class ImportServiceTest extends TestCase
             'status' => 'exported',
         ];
 
-        // First import inserted at position 1 (between Header and Footer).
-        $first = $this->service->import(
-            new DialectPayload('<div class="ohc-v1"><p>Version 1</p></div>', '.ohc-v1 { color: red; }', '@media print { .ohc-v1 { color: black; } }'),
-            ImportTarget::existingPost($postId),
-            ['position' => 1]
-        );
-        $this->assertTrue($first->success);
-        $this->assertSame([100], $first->insertedElementIds);
-        $this->assertNotNull($first->cssCodeElementId);
-
-        $rootChildIdsAfterFirst = array_column($this->runtime->trees[$postId]['root']['children'], 'id');
-        $this->assertSame([10, 100, 20], $rootChildIdsAfterFirst);
-
-        // Second import must replace ONLY ID 100 (and its CssCode child) without touching IDs 10 and 20.
-        $second = $this->service->import(
-            new DialectPayload('<div class="ohc-v2"><p>Version 2</p></div>', '.ohc-v2 { color: blue; }'),
-            ImportTarget::existingPost($postId)
-        );
-        $this->assertTrue($second->success);
-        $this->assertSame(1, $second->counts['removedPreviousElements']);
-
-        $rootChildrenAfterSecond = $this->runtime->trees[$postId]['root']['children'];
-        $rootChildIdsAfterSecond = array_column($rootChildrenAfterSecond, 'id');
-
-        // User header (10) and user footer (20) are untouched; old import (100) is gone; new import sits in index 1!
-        $this->assertCount(3, $rootChildIdsAfterSecond);
-        $this->assertSame(10, $rootChildIdsAfterSecond[0]);
-        $this->assertNotSame(100, $rootChildIdsAfterSecond[1]);
-        $this->assertSame(20, $rootChildIdsAfterSecond[2]);
-        $this->assertNotContains(100, $rootChildIdsAfterSecond);
-    }
-
-    public function testLeftoverCssAppendsCssCodeAsLastChildOfInsertedContainerRoot(): void
-    {
-        $payload = new DialectPayload(
-            html: '<div class="ohc-root"><p>Body</p></div>',
-            css: '.ohc-root { display: block; } h1 { font-size: 2rem; }',
-            leftoverCss: '@import url("https://fonts.googleapis.com/css2?family=Inter");',
-        );
-
-        $result = $this->service->import($payload, ImportTarget::createDraft('With Leftover'));
-
-        $this->assertTrue($result->success);
-        $this->assertNotNull($result->postId);
-        $this->assertNotNull($result->cssCodeElementId);
-        $this->assertSame(1, $result->counts['hasCssCodeElement']);
-        $this->assertGreaterThan(0, $result->counts['leftoverCssBytes']);
-
-        $tree = $this->runtime->readTree($result->postId);
-        $this->assertNotNull($tree);
-
-        // Inserted container root is child 0 of page root; CssCode is its LAST child.
-        $insertedRoot = $tree['root']['children'][0];
-        $this->assertSame($result->insertedElementIds[0], $insertedRoot['id']);
-
-        $lastChild = end($insertedRoot['children']);
-        $this->assertIsArray($lastChild);
-        $this->assertSame($result->cssCodeElementId, $lastChild['id']);
-        $this->assertSame('OxygenElements\\CssCode', $lastChild['data']['type']);
-        $this->assertSame([], $lastChild['children']);
-
-        $cssCodeText = $lastChild['data']['properties']['content']['content']['css_code'] ?? '';
-        $this->assertStringContainsString('@import url("https://fonts.googleapis.com/css2?family=Inter");', $cssCodeText);
-        // Non-dialect `h1` rule moved from dialect CSS into leftover CssCode too.
-        $this->assertStringContainsString('h1 { font-size: 2rem; }', $cssCodeText);
-        $this->assertSame($lastChild['id'] + 1, $tree['_nextNodeId']);
-    }
-
-    public function testLeftoverCssFallsBackToPageRootWhenMultipleRootsAreInserted(): void
-    {
-        $this->runtime->insertMultipleRoots = true;
-
-        $payload = new DialectPayload(
-            html: '<div class="ohc-a">A</div><p class="ohc-b">B</p>',
-            css: '.ohc-a { display: block; }',
-            leftoverCss: '@media (prefers-reduced-motion: reduce) { .ohc-a { animation: none; } }',
-        );
-
-        $result = $this->service->import($payload, ImportTarget::createDraft('Multi Root'));
-
-        $this->assertTrue($result->success);
-        $this->assertNotNull($result->postId);
-        $this->assertNotNull($result->cssCodeElementId);
-        $this->assertContains($result->cssCodeElementId, $result->insertedElementIds);
-
-        $tree = $this->runtime->readTree($result->postId);
-        $this->assertNotNull($tree);
-
-        $lastRootChild = end($tree['root']['children']);
-        $this->assertIsArray($lastRootChild);
-        $this->assertSame('OxygenElements\\CssCode', $lastRootChild['data']['type']);
-        $this->assertSame($result->cssCodeElementId, $lastRootChild['id']);
-    }
-
-    public function testFailureAfterSnapshotRollsBackDesignStoreAndDeletesCreatedDraft(): void
-    {
-        $originalStore = [
-            'selectors' => [[
-                'id' => 'existing-1',
-                'name' => 'site-btn',
-                'type' => 'class',
-                'collection' => 'Default',
-                'properties' => null,
-                'children' => [],
-            ]],
-            'selectorCollections' => ['Default'],
-            'variables' => [[
-                'id' => 'var-1',
-                'cssVariableName' => 'brand',
-                'label' => 'Brand',
-                'type' => 'color',
-                'collection' => 'Default',
-                'value' => '#112233',
-            ]],
-            'variableCollections' => ['Default'],
-        ];
-        $this->runtime->designStore = $originalStore;
-
-        // Simulate partial mutation of design store before failing with WP_Error.
-        $this->runtime->htmlToPageHandler = static function (int $postId, string $html, array $args, FakeOxygenRuntime $rt): WP_Error {
-            unset($postId, $html, $args);
-            $rt->designStore['selectors'][] = ['id' => 'polluted', 'name' => 'ohc-leaked'];
-            return new WP_Error('Simulated Oxygen importer failure.');
-        };
-
-        $result = $this->service->import(
-            new DialectPayload('<div class="ohc-a">Hello</div>', '.ohc-a { color: red; }'),
-            ImportTarget::createDraft('Doomed Draft')
-        );
-
-        $this->assertFalse($result->success);
-        $this->assertTrue($result->rolledBack);
-        $this->assertSame('importer_failed', $result->errorCode);
-        $this->assertStringContainsString('Simulated Oxygen importer failure.', (string) $result->error);
-        $this->assertNull($result->postId);
-
-        // Created draft must be deleted.
-        $this->assertSame([], $GLOBALS['__wp_posts']);
-
-        // Design store must be completely restored to pre-import snapshot.
-        $this->assertSame($originalStore, $this->runtime->designStore);
-
-        // Global CSS cache regenerated after restore.
-        $this->assertContains(0, $this->runtime->regeneratedPostIds);
-    }
-
-    public function testFailureDuringCssCodeSaveRollsBackExistingPostTreeAndDesignStore(): void
-    {
-        $postId = (int) wp_insert_post([
-            'post_type' => 'page',
-            'post_status' => 'publish',
-            'post_title' => 'Live Page',
-        ]);
-
-        $originalTree = [
-            'root' => [
-                'id' => 1,
-                'data' => ['type' => 'root', 'properties' => []],
-                'children' => [[
-                    'id' => 50,
-                    'data' => ['type' => 'OxygenElements\\Text', 'properties' => ['content' => ['content' => ['text' => 'Original']]]],
-                    'children' => [],
-                ]],
-            ],
-            '_nextNodeId' => 51,
-            'status' => 'exported',
-        ];
-        $this->runtime->trees[$postId] = $originalTree;
-        $this->runtime->designStore = [
-            'selectors' => [['id' => 'orig', 'name' => 'orig-cls']],
-            'selectorCollections' => ['Default'],
-            'variables' => [],
-            'variableCollections' => [],
-        ];
-
-        // Fail ONLY on the first saveTree call (attaching CssCode); allow rollback saveTree to succeed!
-        $this->runtime->onSaveTree = static function (array $tree, int $pid, int $callNumber): void {
-            unset($tree, $pid);
-            if ($callNumber === 1) {
-                throw new RuntimeException('Disk full writing CssCode node.');
-            }
-        };
-
-        $result = $this->service->import(
-            new DialectPayload('<div class="ohc-a">New</div>', '.ohc-a { color: red; }', '@media print { .ohc-a { color: black; } }'),
-            ImportTarget::existingPost($postId)
-        );
-
-        $this->assertFalse($result->success);
-        $this->assertTrue($result->rolledBack);
-        $this->assertSame($postId, $result->postId);
-        $this->assertStringContainsString('Disk full writing CssCode node.', (string) $result->error);
-
-        // Existing post tree and design store fully restored.
-        $this->assertSame($originalTree, $this->runtime->trees[$postId]);
-        $this->assertSame([['id' => 'orig', 'name' => 'orig-cls']], $this->runtime->designStore['selectors']);
-        $this->assertContains($postId, $this->runtime->regeneratedPostIds);
-        $this->assertNull($this->journal->read($postId));
-    }
-
-    public function testUnsupportedRuntimeFailsBeforeCreatingDraftOrTouchingStore(): void
-    {
-        $this->runtime->supported = false;
-        $this->runtime->unsupportedReason = 'Oxygen\'s "Agents & MCP" access is disabled.';
-
-        $result = $this->service->import(
-            new DialectPayload('<div class="ohc-a">Hello</div>'),
-            ImportTarget::createDraft('Should Not Exist')
-        );
-
-        $this->assertFalse($result->success);
-        $this->assertSame('runtime_unsupported', $result->errorCode);
-        $this->assertSame('Oxygen\'s "Agents & MCP" access is disabled.', $result->error);
-        $this->assertSame([], $GLOBALS['__wp_posts']);
-        $this->assertSame([], $this->runtime->htmlToPageCalls);
-    }
-
-    public function testCapabilityDenialBlocksImportAndHonorsCapabilityFilter(): void
-    {
-        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'manage_options';
-
-        $deniedDefault = $this->service->import(
-            new DialectPayload('<div>Hi</div>'),
-            ImportTarget::createDraft('Denied')
-        );
-        $this->assertFalse($deniedDefault->success);
-        $this->assertSame('capability_denied', $deniedDefault->errorCode);
-        $this->assertSame([], $GLOBALS['__wp_posts']);
-
-        // Lower required capability via filter: now succeeds when user has custom cap + edit_pages + edit_post.
-        add_filter('oxy_html_converter_required_capability', static fn (): string => 'oxy_custom_import');
-        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => in_array($cap, ['oxy_custom_import', 'edit_pages', 'edit_post'], true);
-
-        $allowed = $this->service->import(
-            new DialectPayload('<div>Hi</div>'),
-            ImportTarget::createDraft('Allowed')
-        );
-        $this->assertTrue($allowed->success);
-
-        // Existing post denied when edit_post fails even if manage_options passes.
-        remove_all_filters();
-        $postId = (int) wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Locked']);
-        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'edit_post';
-
-        $deniedPost = $this->service->import(
-            new DialectPayload('<div>Hi</div>'),
-            ImportTarget::existingPost($postId)
-        );
-        $this->assertFalse($deniedPost->success);
-        $this->assertSame('capability_denied', $deniedPost->errorCode);
-    }
-
-    public function testEmptySanitizedHtmlFailsWithoutCreatingDraft(): void
-    {
-        $result = $this->service->import(
-            new DialectPayload('<script>alert(1)</script><style>body{}</style>'),
-            ImportTarget::createDraft('Empty After Sanitize')
-        );
-
-        $this->assertFalse($result->success);
-        $this->assertSame('empty_html', $result->errorCode);
-        $this->assertSame([], $GLOBALS['__wp_posts']);
-        $this->assertNotEmpty($result->sanitizerFindings);
-    }
-
-    public function testUndoRestoresPreviousTreeDesignStoreAndConsumesJournal(): void
-    {
-        $postId = (int) wp_insert_post([
-            'post_type' => 'page',
-            'post_status' => 'publish',
-            'post_title' => 'Undo Target',
-        ]);
-
-        $beforeTree = [
-            'root' => [
-                'id' => 1,
-                'data' => ['type' => 'root', 'properties' => []],
-                'children' => [[
-                    'id' => 7,
-                    'data' => ['type' => 'OxygenElements\\Text', 'properties' => ['content' => ['content' => ['text' => 'Before']]]],
-                    'children' => [],
-                ]],
-            ],
-            '_nextNodeId' => 8,
-            'status' => 'exported',
-        ];
-        $beforeStore = [
-            'selectors' => [['id' => 'before-sel', 'name' => 'before']],
-            'selectorCollections' => ['Default'],
-            'variables' => [],
-            'variableCollections' => [],
-        ];
-
-        $this->runtime->trees[$postId] = $beforeTree;
-        $this->runtime->designStore = $beforeStore;
-
-        $importResult = $this->service->import(
-            new DialectPayload('<div class="ohc-new">New</div>', '.ohc-new { color: green; }'),
-            ImportTarget::existingPost($postId)
-        );
-        $this->assertTrue($importResult->success);
-        $this->assertNotSame($beforeTree, $this->runtime->trees[$postId]);
-        $this->assertNotSame($beforeStore, $this->runtime->designStore);
-
-        $undoResult = $this->service->undo($postId);
-        $this->assertTrue($undoResult->success);
-        $this->assertSame($postId, $undoResult->postId);
-        $this->assertSame(1, $undoResult->counts['restoredFromSnapshot']);
-        $this->assertSame($beforeTree, $this->runtime->trees[$postId]);
-        $this->assertSame($beforeStore, $this->runtime->designStore);
-        $this->assertContains($postId, $this->runtime->regeneratedPostIds);
-
-        // One-level journal is consumed: second undo returns journal_empty.
-        $secondUndo = $this->service->undo($postId);
-        $this->assertFalse($secondUndo->success);
-        $this->assertSame('journal_empty', $secondUndo->errorCode);
-    }
-
-    public function testUndoDeletesTreeWhenPostOriginallyHadNoOxygenData(): void
-    {
-        $postId = (int) wp_insert_post([
-            'post_type' => 'page',
-            'post_status' => 'draft',
-            'post_title' => 'Plain WP Page',
-        ]);
-
-        // No pre-existing Oxygen tree for this post.
-        $this->assertNull($this->runtime->readTree($postId));
-
-        $importResult = $this->service->import(
-            new DialectPayload('<div class="ohc-first">First</div>', '.ohc-first { padding: 8px; }'),
-            ImportTarget::existingPost($postId)
-        );
-        $this->assertTrue($importResult->success);
-        $this->assertNotNull($this->runtime->readTree($postId));
-
-        $undoResult = $this->service->undo($postId);
-        $this->assertTrue($undoResult->success);
-        $this->assertNull($this->runtime->readTree($postId));
-        $this->assertContains($postId, $this->runtime->deletedTreePostIds);
-    }
-
-    public function testUndoAbortsSafelyWhenOffloadedDesignStoreSnapshotIsMissing(): void
-    {
-        $journal = new ImportJournal(inlineSnapshotCapBytes: 32);
-        $service = new ImportService($this->runtime, new DialectSanitizer(), $journal);
-
-        $postId = (int) wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Offloaded']);
-        $this->runtime->designStore = [
-            'selectors' => [['id' => 'big', 'name' => str_repeat('a', 128)]],
-            'selectorCollections' => ['Default'],
-            'variables' => [],
-            'variableCollections' => [],
-        ];
-
-        $importResult = $service->import(
-            new DialectPayload('<div class="ohc-x">Hi</div>'),
-            ImportTarget::existingPost($postId)
-        );
-        $this->assertTrue($importResult->success);
-
-        // Simulate missing offloaded option.
-        unset($GLOBALS['__wp_options'][ImportJournal::snapshotOptionKey($postId)]);
-
-        $undoResult = $service->undo($postId);
-        $this->assertFalse($undoResult->success);
-        $this->assertSame('snapshot_missing', $undoResult->errorCode);
-        // Live site design store was NOT wiped.
-        $this->assertNotEmpty($this->runtime->designStore['selectors']);
-    }
-
-    public function testFailureByExceptionFromHtmlToPageRollsBackAndDeletesDraft(): void
-    {
-        $originalStore = [
-            'selectors' => [['id' => 'keep-1', 'name' => 'keep']],
-            'selectorCollections' => ['Default'],
-            'variables' => [],
-            'variableCollections' => [],
-        ];
-        $this->runtime->designStore = $originalStore;
-        $this->runtime->htmlToPageHandler = static function (int $postId, string $html, array $args, FakeOxygenRuntime $rt): array {
-            unset($postId, $html, $args);
-            $rt->designStore['selectors'][] = ['id' => 'leaked', 'name' => 'leaked'];
-            throw new RuntimeException('Unexpected importer crash.');
-        };
-
-        $result = $this->service->import(
-            new DialectPayload('<div class="ohc-a">Crash</div>', '.ohc-a { color: red; }'),
-            ImportTarget::createDraft('Crash Draft')
-        );
-
-        $this->assertFalse($result->success);
-        $this->assertTrue($result->rolledBack);
-        $this->assertStringContainsString('Unexpected importer crash.', (string) $result->error);
-        $this->assertSame([], $GLOBALS['__wp_posts']);
-        $this->assertSame($originalStore, $this->runtime->designStore);
-    }
-
-    public function testExistingMissingPostFailsWithPostNotFound(): void
-    {
-        $result = $this->service->import(
-            new DialectPayload('<div class="ohc-a">Hi</div>'),
-            ImportTarget::existingPost(9999)
-        );
-
-        $this->assertFalse($result->success);
-        $this->assertSame('post_not_found', $result->errorCode);
-        $this->assertSame([], $this->runtime->htmlToPageCalls);
-    }
-
-    public function testLeftoverCssFallsBackToPageRootWhenSingleInsertedRootIsNonContainer(): void
-    {
-        $this->runtime->insertedRootType = 'OxygenElements\\Text';
-
-        $result = $this->service->import(
-            new DialectPayload('<p class="ohc-p">Solo text</p>', '.ohc-p { color: red; }', '@media print { .ohc-p { color: black; } }'),
-            ImportTarget::createDraft('Solo Text'),
-            ['collection' => 'Landing Pages']
-        );
-
-        $this->assertTrue($result->success);
-        $this->assertSame('Landing Pages', $this->runtime->htmlToPageCalls[0]['args']['collection']);
-        $this->assertNotNull($result->postId);
-        $this->assertNotNull($result->cssCodeElementId);
-        $this->assertContains($result->cssCodeElementId, $result->insertedElementIds);
-
-        $tree = $this->runtime->readTree($result->postId);
-        $this->assertNotNull($tree);
-        $this->assertCount(2, $tree['root']['children']);
-        $this->assertSame('OxygenElements\\Text', $tree['root']['children'][0]['data']['type']);
-        $this->assertSame('OxygenElements\\CssCode', $tree['root']['children'][1]['data']['type']);
-
-        $serialized = $result->toArray();
-        $this->assertTrue($serialized['success']);
-        $this->assertSame($result->postId, $serialized['postId']);
-        $this->assertSame($result->cssCodeElementId, $serialized['cssCodeElementId']);
-    }
-
-    public function testUndoChecksCapabilities(): void
-    {
-        $postId = (int) wp_insert_post(['post_type' => 'page', 'post_status' => 'draft', 'post_title' => 'Undo Cap']);
-        $GLOBALS['__wp_current_user_can'] = false;
-
-        $result = $this->service->undo($postId);
-
-        $this->assertFalse($result->success);
-        $this->assertSame('capability_denied', $result->errorCode);
-    }
-
-    public function testImportTargetRejectsInvalidPostIdAndPostType(): void
-    {
-        try {
-            ImportTarget::existingPost(0);
-            $this->fail('Expected InvalidArgumentException for non-positive post ID.');
-        } catch (\InvalidArgumentException $e) {
-            $this->assertStringContainsString('positive integer', $e->getMessage());
-        }
-
-        try {
-            ImportTarget::createDraft('Title', '!!!');
-            $this->fail('Expected InvalidArgumentException for invalid post type.');
-        } catch (\InvalidArgumentException $e) {
-            $this->assertStringContainsString('post type', $e->getMessage());
-        }
+        return $postId;
     }
 }

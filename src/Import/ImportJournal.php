@@ -8,130 +8,131 @@ use InvalidArgumentException;
 use RuntimeException;
 
 /**
- * Per-post one-level import journal storing the pre-import snapshot, inserted
- * element IDs, timestamp, and plugin version.
+ * Per-post diff-based import journal for targeted replace, undo, and crash recovery.
  *
- * Stored in post meta `_ohc_import_journal` (never autoloaded). When the
- * serialized design-store snapshot exceeds the inline cap, it is offloaded to
- * a dedicated, transient-free, non-autoloaded option keyed by post ID and
- * referenced from post meta.
+ * Persisted storage keys (for uninstaller cleanup):
+ * - Post meta: `_ohc_import_journal` (one-level diff journal per post, never autoloaded)
+ * - Option: `ohc_import_pending` (non-autoloaded map of in-flight imports for crash recovery)
+ * - Legacy option prefix: `ohc_import_snapshot_<postId>` (cleaned on save/delete/uninstall)
  */
 final class ImportJournal
 {
     public const META_KEY = '_ohc_import_journal';
-    public const SNAPSHOT_OPTION_PREFIX = 'ohc_import_snapshot_';
-    public const DEFAULT_INLINE_SNAPSHOT_CAP_BYTES = 131072; // 128 KiB
-    public const SCHEMA_VERSION = 1;
+    public const PENDING_OPTION_KEY = 'ohc_import_pending';
+    public const LEGACY_SNAPSHOT_OPTION_PREFIX = 'ohc_import_snapshot_';
+    public const DEFAULT_MAX_JOURNAL_BYTES = 262144; // 256 KiB
+    public const SCHEMA_VERSION = 2;
 
-    private int $inlineSnapshotCapBytes;
+    public const STATUS_PENDING = 'pending';
+    public const STATUS_COMPLETED = 'completed';
 
-    public function __construct(int $inlineSnapshotCapBytes = self::DEFAULT_INLINE_SNAPSHOT_CAP_BYTES)
+    private int $maxJournalBytes;
+
+    public function __construct(int $maxJournalBytes = self::DEFAULT_MAX_JOURNAL_BYTES)
     {
-        if ($inlineSnapshotCapBytes < 1) {
-            throw new InvalidArgumentException(
-                esc_html__('Inline snapshot cap must be a positive integer.', 'oxygen-html-converter')
-            );
+        if ($maxJournalBytes < 1) {
+            throw new InvalidArgumentException(esc_html__('Journal byte limit must be a positive integer.', 'oxygen-html-converter'));
         }
-
-        $this->inlineSnapshotCapBytes = $inlineSnapshotCapBytes;
+        $this->maxJournalBytes = $maxJournalBytes;
     }
 
     /**
-     * Persist a journal record for a post.
-     *
-     * @param int                  $postId Post ID.
-     * @param array<string, mixed> $record Journal record including `snapshot`.
+     * Register WordPress lifecycle hooks to clean up journal metadata and options on post deletion.
      */
-    public function save(int $postId, array $record): void
+    public static function registerHooks(): void
     {
-        if ($postId < 1) {
-            throw new InvalidArgumentException(
-                esc_html__('Journal post ID must be a positive integer.', 'oxygen-html-converter')
-            );
+        if (function_exists('add_action')) {
+            add_action('before_delete_post', [self::class, 'handleBeforeDeletePost']);
         }
+    }
 
-        $snapshot = isset($record['snapshot']) && is_array($record['snapshot'])
-            ? $record['snapshot']
-            : ['tree' => null, 'designStore' => [], 'designStoreOption' => null];
+    public static function handleBeforeDeletePost(int $postId): void
+    {
+        (new self())->delete($postId);
+    }
 
-        $optionKey = self::snapshotOptionKey($postId);
-        $designStore = isset($snapshot['designStore']) && is_array($snapshot['designStore'])
-            ? $snapshot['designStore']
-            : null;
+    /**
+     * Write a crash-safety pending entry BEFORE calling Oxygen's importer, preserving
+     * any previous completed journal inside `previousCompleted`.
+     *
+     * @param array<string, mixed>|null $previousCompleted
+     */
+    public function savePending(
+        int $postId,
+        string $importId,
+        ?int $createdDraftId,
+        bool $hadTreeBefore,
+        ?array $previousCompleted = null
+    ): void {
+        $this->assertValidPostId($postId);
 
-        if ($designStore !== null) {
-            $encodedDesignStore = wp_json_encode($designStore);
-            if (!is_string($encodedDesignStore)) {
-                throw new RuntimeException(
-                    esc_html__('Failed to encode design-store snapshot for import journal.', 'oxygen-html-converter')
-                );
-            }
-
-            if (strlen($encodedDesignStore) > $this->inlineSnapshotCapBytes) {
-                if (function_exists('update_option')) {
-                    update_option($optionKey, $encodedDesignStore, false);
-                }
-                $snapshot['designStore'] = null;
-                $snapshot['designStoreOption'] = $optionKey;
-            } else {
-                if (function_exists('delete_option')) {
-                    delete_option($optionKey);
-                }
-                $snapshot['designStore'] = $designStore;
-                $snapshot['designStoreOption'] = null;
-            }
-        }
-
-        unset($snapshot['designStoreMissing']);
-
-        $insertedIds = [];
-        if (isset($record['insertedElementIds']) && is_array($record['insertedElementIds'])) {
-            foreach ($record['insertedElementIds'] as $id) {
-                $intId = (int) $id;
-                if ($intId > 0) {
-                    $insertedIds[$intId] = $intId;
-                }
-            }
-        }
-
-        $cssCodeElementId = isset($record['cssCodeElementId']) && is_int($record['cssCodeElementId']) && $record['cssCodeElementId'] > 0
-            ? $record['cssCodeElementId']
-            : null;
-
-        $normalized = [
+        $timestamp = time();
+        $this->writePostMeta($postId, [
             'version' => self::SCHEMA_VERSION,
+            'status' => self::STATUS_PENDING,
+            'importId' => $importId,
             'postId' => $postId,
-            'timestamp' => isset($record['timestamp']) && is_int($record['timestamp']) ? $record['timestamp'] : time(),
-            'pluginVersion' => isset($record['pluginVersion']) && is_string($record['pluginVersion']) && $record['pluginVersion'] !== ''
+            'createdDraftId' => $createdDraftId,
+            'hadTreeBefore' => $hadTreeBefore,
+            'timestamp' => $timestamp,
+            'pluginVersion' => $this->currentPluginVersion(),
+            'previousCompleted' => $previousCompleted,
+        ]);
+
+        $pendingMap = $this->readPendingEntries();
+        $pendingMap[$postId] = [
+            'importId' => $importId,
+            'postId' => $postId,
+            'createdDraftId' => $createdDraftId,
+            'hadTreeBefore' => $hadTreeBefore,
+            'timestamp' => $timestamp,
+        ];
+        $this->writePendingMap($pendingMap);
+    }
+
+    /**
+     * Finalise and persist a completed diff journal record for a post.
+     *
+     * @param array<string, mixed> $record
+     */
+    public function saveCompleted(int $postId, array $record): void
+    {
+        $this->assertValidPostId($postId);
+
+        $this->writePostMeta($postId, [
+            'version' => self::SCHEMA_VERSION,
+            'status' => self::STATUS_COMPLETED,
+            'importId' => is_string($record['importId'] ?? null) ? $record['importId'] : '',
+            'postId' => $postId,
+            'timestamp' => is_int($record['timestamp'] ?? null) ? $record['timestamp'] : time(),
+            'pluginVersion' => is_string($record['pluginVersion'] ?? null) && $record['pluginVersion'] !== ''
                 ? $record['pluginVersion']
                 : $this->currentPluginVersion(),
-            'insertedElementIds' => array_values($insertedIds),
-            'cssCodeElementId' => $cssCodeElementId,
             'createdByImport' => !empty($record['createdByImport']),
-            'snapshot' => [
-                'tree' => isset($snapshot['tree']) && is_array($snapshot['tree']) ? $snapshot['tree'] : null,
-                'designStore' => $snapshot['designStore'] ?? null,
-                'designStoreOption' => isset($snapshot['designStoreOption']) && is_string($snapshot['designStoreOption'])
-                    ? $snapshot['designStoreOption']
-                    : null,
-            ],
-        ];
+            'hadTreeBefore' => !empty($record['hadTreeBefore']),
+            'cssCodeElementId' => is_int($record['cssCodeElementId'] ?? null) && $record['cssCodeElementId'] > 0
+                ? $record['cssCodeElementId']
+                : null,
+            'subtreeHash' => is_string($record['subtreeHash'] ?? null) && $record['subtreeHash'] !== ''
+                ? $record['subtreeHash']
+                : null,
+            'parentId' => is_int($record['parentId'] ?? null) && $record['parentId'] > 0 ? $record['parentId'] : null,
+            'position' => is_int($record['position'] ?? null) && $record['position'] >= 0 ? $record['position'] : null,
+            'createdSelectors' => $this->normalizeCreatedRecords($record['createdSelectors'] ?? []),
+            'overwrittenSelectors' => $this->normalizeOverwrittenRecords($record['overwrittenSelectors'] ?? []),
+            'createdSelectorCollections' => $this->normalizeStringList($record['createdSelectorCollections'] ?? []),
+            'createdVariables' => $this->normalizeCreatedRecords($record['createdVariables'] ?? []),
+            'overwrittenVariables' => $this->normalizeOverwrittenRecords($record['overwrittenVariables'] ?? []),
+            'createdVariableCollections' => $this->normalizeStringList($record['createdVariableCollections'] ?? []),
+        ]);
 
-        $encodedRecord = wp_json_encode($normalized);
-        if (!is_string($encodedRecord)) {
-            throw new RuntimeException(
-                esc_html__('Failed to encode import journal record.', 'oxygen-html-converter')
-            );
-        }
-
-        if (function_exists('update_post_meta')) {
-            update_post_meta($postId, self::META_KEY, wp_slash($encodedRecord));
+        $this->clearPendingEntry($postId);
+        if (function_exists('delete_option')) {
+            delete_option(self::legacySnapshotOptionKey($postId));
         }
     }
 
     /**
-     * Read and hydrate the journal record for a post (including any offloaded design-store snapshot).
-     *
      * @return array<string, mixed>|null
      */
     public function read(int $postId): ?array
@@ -139,83 +140,186 @@ final class ImportJournal
         if ($postId < 1 || !function_exists('get_post_meta')) {
             return null;
         }
-
-        $raw = get_post_meta($postId, self::META_KEY, true);
-        $record = $this->decodeStoredRecord($raw);
-        if ($record === null || empty($record['version'])) {
-            return null;
-        }
-
-        if (isset($record['snapshot']) && is_array($record['snapshot'])) {
-            $optionKey = $record['snapshot']['designStoreOption'] ?? null;
-            if (is_string($optionKey) && $optionKey !== '') {
-                $offloaded = function_exists('get_option') ? get_option($optionKey, null) : null;
-                $decodedStore = $this->decodeStoredRecord($offloaded);
-                if ($decodedStore !== null) {
-                    $record['snapshot']['designStore'] = $decodedStore;
-                    $record['snapshot']['designStoreMissing'] = false;
-                } else {
-                    $record['snapshot']['designStore'] = null;
-                    $record['snapshot']['designStoreMissing'] = true;
-                }
-            } else {
-                $record['snapshot']['designStoreMissing'] = !is_array($record['snapshot']['designStore'] ?? null);
-            }
-        }
-
-        return $record;
+        $record = $this->decodeStoredRecord(get_post_meta($postId, self::META_KEY, true));
+        return ($record !== null && !empty($record['version'])) ? $record : null;
     }
 
     /**
-     * Return all element IDs previously inserted by our importer for this post.
-     *
-     * @return list<int>
+     * @return array<int, array<string, mixed>>
      */
-    public function previousInsertedElementIds(int $postId): array
+    public function readPendingEntries(): array
     {
-        $record = $this->read($postId);
-        if ($record === null) {
+        if (!function_exists('get_option')) {
+            return [];
+        }
+        $decoded = $this->decodeStoredRecord(get_option(self::PENDING_OPTION_KEY, null));
+        if ($decoded === null) {
             return [];
         }
 
-        $ids = [];
-        if (isset($record['insertedElementIds']) && is_array($record['insertedElementIds'])) {
-            foreach ($record['insertedElementIds'] as $id) {
-                $intId = (int) $id;
-                if ($intId > 0) {
-                    $ids[$intId] = $intId;
-                }
+        $entries = [];
+        foreach ($decoded as $key => $entry) {
+            $postId = (int) $key;
+            if ($postId > 0 && is_array($entry) && is_string($entry['importId'] ?? null)) {
+                $entries[$postId] = $entry;
             }
         }
-
-        if (isset($record['cssCodeElementId']) && is_int($record['cssCodeElementId']) && $record['cssCodeElementId'] > 0) {
-            $ids[$record['cssCodeElementId']] = $record['cssCodeElementId'];
-        }
-
-        return array_values($ids);
+        return $entries;
     }
 
-    /**
-     * Delete the journal post meta and any offloaded design-store option for a post.
-     */
+    public function clearPendingEntry(int $postId): void
+    {
+        $entries = $this->readPendingEntries();
+        if (!array_key_exists($postId, $entries)) {
+            return;
+        }
+        unset($entries[$postId]);
+        $this->writePendingMap($entries);
+    }
+
     public function delete(int $postId): void
     {
         if ($postId < 1) {
             return;
         }
-
         if (function_exists('delete_post_meta')) {
             delete_post_meta($postId, self::META_KEY);
         }
-
+        $this->clearPendingEntry($postId);
         if (function_exists('delete_option')) {
-            delete_option(self::snapshotOptionKey($postId));
+            delete_option(self::legacySnapshotOptionKey($postId));
         }
     }
 
-    public static function snapshotOptionKey(int $postId): string
+    public static function legacySnapshotOptionKey(int $postId): string
     {
-        return self::SNAPSHOT_OPTION_PREFIX . $postId;
+        return self::LEGACY_SNAPSHOT_OPTION_PREFIX . $postId;
+    }
+
+    public static function hashValue(mixed $value): string
+    {
+        $json = wp_json_encode(self::canonicalize($value), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        return hash('sha256', is_string($json) ? $json : '');
+    }
+
+    private static function canonicalize(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        if (array_is_list($value)) {
+            return array_map([self::class, 'canonicalize'], $value);
+        }
+        ksort($value, SORT_STRING);
+        foreach ($value as $k => $v) {
+            $value[$k] = self::canonicalize($v);
+        }
+        return $value;
+    }
+
+    private function assertValidPostId(int $postId): void
+    {
+        if ($postId < 1) {
+            throw new InvalidArgumentException(esc_html__('Journal post ID must be a positive integer.', 'oxygen-html-converter'));
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     */
+    private function writePostMeta(int $postId, array $record): void
+    {
+        $encoded = wp_json_encode($record, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (!is_string($encoded)) {
+            throw new RuntimeException(esc_html__('Failed to encode import journal record.', 'oxygen-html-converter'));
+        }
+        if (strlen($encoded) > $this->maxJournalBytes) {
+            throw new RuntimeException(
+                esc_html(
+                    sprintf(
+                        /* translators: 1: actual bytes, 2: max bytes. */
+                        __('Import journal record (%1$d bytes) exceeds maximum size (%2$d bytes).', 'oxygen-html-converter'),
+                        strlen($encoded),
+                        $this->maxJournalBytes
+                    )
+                )
+            );
+        }
+        if (function_exists('update_post_meta')) {
+            update_post_meta($postId, self::META_KEY, wp_slash($encoded));
+        }
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $pendingMap
+     */
+    private function writePendingMap(array $pendingMap): void
+    {
+        if ($pendingMap === []) {
+            if (function_exists('delete_option')) {
+                delete_option(self::PENDING_OPTION_KEY);
+            }
+            return;
+        }
+        $encoded = wp_json_encode($pendingMap, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (is_string($encoded) && function_exists('update_option')) {
+            update_option(self::PENDING_OPTION_KEY, $encoded, false);
+        }
+    }
+
+    /**
+     * @return list<array{id: string, name: string, hash: string}>
+     */
+    private function normalizeCreatedRecords(mixed $items): array
+    {
+        if (!is_array($items)) {
+            return [];
+        }
+        $out = [];
+        foreach ($items as $item) {
+            if (is_array($item) && is_string($item['id'] ?? null) && $item['id'] !== '' && is_string($item['hash'] ?? null) && $item['hash'] !== '') {
+                $out[] = ['id' => $item['id'], 'name' => is_string($item['name'] ?? null) ? $item['name'] : '', 'hash' => $item['hash']];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @return list<array{id: string, name: string, previous: array<string, mixed>, afterHash: string}>
+     */
+    private function normalizeOverwrittenRecords(mixed $items): array
+    {
+        if (!is_array($items)) {
+            return [];
+        }
+        $out = [];
+        foreach ($items as $item) {
+            if (
+                is_array($item)
+                && is_string($item['id'] ?? null) && $item['id'] !== ''
+                && is_array($item['previous'] ?? null)
+                && is_string($item['afterHash'] ?? null) && $item['afterHash'] !== ''
+            ) {
+                $out[] = [
+                    'id' => $item['id'],
+                    'name' => is_string($item['name'] ?? null) ? $item['name'] : '',
+                    'previous' => $item['previous'],
+                    'afterHash' => $item['afterHash'],
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function normalizeStringList(mixed $items): array
+    {
+        if (!is_array($items)) {
+            return [];
+        }
+        return array_values(array_unique(array_filter($items, static fn (mixed $v): bool => is_string($v) && $v !== '')));
     }
 
     /**
@@ -226,27 +330,19 @@ final class ImportJournal
         if (is_array($raw)) {
             return $raw;
         }
-
         if (!is_string($raw) || trim($raw) === '') {
             return null;
         }
-
         $decoded = json_decode($raw, true);
         if (is_array($decoded)) {
             return $decoded;
         }
-
         $unslashed = json_decode(stripslashes($raw), true);
-
         return is_array($unslashed) ? $unslashed : null;
     }
 
     private function currentPluginVersion(): string
     {
-        if (defined('OXY_HTML_CONVERTER_VERSION')) {
-            return (string) OXY_HTML_CONVERTER_VERSION;
-        }
-
-        return 'dev';
+        return defined('OXY_HTML_CONVERTER_VERSION') ? (string) OXY_HTML_CONVERTER_VERSION : 'dev';
     }
 }

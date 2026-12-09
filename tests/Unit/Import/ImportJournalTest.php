@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace OxyHtmlConverter\Tests\Unit\Import;
 
 use OxyHtmlConverter\Import\ImportJournal;
+use OxyHtmlConverter\Import\ImportService;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 require_once __DIR__ . '/stubs.php';
 
@@ -14,153 +16,112 @@ final class ImportJournalTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        remove_all_filters();
         $GLOBALS['__wp_post_meta'] = [];
         $GLOBALS['__wp_options'] = [];
     }
 
-    public function testSavesAndReadsInlineSnapshotWithEscapedCharactersIntact(): void
+    public function testPendingAndCompletedDiffJournalLifecycle(): void
     {
         $journal = new ImportJournal();
 
-        $record = [
-            'insertedElementIds' => [100, 101],
-            'cssCodeElementId' => 102,
+        // Write pending entry before calling vendor.
+        $journal->savePending(42, 'abc123def456', null, true, null);
+
+        $pendingRecord = $journal->read(42);
+        $this->assertNotNull($pendingRecord);
+        $this->assertSame(ImportJournal::SCHEMA_VERSION, $pendingRecord['version']);
+        $this->assertSame(ImportJournal::STATUS_PENDING, $pendingRecord['status']);
+        $this->assertSame('abc123def456', $pendingRecord['importId']);
+
+        $pendingMap = $journal->readPendingEntries();
+        $this->assertArrayHasKey(42, $pendingMap);
+        $this->assertSame('abc123def456', $pendingMap[42]['importId']);
+
+        // Also seed a legacy snapshot option to verify completion cleans it up.
+        $GLOBALS['__wp_options'][ImportJournal::legacySnapshotOptionKey(42)] = '{"selectors":[]}';
+
+        // Finalise completed diff journal with escaped class names intact.
+        $journal->saveCompleted(42, [
+            'importId' => 'abc123def456',
             'createdByImport' => false,
-            'snapshot' => [
-                'tree' => [
-                    'root' => [
-                        'id' => 1,
-                        'data' => ['type' => 'root', 'properties' => []],
-                        'children' => [],
-                    ],
-                    '_nextNodeId' => 100,
-                ],
-                'designStore' => [
-                    'selectors' => [[
-                        'id' => 'sel-1',
-                        'name' => 'md\\:flex',
-                        'type' => 'class',
-                        'collection' => 'Imported HTML',
-                    ]],
-                    'selectorCollections' => ['Imported HTML'],
-                    'variables' => [],
-                    'variableCollections' => [],
-                ],
+            'hadTreeBefore' => true,
+            'cssCodeElementId' => 102,
+            'subtreeHash' => 'hash-subtree',
+            'parentId' => 10,
+            'position' => 1,
+            'createdSelectors' => [
+                ['id' => 'sel-1', 'name' => 'md\\:flex', 'hash' => 'h1'],
             ],
-        ];
-
-        $journal->save(42, $record);
-
-        $this->assertArrayHasKey(ImportJournal::META_KEY, $GLOBALS['__wp_post_meta'][42]);
-        $this->assertArrayNotHasKey(ImportJournal::snapshotOptionKey(42), $GLOBALS['__wp_options']);
+            'overwrittenSelectors' => [
+                ['id' => 'sel-old', 'name' => 'btn', 'previous' => ['id' => 'sel-old', 'name' => 'btn'], 'afterHash' => 'h2'],
+            ],
+            'createdSelectorCollections' => ['Imported HTML'],
+            'createdVariables' => [
+                ['id' => 'var-1', 'name' => 'accent', 'hash' => 'hv1'],
+            ],
+            'createdVariableCollections' => ['Imported HTML'],
+        ]);
 
         $loaded = $journal->read(42);
         $this->assertNotNull($loaded);
-        $this->assertSame(1, $loaded['version']);
-        $this->assertSame(42, $loaded['postId']);
-        $this->assertSame([100, 101], $loaded['insertedElementIds']);
-        $this->assertSame(102, $loaded['cssCodeElementId']);
-        $this->assertSame('md\\:flex', $loaded['snapshot']['designStore']['selectors'][0]['name']);
-        $this->assertFalse($loaded['snapshot']['designStoreMissing']);
-        $this->assertSame([100, 101, 102], $journal->previousInsertedElementIds(42));
+        $this->assertSame(ImportJournal::STATUS_COMPLETED, $loaded['status']);
+        $this->assertSame('abc123def456', $loaded['importId']);
+        $this->assertSame('hash-subtree', $loaded['subtreeHash']);
+        $this->assertSame(10, $loaded['parentId']);
+        $this->assertSame(1, $loaded['position']);
+        $this->assertSame('md\\:flex', $loaded['createdSelectors'][0]['name']);
+        $this->assertSame('btn', $loaded['overwrittenSelectors'][0]['name']);
+        $this->assertSame([], $journal->readPendingEntries());
+        $this->assertArrayNotHasKey(ImportJournal::PENDING_OPTION_KEY, $GLOBALS['__wp_options']);
+        $this->assertArrayNotHasKey(ImportJournal::legacySnapshotOptionKey(42), $GLOBALS['__wp_options']);
     }
 
-    public function testOffloadsOversizedDesignStoreToDedicatedNonAutoloadedOption(): void
+    public function testHashValueIsCanonicalAcrossKeyOrders(): void
     {
-        $journal = new ImportJournal(inlineSnapshotCapBytes: 64);
+        $a = ['b' => 2, 'a' => ['y' => 1, 'x' => 2], 'list' => [1, 2, 3]];
+        $b = ['a' => ['x' => 2, 'y' => 1], 'list' => [1, 2, 3], 'b' => 2];
+        $c = ['a' => ['x' => 2, 'y' => 1], 'list' => [3, 2, 1], 'b' => 2];
 
-        $largeStore = [
-            'selectors' => [[
-                'id' => 'sel-large',
-                'name' => 'ohc-huge',
-                'payload' => str_repeat('x', 200),
+        $this->assertSame(ImportJournal::hashValue($a), ImportJournal::hashValue($b));
+        $this->assertNotSame(ImportJournal::hashValue($a), ImportJournal::hashValue($c));
+    }
+
+    public function testEnforcesMaxJournalBytesCap(): void
+    {
+        $journal = new ImportJournal(maxJournalBytes: 128);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('exceeds maximum size');
+
+        $journal->saveCompleted(55, [
+            'importId' => 'abc123def456',
+            'overwrittenSelectors' => [[
+                'id' => 's1',
+                'name' => 'huge',
+                'previous' => ['id' => 's1', 'blob' => str_repeat('x', 300)],
+                'afterHash' => 'h1',
             ]],
-            'selectorCollections' => ['Imported HTML'],
-            'variables' => [],
-            'variableCollections' => [],
-        ];
-
-        $journal->save(77, [
-            'insertedElementIds' => [100],
-            'snapshot' => [
-                'tree' => null,
-                'designStore' => $largeStore,
-            ],
         ]);
-
-        $optionKey = ImportJournal::snapshotOptionKey(77);
-        $this->assertArrayHasKey($optionKey, $GLOBALS['__wp_options']);
-
-        $rawMeta = json_decode(stripslashes((string) $GLOBALS['__wp_post_meta'][77][ImportJournal::META_KEY]), true);
-        $this->assertNull($rawMeta['snapshot']['designStore']);
-        $this->assertSame($optionKey, $rawMeta['snapshot']['designStoreOption']);
-
-        $loaded = $journal->read(77);
-        $this->assertNotNull($loaded);
-        $this->assertFalse($loaded['snapshot']['designStoreMissing']);
-        $this->assertSame($largeStore, $loaded['snapshot']['designStore']);
-
-        // Saving a smaller snapshot later cleans up the offloaded option.
-        $smallStore = [
-            'selectors' => [],
-            'selectorCollections' => [],
-            'variables' => [],
-            'variableCollections' => [],
-        ];
-        $journal = new ImportJournal(inlineSnapshotCapBytes: 4096);
-        $journal->save(77, [
-            'insertedElementIds' => [101],
-            'snapshot' => [
-                'tree' => null,
-                'designStore' => $smallStore,
-            ],
-        ]);
-        $this->assertArrayNotHasKey($optionKey, $GLOBALS['__wp_options']);
     }
 
-    public function testFlagsMissingOffloadedDesignStoreInsteadOfReturningEmptyStore(): void
+    public function testBeforeDeletePostHookCleansUpMetaPendingOptionAndLegacySnapshot(): void
     {
-        $journal = new ImportJournal(inlineSnapshotCapBytes: 32);
-        $journal->save(88, [
-            'insertedElementIds' => [100],
-            'snapshot' => [
-                'tree' => null,
-                'designStore' => [
-                    'selectors' => [['id' => 's1', 'name' => str_repeat('a', 100)]],
-                    'selectorCollections' => ['Default'],
-                    'variables' => [],
-                    'variableCollections' => [],
-                ],
-            ],
-        ]);
+        ImportService::registerHooks();
 
-        unset($GLOBALS['__wp_options'][ImportJournal::snapshotOptionKey(88)]);
+        $journal = new ImportJournal();
+        $journal->savePending(99, 'deadbeef1234', 99, false);
+        $GLOBALS['__wp_options'][ImportJournal::legacySnapshotOptionKey(99)] = '{"legacy":true}';
 
-        $loaded = $journal->read(88);
-        $this->assertNotNull($loaded);
-        $this->assertTrue($loaded['snapshot']['designStoreMissing']);
-        $this->assertNull($loaded['snapshot']['designStore']);
-    }
+        $this->assertNotNull($journal->read(99));
+        $this->assertArrayHasKey(99, $journal->readPendingEntries());
+        $this->assertArrayHasKey(ImportJournal::legacySnapshotOptionKey(99), $GLOBALS['__wp_options']);
 
-    public function testDeleteRemovesPostMetaAndOffloadedOption(): void
-    {
-        $journal = new ImportJournal(inlineSnapshotCapBytes: 16);
-        $journal->save(99, [
-            'insertedElementIds' => [100],
-            'snapshot' => [
-                'tree' => null,
-                'designStore' => [
-                    'selectors' => [['id' => 's1', 'name' => str_repeat('z', 64)]],
-                    'selectorCollections' => [],
-                    'variables' => [],
-                    'variableCollections' => [],
-                ],
-            ],
-        ]);
-
-        $journal->delete(99);
+        do_action('before_delete_post', 99);
 
         $this->assertNull($journal->read(99));
-        $this->assertArrayNotHasKey(ImportJournal::snapshotOptionKey(99), $GLOBALS['__wp_options']);
+        $this->assertArrayNotHasKey(99, $journal->readPendingEntries());
+        $this->assertArrayNotHasKey(ImportJournal::PENDING_OPTION_KEY, $GLOBALS['__wp_options']);
+        $this->assertArrayNotHasKey(ImportJournal::legacySnapshotOptionKey(99), $GLOBALS['__wp_options']);
     }
 }

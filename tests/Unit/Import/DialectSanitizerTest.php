@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OxyHtmlConverter\Tests\Unit\Import;
 
+use InvalidArgumentException;
 use OxyHtmlConverter\Import\DialectPayload;
 use OxyHtmlConverter\Import\DialectSanitizer;
 use OxyHtmlConverter\Import\SanitizerFinding;
@@ -20,7 +21,7 @@ final class DialectSanitizerTest extends TestCase
         $this->sanitizer = new DialectSanitizer();
     }
 
-    public function testRemovesAllBannedHtmlElementsAndPreservesSafeUtf8Content(): void
+    public function testRemovesAllBannedHtmlElementsIncludingPlaintextAndXmp(): void
     {
         $html = '<div class="ohc-root">'
             . '<script>alert(1)</script>'
@@ -35,12 +36,16 @@ final class DialectSanitizerTest extends TestCase
             . '<embed src="https://evil.test/b.swf">'
             . '<applet code="Evil.class"></applet>'
             . '<frameset><frame src="https://evil.test/f"></frameset>'
+            . '<xmp><img src=x onerror=alert(1)></xmp>'
+            . '<noembed><b>x</b></noembed>'
+            . '<noframes><b>y</b></noframes>'
             . '<p>Zażółć gęślą jaźń 🚀</p>'
+            . '<plaintext><img src=x onerror=alert(2)>'
             . '</div>';
 
         $result = $this->sanitizer->sanitize(new DialectPayload($html));
 
-        foreach (['<script', '<style', '<link', '<meta', '<base', '<title', '<noscript', '<template', '<object', '<embed', '<applet', '<frame', '<frameset'] as $banned) {
+        foreach (['<script', '<style', '<link', '<meta', '<base', '<title', '<noscript', '<template', '<object', '<embed', '<applet', '<frame', '<frameset', '<xmp', '<noembed', '<noframes', '<plaintext'] as $banned) {
             $this->assertStringNotContainsString($banned, strtolower($result->html));
         }
 
@@ -48,234 +53,243 @@ final class DialectSanitizerTest extends TestCase
 
         $finding = $this->findByType($result->findings, 'removed_element');
         $this->assertNotNull($finding);
-        $this->assertGreaterThanOrEqual(12, $finding->count);
+        $this->assertGreaterThanOrEqual(16, $finding->count);
     }
 
-    public function testIframeRemovedByDefaultAndReplacedWithPlaceholderComment(): void
+    public function testIframeRemovedWithoutCommentPlaceholderAndKeptOnlyWhenStrictHttpsAllowed(): void
     {
         $html = '<div class="ohc-wrap"><iframe src="https://example.com/embed"></iframe></div>';
 
-        $result = $this->sanitizer->sanitize(new DialectPayload($html));
+        $defaultRes = $this->sanitizer->sanitize(new DialectPayload($html));
+        $this->assertStringNotContainsString('<iframe', strtolower($defaultRes->html));
+        $this->assertStringNotContainsString('<!--', $defaultRes->html);
+        $this->assertSame(1, $this->findByType($defaultRes->findings, 'removed_iframe')?->count);
 
-        $this->assertStringNotContainsString('<iframe', strtolower($result->html));
-        $this->assertStringContainsString('<!-- ohc: removed iframe -->', $result->html);
-
-        $finding = $this->findByType($result->findings, 'removed_iframe');
-        $this->assertNotNull($finding);
-        $this->assertSame(1, $finding->count);
-    }
-
-    public function testIframeKeptOnlyWhenAllowedAndStrictHttpsWithoutSrcdocOrHandlers(): void
-    {
-        $html = '<div class="ohc-wrap">'
+        $mixed = '<div class="ohc-wrap">'
             . '<iframe src="https://player.vimeo.com/video/123" srcdoc="<script>alert(1)</script>" onload="evil()" style="border:0"></iframe>'
             . '<iframe src="http://insecure.example/embed"></iframe>'
             . '<iframe src="javascript:alert(1)"></iframe>'
             . '<iframe></iframe>'
             . '</div>';
 
-        $result = $this->sanitizer->sanitize(new DialectPayload($html), ['allowIframes' => true]);
-
-        $this->assertStringContainsString('src="https://player.vimeo.com/video/123"', $result->html);
-        $this->assertStringNotContainsString('srcdoc', strtolower($result->html));
-        $this->assertStringNotContainsString('onload', strtolower($result->html));
-        $this->assertStringNotContainsString('style=', strtolower($result->html));
-        $this->assertStringNotContainsString('http://insecure.example', $result->html);
-        $this->assertStringNotContainsString('javascript:', strtolower($result->html));
-        $this->assertSame(3, substr_count($result->html, '<!-- ohc: removed iframe -->'));
-
-        $iframeFinding = $this->findByType($result->findings, 'removed_iframe');
-        $this->assertNotNull($iframeFinding);
-        $this->assertSame(3, $iframeFinding->count);
+        $allowedRes = $this->sanitizer->sanitize(new DialectPayload($mixed), ['allowIframes' => true]);
+        $this->assertStringContainsString('src="https://player.vimeo.com/video/123"', $allowedRes->html);
+        $this->assertStringNotContainsString('srcdoc', strtolower($allowedRes->html));
+        $this->assertStringNotContainsString('onload', strtolower($allowedRes->html));
+        $this->assertStringNotContainsString('style=', strtolower($allowedRes->html));
+        $this->assertStringNotContainsString('http://insecure.example', $allowedRes->html);
+        $this->assertStringNotContainsString('<!--', $allowedRes->html);
+        $this->assertSame(3, $this->findByType($allowedRes->findings, 'removed_iframe')?->count);
     }
 
-    public function testRemovesEventHandlersSrcdocAndScriptFormaction(): void
+    public function testRemovesEventHandlersSrcdocPingSpoofedMarkerAndScriptFormaction(): void
     {
         $html = '<form action="https://example.com/submit">'
             . '<button onclick="steal()" onmouseover="x()" formaction="javascript:alert(1)">Bad</button>'
             . '<button formaction="https://example.com/ok">Good</button>'
-            . '<div onanimationstart="x()" srcdoc="<p>x</p>">Text</div>'
+            . '<div onanimationstart="x()" srcdoc="<p>x</p>" data-ohc-import="forged123456">Text</div>'
+            . '<a href="https://example.com/ok" ping="https://tracker.example/p">Link</a>'
             . '</form>';
 
         $result = $this->sanitizer->sanitize(new DialectPayload($html));
 
-        $this->assertStringNotContainsString('onclick', strtolower($result->html));
-        $this->assertStringNotContainsString('onmouseover', strtolower($result->html));
-        $this->assertStringNotContainsString('onanimationstart', strtolower($result->html));
-        $this->assertStringNotContainsString('srcdoc', strtolower($result->html));
-        $this->assertStringNotContainsString('javascript:', strtolower($result->html));
+        $lower = strtolower($result->html);
+        $this->assertStringNotContainsString('onclick', $lower);
+        $this->assertStringNotContainsString('onmouseover', $lower);
+        $this->assertStringNotContainsString('onanimationstart', $lower);
+        $this->assertStringNotContainsString('srcdoc', $lower);
+        $this->assertStringNotContainsString('ping=', $lower);
+        $this->assertStringNotContainsString('data-ohc-import', $lower);
+        $this->assertStringNotContainsString('javascript:', $lower);
         $this->assertStringContainsString('formaction="https://example.com/ok"', $result->html);
 
-        $attrFinding = $this->findByType($result->findings, 'removed_attribute');
-        $this->assertNotNull($attrFinding);
-        $this->assertSame(5, $attrFinding->count);
+        $this->assertSame(7, $this->findByType($result->findings, 'removed_attribute')?->count);
+        $this->assertNotNull($this->findByType($result->findings, 'external_form_action'));
     }
 
-    #[DataProvider('obfuscatedDangerousUrlProvider')]
-    public function testNeutralizesDangerousAndObfuscatedUrlsAcrossAttributes(string $html, string $forbiddenSubstring): void
+    public function testStripsAllVendorBdMarkerAttributesAndReportsThem(): void
     {
-        $result = $this->sanitizer->sanitize(new DialectPayload($html));
-
-        $this->assertStringNotContainsString($forbiddenSubstring, strtolower($result->html));
-        $finding = $this->findByType($result->findings, 'neutralized_url');
-        $this->assertNotNull($finding, 'Expected neutralized_url finding for: ' . $html);
-        $this->assertGreaterThanOrEqual(1, $finding->count);
-    }
-
-    /**
-     * @return array<string, array{0: string, 1: string}>
-     */
-    public static function obfuscatedDangerousUrlProvider(): array
-    {
-        return [
-            'plain javascript href' => ['<a href="javascript:alert(1)">Click</a>', 'javascript:'],
-            'uppercase javascript href' => ['<a href="JaVaScRiPt:alert(1)">Click</a>', 'javascript:'],
-            'tab-obfuscated javascript href' => ["<a href=\"java\tscript:alert(1)\">Click</a>", 'script:alert'],
-            'newline-obfuscated javascript href' => ["<a href=\"java\nscript:alert(1)\">Click</a>", 'script:alert'],
-            'decimal entity javascript href' => ['<a href="&#106;avascript:alert(1)">Click</a>', 'javascript:'],
-            'hex entity javascript href' => ['<a href="&#x6a;&#x61;vascript:alert(1)">Click</a>', 'javascript:'],
-            'semicolonless decimal entity javascript' => ['<a href="&#0000106avascript:alert(1)">Click</a>', 'javascript:'],
-            'vbscript href' => ['<a href="vbscript:msgbox(1)">Click</a>', 'vbscript:'],
-            'data text/html src' => ['<img src="data:text/html,<script>alert(1)</script>" alt="x">', 'data:text/html'],
-            'data image/svg+xml src' => ['<img src="data:image/svg+xml;base64,PHN2Zz4=" alt="x">', 'data:image/svg+xml'],
-            'action javascript' => ['<form action="  javascript:void(0)"></form>', 'javascript:'],
-            'poster data html' => ['<video poster="data:text/html,evil"></video>', 'data:text/html'],
-            'background javascript' => ['<table background="javascript:alert(1)"></table>', 'javascript:'],
-            'xlink:href javascript' => ['<a xlink:href="javascript:alert(1)">x</a>', 'javascript:'],
-            'srcset dangerous candidate' => [
-                '<img srcset="https://cdn.example.com/a.png 1x, data:image/svg+xml,<svg/> 2x" alt="x">',
-                'data:image/svg+xml',
-            ],
-        ];
-    }
-
-    public function testSrcsetPreservesSafeCandidatesWhileDroppingDangerousOnes(): void
-    {
-        $html = '<img srcset="https://cdn.example.com/a.png 1x, javascript:alert(1) 2x, https://cdn.example.com/b.png 3x" alt="img">';
-
-        $result = $this->sanitizer->sanitize(new DialectPayload($html));
-
-        $this->assertStringContainsString('https://cdn.example.com/a.png 1x', $result->html);
-        $this->assertStringContainsString('https://cdn.example.com/b.png 3x', $result->html);
-        $this->assertStringNotContainsString('javascript:', strtolower($result->html));
-    }
-
-    public function testRemovesStyleOutsideSvgButKeepsSafeStyleInsideSvg(): void
-    {
-        $html = '<div style="color:red" class="ohc-box">'
-            . '<svg class="ohc-icon" viewBox="0 0 24 24">'
-            . '<path style="fill: #fff; filter: url(#glow); stroke-width: 2" d="M0 0"></path>'
-            . '<rect style="fill: url(https://evil.test/track.svg#x)" width="10" height="10"></rect>'
-            . '<circle style="fill: expression(alert(1))" r="5"></circle>'
-            . '<line style="stroke: javascript:alert(1)" x1="0" y1="0" x2="1" y2="1"></line>'
-            . '<polygon style="behavior: url(#default#VML)" points="0,0"></polygon>'
-            . '<polyline style="@import url(https://evil.test/x.css)" points="0,0"></polyline>'
-            . '</svg>'
+        $html = '<div bd-loop="posts" bd-limit="999" bd-animate="fadeUp">'
+            . '<article bd-woo="product"><h3 bd-bind="title">Title</h3><img bd-src="featured_image" src="/img.png"></article>'
             . '</div>';
 
         $result = $this->sanitizer->sanitize(new DialectPayload($html));
 
-        $this->assertStringNotContainsString('color:red', $result->html);
-        $this->assertStringContainsString('fill: #fff; filter: url(#glow); stroke-width: 2', $result->html);
-        $this->assertStringNotContainsString('https://evil.test/track.svg', $result->html);
-        $this->assertStringNotContainsString('expression(', $result->html);
-        $this->assertStringNotContainsString('javascript:', $result->html);
-        $this->assertStringNotContainsString('behavior:', $result->html);
-        $this->assertStringNotContainsString('@import', $result->html);
+        $this->assertStringNotContainsString('bd-loop', $result->html);
+        $this->assertStringNotContainsString('bd-limit', $result->html);
+        $this->assertStringNotContainsString('bd-animate', $result->html);
+        $this->assertStringNotContainsString('bd-woo', $result->html);
+        $this->assertStringNotContainsString('bd-bind', $result->html);
+        $this->assertStringNotContainsString('bd-src', $result->html);
+        $this->assertStringContainsString('src="/img.png"', $result->html);
 
-        $outerStyleFinding = $this->findByType($result->findings, 'removed_style_attribute');
-        $this->assertNotNull($outerStyleFinding);
-        $this->assertSame(1, $outerStyleFinding->count);
-
-        $svgStyleFinding = $this->findByType($result->findings, 'removed_svg_style_attribute');
-        $this->assertNotNull($svgStyleFinding);
-        $this->assertSame(5, $svgStyleFinding->count);
+        $markerFinding = $this->findByType($result->findings, 'removed_vendor_marker');
+        $this->assertNotNull($markerFinding);
+        $this->assertSame(6, $markerFinding->count);
     }
 
-    public function testSanitizesSvgForeignObjectScriptsHandlersAndExternalUse(): void
+    public function testUnifiedUrlPolicyIsConsistentAcrossHtmlCssImportAndSvgStyle(): void
     {
-        $html = '<svg class="ohc-icon" viewBox="0 0 24 24" onclick="evil()">'
-            . '<script>alert(1)</script>'
-            . '<foreignObject width="100" height="100"><div>XSS</div></foreignObject>'
-            . '<a href="javascript:alert(1)" xlink:href="javascript:alert(2)"><circle r="4"></circle></a>'
-            . '<use xlink:href="https://evil.test/sprite.svg#icon"></use>'
-            . '<use href="/local/sprite.svg#icon"></use>'
-            . '<use href="#safe-local-symbol"></use>'
-            . '<use xlink:href="#also-safe"></use>'
+        $html = '<div>'
+            . '<a id="a-https" href="https://example.com/p">1</a>'
+            . '<a id="a-http" href="http://example.com/p">2</a>'
+            . '<a id="a-rel" href="/docs/intro">3</a>'
+            . '<a id="a-proto" href="//cdn.example.com/p">4</a>'
+            . '<a id="a-frag" href="#section-1">5</a>'
+            . '<a id="a-mail" href="mailto:hi@example.com">6</a>'
+            . '<a id="a-tel" href="tel:+123456789">7</a>'
+            . '<img id="img-http" src="http://insecure.example/a.png" alt="no">'
+            . '<img id="img-png" src="data:image/png;base64,iVBORw0KGgo=" alt="png">'
+            . '<img id="img-avif" src="data:image/avif;base64,AAAA" alt="avif">'
+            . '<img id="img-svg" src="data:image/svg+xml,<svg/>" alt="svg">'
+            . '<svg viewBox="0 0 10 10">'
+            . '<path style="fill: url(#grad1); mask: url(https://cdn.example.com/m.png)" d="M0 0"></path>'
+            . '<rect style="fill: url(http://insecure.example/x.png)" width="5" height="5"></rect>'
+            . '<circle style="fill: url(data:image/svg+xml,<svg/>)" r="2"></circle>'
+            . '</svg>'
+            . '</div>';
+
+        $css = "@import url('https://fonts.googleapis.com/css2?family=Inter');\n"
+            . "@import url('http://insecure.example/font.css');\n"
+            . "@import url('//fonts.bunny.net/css?family=inter:400');\n"
+            . ".ohc-a { background: url(https://cdn.example.com/bg.webp); }\n"
+            . ".ohc-b { background: url(http://insecure.example/bg.png); color: red; }\n"
+            . ".ohc-c { background: url(data:image/webp;base64,UklGR); }\n"
+            . ".ohc-d { background: url(data:font/woff2;base64,d09GMg); }\n"
+            . ".ohc-e { background: url(data:application/font-woff;base64,d09G); }\n"
+            . ".ohc-f { background: url(data:font/svg+xml;base64,PHN2Zz4=); opacity: 1; }\n"
+            . ".ohc-g { background: url(data:text/html,<script>1</script>); opacity: 0.5; }\n";
+
+        $result = $this->sanitizer->sanitize(new DialectPayload($html, $css));
+
+        // http: allowed ONLY on <a href>, neutralised on <img src>, CSS url(), @import, SVG style.
+        $this->assertStringContainsString('href="http://example.com/p"', $result->html);
+        $this->assertStringContainsString('href="https://example.com/p"', $result->html);
+        $this->assertStringContainsString('href="/docs/intro"', $result->html);
+        $this->assertStringContainsString('href="//cdn.example.com/p"', $result->html);
+        $this->assertStringContainsString('href="#section-1"', $result->html);
+        $this->assertStringContainsString('href="mailto:hi@example.com"', $result->html);
+        $this->assertStringContainsString('href="tel:+123456789"', $result->html);
+        $this->assertStringContainsString('data:image/png;base64,iVBORw0KGgo=', $result->html);
+        $this->assertStringContainsString('data:image/avif;base64,AAAA', $result->html);
+        $this->assertStringContainsString('url(#grad1)', $result->html);
+        $this->assertStringContainsString('url(https://cdn.example.com/m.png)', $result->html);
+
+        $this->assertStringNotContainsString('http://insecure.example', $result->html);
+        $this->assertStringNotContainsString('data:image/svg+xml', $result->html);
+
+        $this->assertStringContainsString('https://fonts.googleapis.com/css2?family=Inter', $result->leftoverCss);
+        $this->assertStringContainsString('//fonts.bunny.net/css?family=inter:400', $result->leftoverCss);
+        $this->assertStringNotContainsString('http://insecure.example', $result->leftoverCss);
+        $this->assertStringNotContainsString('http://insecure.example', $result->css);
+        $this->assertStringContainsString('url(https://cdn.example.com/bg.webp)', $result->css);
+        $this->assertStringContainsString('.ohc-b { color: red; }', $result->css);
+        $this->assertStringContainsString('data:image/webp;base64,UklGR', $result->css);
+        $this->assertStringContainsString('data:font/woff2;base64,d09GMg', $result->css);
+        $this->assertStringContainsString('data:application/font-woff;base64,d09G', $result->css);
+        $this->assertStringNotContainsString('font/svg+xml', $result->css);
+        $this->assertStringNotContainsString('data:text/html', $result->css);
+    }
+
+    public function testSvgRemovesDangerousSmilAndKeepsHarmlessSmilAndSvgTitle(): void
+    {
+        $html = '<svg viewBox="0 0 24 24">'
+            . '<title>Brand Logo</title>'
+            . '<path d="M0 0">'
+            . '<animate attributeName="opacity" values="0;1;0" dur="2s" repeatCount="indefinite"></animate>'
+            . '<animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="1s"></animateTransform>'
+            . '</path>'
+            . '<a><animate attributeName="href" values="javascript:alert(1)"></animate><text>bad1</text></a>'
+            . '<a><set attributeName="xlink:href" to="javascript:alert(2)"></set><text>bad2</text></a>'
+            . '<rect><animate attributeName="onclick" to="alert(3)"></animate></rect>'
+            . '<rect><animateMotion path="M0 0" values="0;java&#x09;script:alert(4)"></animateMotion></rect>'
+            . '<rect><animateTransform attributeName="onmouseover" from="x" to="y"></animateTransform></rect>'
+            . '<script>alert(5)</script>'
+            . '<foreignObject><div>evil</div></foreignObject>'
+            . '<use href="https://evil.test/sprite.svg#a"></use>'
+            . '<use href="#safe-symbol"></use>'
             . '</svg>';
 
         $result = $this->sanitizer->sanitize(new DialectPayload($html));
 
-        $this->assertStringNotContainsString('foreignobject', strtolower($result->html));
-        $this->assertStringNotContainsString('<script', strtolower($result->html));
-        $this->assertStringNotContainsString('onclick', strtolower($result->html));
-        $this->assertStringNotContainsString('javascript:', strtolower($result->html));
-        $this->assertStringNotContainsString('evil.test/sprite.svg', $result->html);
-        $this->assertStringNotContainsString('/local/sprite.svg', $result->html);
-        $this->assertStringContainsString('#safe-local-symbol', $result->html);
-        $this->assertStringContainsString('#also-safe', $result->html);
+        // Harmless SMIL and SVG <title> survive.
+        $this->assertStringContainsString('<title>Brand Logo</title>', $result->html);
+        $this->assertStringContainsString('attributename="opacity"', strtolower($result->html));
+        $this->assertStringContainsString('attributename="transform"', strtolower($result->html));
+        $this->assertStringContainsString('#safe-symbol', $result->html);
 
-        $this->assertNotNull($this->findByType($result->findings, 'removed_svg_foreign_object'));
-        $useFinding = $this->findByType($result->findings, 'removed_svg_external_use');
-        $this->assertNotNull($useFinding);
-        $this->assertSame(2, $useFinding->count);
+        // Dangerous SMIL, script, foreignObject, external use are removed.
+        $this->assertStringNotContainsString('javascript:', strtolower($result->html));
+        $this->assertStringNotContainsString('onclick', strtolower($result->html));
+        $this->assertStringNotContainsString('onmouseover', strtolower($result->html));
+        $this->assertStringNotContainsString('<script', strtolower($result->html));
+        $this->assertStringNotContainsString('foreignobject', strtolower($result->html));
+        $this->assertStringNotContainsString('evil.test/sprite.svg', $result->html);
+
+        $smilFinding = $this->findByType($result->findings, 'removed_unsafe_svg_smil');
+        $this->assertNotNull($smilFinding);
+        $this->assertSame(5, $smilFinding->count);
     }
 
-    public function testStripsUnsafeCssConstructsFromBothDialectAndLeftoverCss(): void
+    public function testCssNeverOutputsRawLessThanAndRejectsCdataMarkers(): void
     {
-        $dialectCss = ".ohc-a { color: red; width: expression(alert(1)); behavior: url(xss.htc); -moz-binding: url(xbl.xml#xss); background: url(\"javascript:alert(1)\"); }\n"
-            . ".ohc-b { background: u\\72 l(j\\61 vascript:alert(2)); opacity: 1; }\n"
-            . "<!-- .ohc-c { display: block; } -->\n"
-            . "</style><script>alert(3)</script> { color: red; }\n"
-            . ".ohc-null { color: blu\0e; }\n"
-            . "@import url(\"http://insecure.example/font.css\");\n"
-            . "@import \"javascript:alert(4)\";\n"
-            . "@import url(\"https://fonts.googleapis.com/css2?family=Inter\");\n";
+        $nestedBreakout = '.a { content: "</sty</sty</style>le>le><img src=x onerror=alert(31)>"; --x: </style><img src=x onerror=alert(34)>; }';
+        $leftoverRange = '@media (width < 768px) { .ohc-a { content: "</sty</sty</style>le>le>"; } }';
 
-        $leftoverCss = "@import url('http://evil.test/bad.css');\n"
-            . "@import url('https://fonts.googleapis.com/css2?family=Playfair+Display');\n"
-            . "@media print { .ohc-a { behavior: url(a.htc); color: black; width: e\\78 pression(1); } }\n"
-            . "/* </style> */ .ohc-x { background: url(javascript:void(0)); padding: 4px; }\n";
+        $result = $this->sanitizer->sanitize(new DialectPayload('<div class="a">ok</div>', $nestedBreakout, $leftoverRange));
 
-        $result = $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-a">ok</div>', $dialectCss, $leftoverCss));
+        $this->assertStringNotContainsString('<', $result->css);
+        $this->assertStringNotContainsString('<', $result->leftoverCss);
+        $this->assertStringNotContainsString('</style', strtolower($result->css));
+        $this->assertStringNotContainsString('</style', strtolower($result->leftoverCss));
+        $this->assertStringContainsString('\\3c ', $result->css);
+        $this->assertStringContainsString('\\3c ', $result->leftoverCss);
 
-        foreach ([$result->css, $result->leftoverCss] as $sheet) {
-            $lower = strtolower($sheet);
-            $this->assertStringNotContainsString('expression(', $lower);
-            $this->assertStringNotContainsString('behavior:', $lower);
-            $this->assertStringNotContainsString('-moz-binding', $lower);
-            $this->assertStringNotContainsString('javascript:', $lower);
-            $this->assertStringNotContainsString('</style', $lower);
-            $this->assertStringNotContainsString('<script', $lower);
-            $this->assertStringNotContainsString('<!--', $lower);
-            $this->assertStringNotContainsString("\0", $sheet);
-            $this->assertStringNotContainsString('http://insecure.example', $lower);
-            $this->assertStringNotContainsString('http://evil.test', $lower);
+        $reparse = VendorReparse::replayAndInspect($result->html, $result->css, $result->leftoverCss);
+        $this->assertSame([], $reparse['violations']);
+        $this->assertSame(1, $reparse['styleCount']);
+
+        // Reject CDATA in dialect CSS.
+        try {
+            $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '.a { content: "</sty<![CDATA[le><img src=x onerror=alert(32)>"; }'));
+            $this->fail('Expected InvalidArgumentException for CDATA in dialect CSS.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('CDATA', $e->getMessage());
         }
 
-        // Safe declarations remain in dialect CSS.
-        $this->assertStringContainsString('.ohc-a { color: red; }', $result->css);
-        $this->assertStringContainsString('.ohc-b { opacity: 1; }', $result->css);
-        $this->assertStringContainsString('.ohc-c { display: block; }', $result->css);
-        $this->assertStringContainsString('.ohc-null { color: blue; }', $result->css);
+        // Reject CDATA closer in leftover CSS.
+        try {
+            $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '', '.a { color: red; } ]]>'));
+            $this->fail('Expected InvalidArgumentException for ]]> in leftover CSS.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('CDATA', $e->getMessage());
+        }
 
-        // Safe https @import from dialect moved to leftover (at the top before rules).
-        $this->assertStringNotContainsString('@import', $result->css);
-        $this->assertStringContainsString('https://fonts.googleapis.com/css2?family=Inter', $result->leftoverCss);
-        $this->assertStringContainsString('https://fonts.googleapis.com/css2?family=Playfair+Display', $result->leftoverCss);
-        $this->assertStringContainsString('@media print', $result->leftoverCss);
-        $this->assertStringContainsString('color: black;', $result->leftoverCss);
-        $this->assertStringContainsString('padding: 4px;', $result->leftoverCss);
-
-        $this->assertNotNull($this->findByType($result->findings, 'stripped_unsafe_css'));
-        $this->assertNotNull($this->findByType($result->findings, 'stripped_null_bytes'));
-        $this->assertNotNull($this->findByType($result->findings, 'stripped_html_comment_opener'));
+        // Reject comment-split ]/*c*/]> that reassembles into ]]> after comment stripping.
+        try {
+            $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '.a { --x: ]/*c*/]>; }'));
+            $this->fail('Expected InvalidArgumentException for comment-split ]]>.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('CDATA', $e->getMessage());
+        }
     }
 
-    public function testDialectGrammarKeepsValidRulesAndMovesNonDialectRulesToLeftover(): void
+    public function testHtmlFixpointRejectionWhenRoundsAreExhausted(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('fixpoint');
+
+        // Dirty input needs at least 2 passes (transform + confirm fixpoint); cap at 1 rejects it.
+        $this->sanitizer->sanitize(
+            new DialectPayload('<div><script>alert(1)</script><p>hi</p></div>'),
+            ['maxFixpointRounds' => 1]
+        );
+    }
+
+    public function testDialectGrammarMediaPrefixesKeyframesValidationAndCustomPropertyBraces(): void
     {
         $dialectCss = <<<'CSS'
-.ohc-hero { display: flex; gap: 16px; }
+.ohc-hero { display: flex; --x: {a:b}; gap: 16px; }
 .ohc-card:hover .ohc-img { transform: scale(1.05); }
 .md\:flex { display: flex; }
 .w-1\/2::before { content: "a, b { c }"; }
@@ -287,17 +301,22 @@ h1 { font-size: 32px; }
   .ohc-hero { gap: 12px; }
   h2 { font-size: 20px; }
 }
-@media (max-width: 767px) {
+@media screen and (max-width: 767px) {
   .ohc-hero { flex-direction: column; }
 }
-@media (max-width: 800px) {
+@media only all and (max-width: 479px) {
+  .ohc-hero { padding: 4px; }
+}
+@media (max-width: 767.98px) {
   .ohc-hero { padding: 8px; }
 }
 @media (min-width: 768px) {
   .ohc-hero { display: grid; }
 }
-@keyframes ohc-kf-12345 {
+@keyframes ohc-kf-spin {
   from { opacity: 0; }
+  50% { opacity: 0.5; }
+  .evil { color: red; }
   to { opacity: 1; }
 }
 @font-face {
@@ -311,73 +330,124 @@ CSS;
 
         $result = $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-hero">hi</div>', $dialectCss));
 
-        // Valid dialect rules stay in dialect CSS.
-        $this->assertStringContainsString('.ohc-hero { display: flex; gap: 16px; }', $result->css);
-        $this->assertStringContainsString('.ohc-card:hover .ohc-img { transform: scale(1.05); }', $result->css);
+        // L4: Custom property with `{a:b}` stays intact in dialect CSS.
+        $this->assertStringContainsString('.ohc-hero { display: flex; --x: {a:b}; gap: 16px; }', $result->css);
         $this->assertStringContainsString('.md\\:flex { display: flex; }', $result->css);
         $this->assertStringContainsString('.w-1\\/2::before { content: "a, b { c }"; }', $result->css);
+
+        // L3: `screen and (max-width: 767px)` and `only all and (max-width: 479px)` stay in dialect CSS.
         $this->assertStringContainsString('@media (max-width: 1119px)', $result->css);
-        $this->assertStringContainsString('.ohc-hero { gap: 12px; }', $result->css);
         $this->assertStringContainsString('@media (max-width: 767px)', $result->css);
-        $this->assertStringContainsString('@keyframes ohc-kf-12345', $result->css);
+        $this->assertStringContainsString('@media (max-width: 479px)', $result->css);
 
-        // Non-dialect rules must NOT remain in dialect CSS.
-        $this->assertStringNotContainsString('.ohc-a, .ohc-b', $result->css);
-        $this->assertStringNotContainsString('h1 {', $result->css);
-        $this->assertStringNotContainsString('h2 {', $result->css);
-        $this->assertStringNotContainsString('#banner', $result->css);
-        $this->assertStringNotContainsString(':root', $result->css);
-        $this->assertStringNotContainsString('800px', $result->css);
-        $this->assertStringNotContainsString('min-width: 768px', $result->css);
-        $this->assertStringNotContainsString('@font-face', $result->css);
-        $this->assertStringNotContainsString('@supports', $result->css);
+        // 767.98 rounds to 768 (unregistered) -> leftover; min-width -> leftover.
+        $this->assertStringNotContainsString('767.98', $result->css);
+        $this->assertStringContainsString('@media (max-width: 767.98px)', $result->leftoverCss);
+        $this->assertStringContainsString('@media (min-width: 768px)', $result->leftoverCss);
 
-        // All safe non-dialect rules moved to leftover CSS.
+        // L2: `@keyframes` keeps `from`, `50%`, `to`, drops `.evil`.
+        $this->assertStringContainsString('@keyframes ohc-kf-spin', $result->css);
+        $this->assertStringContainsString('50% { opacity: 0.5; }', $result->css);
+        $this->assertStringNotContainsString('.evil', $result->css);
+        $this->assertStringNotContainsString('.evil', $result->leftoverCss);
+
+        // Non-dialect rules moved to leftover.
         $this->assertStringContainsString('.ohc-a, .ohc-b { color: navy; }', $result->leftoverCss);
         $this->assertStringContainsString('h1 { font-size: 32px; }', $result->leftoverCss);
         $this->assertStringContainsString('h2 { font-size: 20px; }', $result->leftoverCss);
-        $this->assertStringContainsString('#banner { background: #000; }', $result->leftoverCss);
-        $this->assertStringContainsString(':root { --brand: #123456; }', $result->leftoverCss);
-        $this->assertStringContainsString('@media (max-width: 800px)', $result->leftoverCss);
-        $this->assertStringContainsString('@media (min-width: 768px)', $result->leftoverCss);
         $this->assertStringContainsString('@font-face', $result->leftoverCss);
         $this->assertStringContainsString('@supports (display: grid)', $result->leftoverCss);
-
-        $moved = $this->findByType($result->findings, 'moved_to_leftover');
-        $this->assertNotNull($moved);
-        $this->assertGreaterThanOrEqual(8, $moved->count);
     }
 
-    public function testCustomAllowedBreakpointsCanBeInjected(): void
+    public function testCssAtRuleNestingDepthCapAndRuleCountCap(): void
     {
-        $sanitizer = new DialectSanitizer([1280, 900]);
-        $css = "@media (max-width: 1280px) { .ohc-a { width: 100%; } }\n"
-            . "@media (max-width: 767px) { .ohc-a { width: 50%; } }";
+        // Depth 8 is allowed.
+        $depth8 = str_repeat('@supports (a:b){', 8) . '.ohc-a{color:red}' . str_repeat('}', 8);
+        $ok = $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-a">x</div>', '', $depth8));
+        $this->assertStringContainsString('.ohc-a { color: red; }', $ok->leftoverCss);
 
-        $result = $sanitizer->sanitize(new DialectPayload('<div class="ohc-a">x</div>', $css));
+        // Depth 9 is rejected.
+        $depth9 = str_repeat('@supports (a:b){', 9) . '.ohc-a{color:red}' . str_repeat('}', 9);
+        try {
+            $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-a">x</div>', '', $depth9));
+            $this->fail('Expected InvalidArgumentException at nesting depth 9.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('depth', strtolower($e->getMessage()));
+        }
 
-        $this->assertStringContainsString('@media (max-width: 1280px)', $result->css);
-        $this->assertStringNotContainsString('767px', $result->css);
-        $this->assertStringContainsString('@media (max-width: 767px)', $result->leftoverCss);
+        // Configurable rule count cap rejects excess rules.
+        $elevenRules = str_repeat('.ohc-x { color: red; } ', 11);
+        try {
+            $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-x">x</div>', $elevenRules), ['maxCssRules' => 10]);
+            $this->fail('Expected InvalidArgumentException when exceeding maxCssRules.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringContainsString('rule count', strtolower($e->getMessage()));
+        }
     }
 
-    public function testRobustAgainstMalformedCssWithUnbalancedBracesStringsAndComments(): void
+    public function testPerformanceBudgetFor8000DeepNestingAndTwoMegabyteStylesheet(): void
     {
-        $malformedCss = <<<'CSS'
-/* comment with } and { and "unclosed quote */
-.ohc-valid-1 { content: "string with } and { inside"; color: green; }
-}}}
-.ohc-unclosed { padding: 10px; margin: 4px
-CSS;
+        // 1. 8000-deep nested @supports and @media must reject cleanly in < 1s and < 64 MB.
+        foreach ([
+            str_repeat('@supports (a:b){', 8000) . '.a{color:red}' . str_repeat('}', 8000),
+            str_repeat('@media (min-width:1px){', 8000) . '.a{color:red}' . str_repeat('}', 8000),
+        ] as $deepCss) {
+            $memBefore = memory_get_usage(true);
+            $t0 = microtime(true);
+            $rejected = false;
+            try {
+                $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', $deepCss));
+            } catch (InvalidArgumentException) {
+                $rejected = true;
+            }
+            $elapsed = microtime(true) - $t0;
+            $memDeltaMb = (memory_get_usage(true) - $memBefore) / 1048576;
 
-        $result = $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-valid-1">ok</div>', $malformedCss));
+            $this->assertTrue($rejected, '8000-deep CSS must be rejected.');
+            $this->assertLessThan(1.0, $elapsed, '8000-deep CSS exceeded 1s.');
+            $this->assertLessThan(64.0, $memDeltaMb, '8000-deep CSS exceeded 64 MB.');
+        }
 
-        $this->assertStringContainsString('.ohc-valid-1 { content: "string with } and { inside"; color: green; }', $result->css);
-        $this->assertStringContainsString('.ohc-unclosed { padding: 10px; margin: 4px; }', $result->css);
+        // 2. Pathological 200k repeated url( and 70k unclosed comments must stay linear.
+        $tUrl = microtime(true);
+        $this->sanitizer->sanitize(new DialectPayload('<p>x</p>', '.a{b:' . str_repeat('url(', 200000) . '}'));
+        $this->assertLessThan(1.0, microtime(true) - $tUrl, '200k url( exceeded 1s.');
 
-        $unclosedComment = '.ohc-ok { color: blue; } /* unclosed comment forever';
-        $result2 = $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-ok">ok</div>', $unclosedComment));
-        $this->assertStringContainsString('.ohc-ok { color: blue; }', $result2->css);
+        // 3. Realistic ~2 MiB stylesheet must complete in < 1s and < 64 MB.
+        $chunk = ".ohc-card-%05d { display: flex; flex-direction: column; gap: 12px; padding: 16px 24px; background: #ffffff; border: 1px solid #e5e7eb; border-radius: 8px; }\n";
+        $parts = [];
+        $bytes = 0;
+        $idx = 0;
+        while ($bytes < 2090000) {
+            $rule = sprintf($chunk, $idx++);
+            $parts[] = $rule;
+            $bytes += strlen($rule);
+        }
+        $twoMbCss = implode('', $parts);
+        $this->assertGreaterThan(2000000, strlen($twoMbCss));
+
+        gc_collect_cycles();
+        $memBefore = memory_get_usage();
+        $t0 = microtime(true);
+        $res = $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-card-00000">hi</div>', $twoMbCss));
+        $elapsed = microtime(true) - $t0;
+        $memDeltaMb = (memory_get_usage() - $memBefore) / 1048576;
+
+        $this->assertNotSame('', $res->css);
+        $this->assertLessThan(1.0, $elapsed, sprintf('2 MiB stylesheet took %.3fs (>= 1s).', $elapsed));
+        $this->assertLessThan(64.0, $memDeltaMb, sprintf('2 MiB stylesheet used %.2f MB (>= 64 MB).', $memDeltaMb));
+    }
+
+    public function testSanitizerFindingSamplePreservesRawTruncatedValueForCallerEscaping(): void
+    {
+        $raw = '<iframe src="https://evil.example/' . str_repeat('a', 150) . '"></iframe>';
+        $result = $this->sanitizer->sanitize(new DialectPayload('<div>' . $raw . '</div>'));
+
+        $finding = $this->findByType($result->findings, 'removed_iframe');
+        $this->assertNotNull($finding);
+        $this->assertStringStartsWith('<iframe src="', $finding->sample);
+        $this->assertLessThanOrEqual(120, strlen($finding->sample));
+        $this->assertStringEndsWith('...', $finding->sample);
     }
 
     public function testPreservesSafeDataImageUrlsAndSiblingAfterVoidEmbedAndStrayDiv(): void
@@ -395,40 +465,137 @@ CSS;
         $this->assertStringContainsString('src="data:image/png;base64,iVBORw0KGgo="', $result->html);
     }
 
-    public function testSvgStyleHandlesCssEscapeObfuscationAndQuotedFragmentUrls(): void
-    {
-        $html = '<svg viewBox="0 0 10 10">'
-            . '<path style="fill: url(\'#grad1\'); clip-path: url(&quot;#clip-1&quot;)" d="M0 0"></path>'
-            . '<rect style="fill: u\\72 l(https://evil.test/x.svg#a)" width="5" height="5"></rect>'
-            . '<circle style="width: e\\78 pression(alert(1))" r="2"></circle>'
-            . '</svg>';
+    #[DataProvider('xssCorpusProvider')]
+    public function testVendorReparseOracleNeutralizesFullXssCorpus(
+        string $html,
+        string $css = '',
+        string $leftoverCss = '',
+        bool $expectRejection = false
+    ): void {
+        if ($expectRejection) {
+            $this->expectException(InvalidArgumentException::class);
+            $this->sanitizer->sanitize(new DialectPayload($html, $css, $leftoverCss));
+            return;
+        }
 
-        $result = $this->sanitizer->sanitize(new DialectPayload($html));
+        $result = $this->sanitizer->sanitize(new DialectPayload($html, $css, $leftoverCss));
 
-        $this->assertStringContainsString("url('#grad1')", $result->html);
-        $this->assertStringNotContainsString('evil.test', $result->html);
-        $this->assertStringNotContainsString('pression', $result->html);
+        // 1. Replay Oxygen 6.2.3 vendor parse_fragment() + inspect entire DOM & styles.
+        $oracle = VendorReparse::replayAndInspect($result->html, $result->css, $result->leftoverCss);
+        $this->assertSame(
+            [],
+            $oracle['violations'],
+            'VendorReparse violations for payload: ' . implode('; ', $oracle['violations'])
+        );
 
-        $svgStyleFinding = $this->findByType($result->findings, 'removed_svg_style_attribute');
-        $this->assertNotNull($svgStyleFinding);
-        $this->assertSame(2, $svgStyleFinding->count);
+        // 2. Assert fixpoint stability on sanitised HTML.
+        $secondPass = $this->sanitizer->sanitize(new DialectPayload($result->html, $result->css, $result->leftoverCss));
+        $this->assertSame($result->html, $secondPass->html, 'Sanitised HTML is not a fixpoint.');
     }
 
-    public function testScrubsUnsafeDeclarationsInsideKeyframesAndAllowsRangeMediaInLeftover(): void
+    /**
+     * 65+ adversarial XSS vectors spanning C3 PoCs and broad attack classes:
+     * comments, CDATA, CSS </style> breakouts, attribute tricks, SVG/SMIL,
+     * MathML, URL obfuscation, srcset, meta/base/form/formaction, raw-text tags.
+     *
+     * @return array<string, array{0: string, 1?: string, 2?: string, 3?: bool}>
+     */
+    public static function xssCorpusProvider(): array
     {
-        $dialectCss = "@keyframes ohc-kf-spin {\n"
-            . "  from { opacity: 0; width: expression(alert(1)); }\n"
-            . "  to { opacity: 1; }\n"
-            . "}\n";
-        $leftoverCss = '@media (width < 768px) { .ohc-a { display: block; } }';
+        return [
+            // --- Comments & CDATA (B1) ---
+            '01 cdata comment splice (C3 B1)' => ['<div><!-- -]]>-><img src=x onerror=alert(1)> --></div>'],
+            '02 cdata inside comment' => ['<!-- a ]]> --><p>ok</p>'],
+            '03 html5 abrupt empty comment' => ['<!--><img src=x onerror=alert(2)>-->'],
+            '04 html5 abrupt 3-dash comment' => ['<!---><img src=x onerror=alert(3)>-->'],
+            '05 html5 bang comment close' => ['<!-- --!><img src=x onerror=alert(4)>-->'],
+            '06 p abrupt comment (C3 B1)' => ['<p>hi<!--><img src=x onerror=alert(2)>--></p>'],
+            '07 comment dashdash bang' => ['<p>a<!-- x --!-><img src=x onerror=alert(45)>--></p>'],
+            '08 cdata in html p' => ['<p>a<![CDATA[><img src=x onerror=alert(42)>]]></p>'],
+            '09 nested cdata markers' => ['<div><![CD<![CDATA[ATA[<img src=x onerror=alert(1)>]]]></div>'],
+            '10 cdata in svg text' => ['<svg><text><![CDATA[<script>alert(1)</script>]]></text></svg>'],
+            '11 processing instruction php' => ['<?php echo 1 ?><p>x</p>'],
+            '12 xml processing instruction' => ['<?xml-stylesheet type="text/xsl" href="https://evil.test/x.xsl"?><p>x</p>'],
+            '13 bogus bang markup' => ['<p>a<!foo><img src=x onerror=alert(40)></p>'],
+            '14 bogus endtag smuggling' => ['<p>a</3 x="><img src=x onerror=alert(41)>"></p>'],
 
-        $result = $this->sanitizer->sanitize(new DialectPayload('<div class="ohc-a">x</div>', $dialectCss, $leftoverCss));
+            // --- CSS </style> breakout & CDATA (B2) ---
+            '15 css nested </style> breakout (C3 B2)' => ['<p>x</p>', '.a { content: "</sty</sty</style>le>le><img src=x onerror=alert(31)>"; }'],
+            '16 css cdata breakout dialect (C3 B2)' => ['<p>x</p>', '.a { content: "</sty<![CDATA[le><img src=x onerror=alert(32)>"; }', '', true],
+            '17 css cdata closer selector (C3 B2)' => ['<p>x</p>', '.a { color: red; } </sty]]>le><img src=x onerror=alert(33)> .b{color:blue}', '', true],
+            '18 css custom prop </style>' => ['<p>x</p>', '.a { --x: </style><img src=x onerror=alert(34)>; }'],
+            '19 css hex-escaped javascript url' => ['<p>x</p>', '.a { background: url(\\6a avascript:alert(1)); }'],
+            '20 css cdata inside url' => ['<p>x</p>', '.a { background: url(java<![CDATA[script:alert(1)); }', '', true],
+            '21 css html comment reassembly' => ['<p>x</p>', '.a { content: "<!<!---->--"; }'],
+            '22 leftover nested </style>' => ['<p>x</p>', '', '.a{content:"</sty</sty</style>le>le><img src=x onerror=alert(1)>"}'],
+            '23 leftover cdata' => ['<p>x</p>', '', '.a{content:"</sty<![CDATA[le>"}', true],
+            '24 leftover escaped @import js' => ['<p>x</p>', '', '@import url("java\\73 cript:alert(1)");'],
+            '25 css expression escaped' => ['<p>x</p>', '.a { width: e\\78 pression(alert(1)); }'],
+            '26 css behavior escaped' => ['<p>x</p>', '.a { b\\65 havior: url(xss.htc); }'],
+            '27 css moz-binding escaped' => ['<p>x</p>', '.a { -\\6d oz-binding: url(xbl.xml#xss); }'],
+            '28 css selector script tag' => ['<p>x</p>', '</style><script>alert(3)</script> { color: red; }'],
 
-        $this->assertStringContainsString('@keyframes ohc-kf-spin', $result->css);
-        $this->assertStringContainsString('opacity: 0;', $result->css);
-        $this->assertStringNotContainsString('expression(', strtolower($result->css));
-        $this->assertStringContainsString('@media (width < 768px)', $result->leftoverCss);
-        $this->assertStringContainsString('.ohc-a { display: block; }', $result->leftoverCss);
+            // --- Raw-text / RCDATA / void element tricks ---
+            '29 textarea attr smuggling' => ['<textarea><b title="</textarea><img src=x onerror=alert(5)>"></b></textarea>'],
+            '30 xmp attr smuggling (L1)' => ['<xmp><b title="</xmp><img src=x onerror=alert(6)>"></b></xmp>'],
+            '31 noembed attr smuggling' => ['<noembed><b title="</noembed><img src=x onerror=alert(7)>"></b></noembed>'],
+            '32 noframes attr smuggling' => ['<noframes><b title="</noframes><img src=x onerror=alert(8)>"></b></noframes>'],
+            '33 iframe text smuggling' => ['<iframe><b title="</iframe><img src=x onerror=alert(9)>"></b></iframe>'],
+            '34 plaintext defacement (L1)' => ['<plaintext><img src=x onerror=alert(24)>'],
+            '35 select style img' => ['<select><style></style><img src=x onerror=alert(25)></select>'],
+            '36 embed child lifting' => ['<embed src=x><img src=x onerror=alert(27)></embed>'],
+            '37 noscript xss' => ['<noscript><img src=x onerror=alert(1)></noscript>'],
+            '38 template script' => ['<template><script>alert(1)</script></template>'],
+
+            // --- SVG & SMIL (H1) ---
+            '39 svg animate href to (C3 H1)' => ['<svg><a><animate attributeName=href to=javascript:alert(10) /><text y=20>click</text></a></svg>'],
+            '40 svg set href to (C3 H1)' => ['<svg><a><set attributeName=href to=javascript:alert(11) /><text y=20>click</text></a></svg>'],
+            '41 svg animate href values (C3 H1)' => ['<svg><a><animate attributeName=href values=javascript:alert(12) /><text>c</text></a></svg>'],
+            '42 svg animate xlink:href (C3 H1)' => ['<svg><a xlink:href=#x><animate attributeName=xlink:href from=javascript:alert(13) to=javascript:alert(13) /><text>c</text></a></svg>'],
+            '43 svg animate entity-obfuscated href' => ['<svg><a><animate attributeName="&#104;ref" values="java&#x09;script:alert(1)" /></a></svg>'],
+            '44 svg animate onbegin handler' => ['<svg><rect><animate onbegin="alert(1)" attributeName="width" from="0" to="10" /></rect></svg>'],
+            '45 svg animatetransform onclick target' => ['<svg><rect><animateTransform attributeName="onclick" to="alert(1)" /></rect></svg>'],
+            '46 svg animatemotion js value' => ['<svg><rect><animateMotion by="javascript:alert(1)" /></rect></svg>'],
+            '47 svg handler mixed case' => ['<svg onLoad=alert(26)><rect/></svg>'],
+            '48 svg feImage javascript href' => ['<svg><feImage href=javascript:alert(28)/></svg>'],
+            '49 svg script data href' => ['<svg><script href=data:,alert(29)></script></svg>'],
+            '50 svg foreignObject xss' => ['<svg><foreignObject><img src=x onerror=alert(1)></foreignObject></svg>'],
+            '51 svg xlink:href js' => ['<svg><a xlink:href="javascript:alert(43)"><text>c</text></a></svg>'],
+            '52 svg XLINK:HREF uppercase js' => ['<svg><a XLINK:HREF="javascript:alert(44)"><text>c</text></a></svg>'],
+            '53 svg title containing script' => ['<svg><title><script>alert(1)</script>Safe</title></svg>'],
+            '54 svg style url javascript' => ['<svg><rect style="fill:url(javascript:alert(1))"/></svg>'],
+            '55 svg style escaped expression' => ['<svg><circle style="width:e\\78 pression(alert(1))"/></svg>'],
+            '56 svg external use' => ['<svg><use xlink:href="https://evil.test/x.svg#id"/></svg>'],
+
+            // --- MathML ---
+            '57 math mtext href js' => ['<math><mtext href=javascript:alert(14)>x</mtext></math>'],
+            '58 math mi xlink:href js' => ['<math><mi xlink:href="javascript:alert(1)">x</mi></math>'],
+            '59 math annotation-xml script' => ['<math><annotation-xml><script>alert(1)</script></annotation-xml></math>'],
+            '60 math mglyph src js' => ['<math><mglyph src="javascript:alert(1)"/></math>'],
+
+            // --- Attribute tricks & markers ---
+            '61 img slash onerror' => ['<img/src=x/onerror=alert(18)>'],
+            '62 uppercase ONCLICK' => ['<div ONCLICK=alert(19)>x</div>'],
+            '63 namespaced on* attrs' => ['<div xlink:onclick=alert(20) foo:onmouseover=alert(20)>x</div>'],
+            '64 iframe uppercase SRCDOC' => ['<iframe SRCDOC="<script>alert(30)</script>"></iframe>'],
+            '65 div data=javascript' => ['<div data=javascript:alert(23)>x</div>'],
+            '66 bd-loop vendor markers (M2)' => ['<div bd-loop="posts" bd-limit="999"><h3 bd-bind="title">t</h3></div>'],
+
+            // --- URL obfuscation, srcset, meta/base/form/formaction ---
+            '67 formaction tab+colon entity' => ['<form><button formaction=JaVa&#x09;Script&colon;alert(15)>x</button></form>'],
+            '68 href &colon; entity' => ['<a href="javascript&colon;alert(16)">x</a>'],
+            '69 href &NewLine; entity' => ['<a href="jav&NewLine;ascript:alert(17)">x</a>'],
+            '70 href control char prefix' => ["<a href=\"\x01javascript:alert(1)\">x</a>"],
+            '71 href semicolonless decimal entity' => ['<a href="&#0000106avascript:alert(1)">x</a>'],
+            '72 href vbscript' => ['<a href="vbscript:msgbox(1)">x</a>'],
+            '73 srcset js + data svg with comma' => ['<img src=a.png srcset="javascript:alert(21) 1x, data:image/svg+xml,<svg onload=alert(1)> 2x">'],
+            '74 meta refresh js' => ['<div><meta http-equiv=refresh content="0;url=javascript:alert(22)"></div>'],
+            '75 base tag hijack' => ['<base href=https://evil.example/><a href=x>x</a>'],
+            '76 form action data html base64' => ['<form action="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg=="><button>go</button></form>'],
+            '77 href data text/xml xhtml script' => ['<a href="data:text/xml,<x:script xmlns:x=\'http://www.w3.org/1999/xhtml\'>alert(1)</x:script>">x</a>'],
+            '78 img src file scheme' => ['<img src="file:///etc/passwd" alt="x">'],
+            '79 a href blob scheme' => ['<a href="blob:https://evil.example/1234">x</a>'],
+        ];
     }
 
     /**
@@ -441,7 +608,6 @@ CSS;
                 return $finding;
             }
         }
-
         return null;
     }
 }

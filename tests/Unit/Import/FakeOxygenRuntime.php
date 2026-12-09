@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace OxyHtmlConverter\Tests\Unit\Import;
 
+use OxyHtmlConverter\Import\OxygenRuntime;
 use OxyHtmlConverter\Import\OxygenRuntimeInterface;
 use RuntimeException;
 use WP_Error;
 
 /**
  * In-memory fake Oxygen runtime for deterministic ImportService unit tests.
+ *
+ * Supports simulating re-entrant design locking, marker attribute parsing,
+ * nested `parent_id` and Popup insertion, numeric ID reuse, concurrent design
+ * store/tree writes, vendor same-name selector overwrites, exceptions, and WP_Error.
  */
 final class FakeOxygenRuntime implements OxygenRuntimeInterface
 {
@@ -50,6 +55,15 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public array $deletedTreePostIds = [];
 
     public int $saveTreeCallCount = 0;
+    public int $saveSelectorsCallCount = 0;
+    public int $saveVariablesCallCount = 0;
+
+    // Design-lock instrumentation.
+    public int $lockDepth = 0;
+    public int $lockAcquisitions = 0;
+    public int $nestedLockCalls = 0;
+    public int $htmlToPageCallsOutsideLock = 0;
+    public bool $lockBusy = false;
 
     /** @var callable(int, string, array<string, mixed>, self): (array<string, mixed>|WP_Error)|null */
     public $htmlToPageHandler = null;
@@ -57,13 +71,31 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     /** @var callable(array<string, mixed>, int, int): void|null */
     public $onSaveTree = null;
 
+    /** @var callable(self): void|null */
+    public $onBeforeLockRelease = null;
+
     /** @var list<string> */
     public array $nextWarnings = [];
 
-    public int $nextCreatedSelectors = 2;
+    public int $nextCreatedSelectors = 1;
     public int $nextCreatedVariables = 0;
-    public bool $insertMultipleRoots = false;
     public string $insertedRootType = 'OxygenElements\\Container';
+    public bool $isPopupPost = false;
+
+    /** When non-null, simulates vendor modifying an existing selector with this name in-place. */
+    public ?string $overwriteExistingSelectorName = null;
+
+    /** @var list<array<string, mixed>> Extra variables created during htmlToPage. */
+    public array $nextVariablesToCreate = [];
+
+    /** When set, htmlToPage returns this WP_Error (optionally mutating store first via handler). */
+    public ?WP_Error $nextWpError = null;
+
+    /** When set, htmlToPage throws this message. */
+    public ?string $nextThrowMessage = null;
+
+    /** When set, overrides the allocated node ID (simulates numeric ID reuse). */
+    public ?int $forceNextAllocatedNodeId = null;
 
     public function version(): ?string
     {
@@ -90,27 +122,45 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
         return $this->prefix;
     }
 
+    public function withDesignLock(callable $callback): mixed
+    {
+        if ($this->lockDepth > 0) {
+            $this->nestedLockCalls++;
+            return $callback();
+        }
+
+        if ($this->lockBusy) {
+            throw new RuntimeException('Another request is still saving the site\'s selectors, variables or global settings.');
+        }
+
+        $this->lockAcquisitions++;
+        $this->lockDepth++;
+        try {
+            return $callback();
+        } finally {
+            if (is_callable($this->onBeforeLockRelease)) {
+                ($this->onBeforeLockRelease)($this);
+            }
+            $this->lockDepth--;
+        }
+    }
+
     public function readTree(int $postId): ?array
     {
         if (!isset($this->trees[$postId])) {
             return null;
         }
-
-        // Deep-copy via JSON round-trip to mirror database reads accurately.
         /** @var array<string, mixed> $copy */
         $copy = json_decode((string) json_encode($this->trees[$postId]), true);
-
         return $copy;
     }
 
     public function saveTree(array $tree, int $postId): void
     {
         $this->saveTreeCallCount++;
-
         if (is_callable($this->onSaveTree)) {
             ($this->onSaveTree)($tree, $postId, $this->saveTreeCallCount);
         }
-
         /** @var array<string, mixed> $copy */
         $copy = json_decode((string) json_encode($tree), true);
         $this->trees[$postId] = $copy;
@@ -124,145 +174,179 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
 
     public function htmlToPage(int $postId, string $html, array $args = []): array|WP_Error
     {
-        $this->htmlToPageCalls[] = [
-            'postId' => $postId,
-            'html' => $html,
-            'args' => $args,
-        ];
-
-        if (is_callable($this->htmlToPageHandler)) {
-            return ($this->htmlToPageHandler)($postId, $html, $args, $this);
+        if ($this->lockDepth === 0) {
+            $this->htmlToPageCallsOutsideLock++;
         }
 
-        $tree = $this->trees[$postId] ?? [
-            'root' => [
-                'id' => 1,
-                'data' => [
-                    'type' => 'root',
-                    'properties' => [],
+        $this->htmlToPageCalls[] = ['postId' => $postId, 'html' => $html, 'args' => $args];
+
+        return $this->withDesignLock(function () use ($postId, $html, $args): array|WP_Error {
+            if (is_callable($this->htmlToPageHandler)) {
+                return ($this->htmlToPageHandler)($postId, $html, $args, $this);
+            }
+
+            if ($this->nextThrowMessage !== null) {
+                $msg = $this->nextThrowMessage;
+                $this->nextThrowMessage = null;
+                throw new RuntimeException($msg);
+            }
+
+            if ($this->nextWpError !== null) {
+                $err = $this->nextWpError;
+                $this->nextWpError = null;
+                return $err;
+            }
+
+            $tree = $this->trees[$postId] ?? [
+                'root' => [
+                    'id' => 1,
+                    'data' => ['type' => 'root', 'properties' => []],
+                    'children' => [],
                 ],
-                'children' => [],
-            ],
-            '_nextNodeId' => 100,
-            'status' => 'exported',
-        ];
-
-        $nextId = (int) ($tree['_nextNodeId'] ?? 100);
-        $newNodes = [];
-        $insertedIds = [];
-
-        if ($this->insertMultipleRoots) {
-            $firstId = $nextId++;
-            $secondId = $nextId++;
-            $newNodes[] = [
-                'id' => $firstId,
-                'data' => ['type' => $this->insertedRootType, 'properties' => ['meta' => ['label' => 'First']]],
-                'children' => [],
+                '_nextNodeId' => 100,
+                'status' => 'exported',
             ];
-            $newNodes[] = [
-                'id' => $secondId,
-                'data' => ['type' => 'OxygenElements\\Text', 'properties' => ['content' => ['content' => ['text' => 'Second']]]],
-                'children' => [],
-            ];
-            $insertedIds = [$firstId, $secondId];
-        } else {
+
+            $nextId = $this->forceNextAllocatedNodeId ?? (int) ($tree['_nextNodeId'] ?? 100);
+            $this->forceNextAllocatedNodeId = null;
+
             $rootId = $nextId++;
             $childId = $nextId++;
+
+            $attributes = [];
+            if (preg_match('/\bdata-ohc-import="([^"]+)"/', $html, $m) === 1) {
+                $attributes[] = ['name' => 'data-ohc-import', 'value' => $m[1]];
+            }
+
+            $properties = ['meta' => ['importedHtmlLength' => strlen($html)]];
+            if ($attributes !== []) {
+                $properties['settings'] = ['advanced' => ['attributes' => $attributes]];
+            }
+
             $rootNode = [
                 'id' => $rootId,
-                'data' => [
-                    'type' => $this->insertedRootType,
-                    'properties' => [
-                        'meta' => ['importedHtmlLength' => strlen($html)],
-                    ],
-                ],
-                'children' => $this->insertedRootType === 'OxygenElements\\Container'
-                    ? [
-                        [
-                            'id' => $childId,
-                            'data' => [
-                                'type' => 'OxygenElements\\Text',
-                                'properties' => ['content' => ['content' => ['text' => 'Imported']]],
-                            ],
-                            'children' => [],
-                        ],
-                    ]
+                'data' => ['type' => $this->insertedRootType, 'properties' => $properties],
+                'children' => $this->isContainerElementType($this->insertedRootType)
+                    ? [[
+                        'id' => $childId,
+                        'data' => ['type' => 'OxygenElements\\Text', 'properties' => ['content' => ['content' => ['text' => 'Imported']]]],
+                        'children' => [],
+                    ]]
                     : [],
             ];
-            $newNodes[] = $rootNode;
-            $insertedIds = [$rootId];
-        }
 
-        $tree['_nextNodeId'] = $nextId;
+            $tree['_nextNodeId'] = max((int) ($tree['_nextNodeId'] ?? 100), $nextId);
 
-        $children = $tree['root']['children'] ?? [];
-        $position = isset($args['position']) && is_int($args['position'])
-            ? max(0, min($args['position'], count($children)))
-            : count($children);
-        array_splice($children, $position, 0, $newNodes);
-        $tree['root']['children'] = $children;
-        $this->trees[$postId] = $tree;
+            // Determine insertion parent: explicit parent_id, popup child redirect, or root.
+            $targetParentId = isset($args['parent_id']) && is_int($args['parent_id']) ? $args['parent_id'] : null;
+            if ($targetParentId === null && $this->isPopupPost) {
+                foreach ($tree['root']['children'] ?? [] as $child) {
+                    if (is_array($child) && (($child['data']['type'] ?? '') === 'EssentialElements\\Popup')) {
+                        $targetParentId = (int) $child['id'];
+                        break;
+                    }
+                }
+            }
 
-        $collection = isset($args['collection']) && is_string($args['collection']) ? $args['collection'] : 'Default';
-        $this->designStore['selectors'][] = [
-            'id' => 'sel-' . count($this->designStore['selectors']) . '-' . $postId,
-            'name' => 'ohc-imported-' . $postId,
-            'type' => 'class',
-            'collection' => $collection,
-            'properties' => null,
-            'children' => [],
-        ];
-        if (!in_array($collection, $this->designStore['selectorCollections'], true)) {
-            $this->designStore['selectorCollections'][] = $collection;
-        }
+            $position = isset($args['position']) && is_int($args['position']) ? $args['position'] : null;
+            if ($targetParentId !== null && $targetParentId !== (int) ($tree['root']['id'] ?? 1)) {
+                $inserted = $this->insertUnderParent($tree['root'], $targetParentId, $position, $rootNode);
+                if (!$inserted) {
+                    return new WP_Error(sprintf('parent_id "%d" not found.', $targetParentId));
+                }
+            } else {
+                $children = $tree['root']['children'] ?? [];
+                $idx = $position === null ? count($children) : max(0, min($position, count($children)));
+                array_splice($children, $idx, 0, [$rootNode]);
+                $tree['root']['children'] = $children;
+            }
 
-        return [
-            'success' => true,
-            'inserted_element_ids' => $insertedIds,
-            'created_selectors' => $this->nextCreatedSelectors,
-            'created_variables' => $this->nextCreatedVariables,
-            'created_blocks' => [],
-            'warnings' => $this->nextWarnings,
-        ];
+            $this->trees[$postId] = $tree;
+
+            $collection = isset($args['collection']) && is_string($args['collection']) ? $args['collection'] : 'Default';
+            $overwrote = false;
+            if ($this->overwriteExistingSelectorName !== null) {
+                foreach ($this->designStore['selectors'] as $i => $sel) {
+                    if (($sel['name'] ?? '') === $this->overwriteExistingSelectorName) {
+                        $this->designStore['selectors'][$i]['properties'] = [
+                            'breakpoint_base' => ['typography' => ['color' => '#ff0000']],
+                        ];
+                        $overwrote = true;
+                        break;
+                    }
+                }
+                $this->overwriteExistingSelectorName = null;
+            }
+
+            if (!$overwrote) {
+                $selId = 'sel-' . (count($this->designStore['selectors']) + 1) . '-' . $postId . '-' . count($this->htmlToPageCalls);
+                $this->designStore['selectors'][] = [
+                    'id' => $selId,
+                    'name' => 'ohc-imported-' . $postId . '-' . count($this->htmlToPageCalls),
+                    'type' => 'class',
+                    'collection' => $collection,
+                    'properties' => ['breakpoint_base' => ['layout' => ['display' => 'flex']]],
+                    'children' => [],
+                ];
+                if (!in_array($collection, $this->designStore['selectorCollections'], true)) {
+                    $this->designStore['selectorCollections'][] = $collection;
+                }
+            }
+
+            $varCollection = isset($args['variables_collection']) && is_string($args['variables_collection']) ? $args['variables_collection'] : $collection;
+            if ($this->nextVariablesToCreate !== []) {
+                foreach ($this->nextVariablesToCreate as $var) {
+                    $var['collection'] = $var['collection'] ?? $varCollection;
+                    $this->designStore['variables'][] = $var;
+                    if (!in_array($var['collection'], $this->designStore['variableCollections'], true)) {
+                        $this->designStore['variableCollections'][] = $var['collection'];
+                    }
+                }
+                $this->nextVariablesToCreate = [];
+            }
+
+            return [
+                'success' => true,
+                'inserted_element_ids' => [$rootId],
+                'created_selectors' => $this->nextCreatedSelectors,
+                'created_variables' => $this->nextCreatedVariables,
+                'created_blocks' => [],
+                'warnings' => $this->nextWarnings,
+            ];
+        });
     }
 
-    public function snapshotDesignStore(): array
+    public function readDesignStore(): array
     {
-        /**
-         * @var array{
-         *     selectors: list<array<string, mixed>>,
-         *     selectorCollections: list<string>,
-         *     variables: list<array<string, mixed>>,
-         *     variableCollections: list<string>
-         * } $copy
-         */
+        /** @var array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $copy */
         $copy = json_decode((string) json_encode($this->designStore), true);
-
         return $copy;
     }
 
-    public function restoreDesignStore(array $snapshot): void
+    public function saveSelectors(array $selectors, array $collections): void
     {
-        if (!isset($snapshot['selectors']) || !is_array($snapshot['selectors'])) {
-            throw new RuntimeException('Invalid design store snapshot.');
-        }
+        $this->saveSelectorsCallCount++;
+        $this->withDesignLock(function () use ($selectors, $collections): void {
+            /** @var list<array<string, mixed>> $s */
+            $s = json_decode((string) json_encode(array_values($selectors)), true);
+            /** @var list<string> $c */
+            $c = json_decode((string) json_encode(array_values(array_unique($collections))), true);
+            $this->designStore['selectors'] = $s;
+            $this->designStore['selectorCollections'] = $c;
+        });
+    }
 
-        /**
-         * @var array{
-         *     selectors: list<array<string, mixed>>,
-         *     selectorCollections: list<string>,
-         *     variables: list<array<string, mixed>>,
-         *     variableCollections: list<string>
-         * } $copy
-         */
-        $copy = json_decode((string) json_encode([
-            'selectors' => array_values($snapshot['selectors']),
-            'selectorCollections' => array_values((array) ($snapshot['selectorCollections'] ?? [])),
-            'variables' => array_values((array) ($snapshot['variables'] ?? [])),
-            'variableCollections' => array_values((array) ($snapshot['variableCollections'] ?? [])),
-        ]), true);
-
-        $this->designStore = $copy;
+    public function saveVariables(array $variables, array $collections): void
+    {
+        $this->saveVariablesCallCount++;
+        $this->withDesignLock(function () use ($variables, $collections): void {
+            /** @var list<array<string, mixed>> $v */
+            $v = json_decode((string) json_encode(array_values($variables)), true);
+            /** @var list<string> $c */
+            $c = json_decode((string) json_encode(array_values(array_unique($collections))), true);
+            $this->designStore['variables'] = $v;
+            $this->designStore['variableCollections'] = $c;
+        });
     }
 
     public function regenerateCss(int $postId): void
@@ -273,5 +357,51 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public function builderEditUrl(int $postId): string
     {
         return 'http://example.test/?oxygen=builder&id=' . $postId;
+    }
+
+    public function isContainerElementType(string $type): bool
+    {
+        return $type === 'OxygenElements\\Container' || $type === 'OxygenElements\\ContainerLink';
+    }
+
+    public function makeCssCodeNode(int $id, string $cssCode, string $label): array
+    {
+        return [
+            'id' => $id,
+            'data' => [
+                'type' => OxygenRuntime::CSS_CODE_ELEMENT_TYPE,
+                'properties' => [
+                    'content' => [
+                        'content' => ['css_code' => $cssCode, 'builder_label' => $label],
+                    ],
+                ],
+            ],
+            'children' => [],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $node
+     * @param array<string, mixed> $childToInsert
+     */
+    private function insertUnderParent(array &$node, int $targetParentId, ?int $position, array $childToInsert): bool
+    {
+        if ((int) ($node['id'] ?? 0) === $targetParentId) {
+            $children = is_array($node['children'] ?? null) ? array_values($node['children']) : [];
+            $idx = $position === null ? count($children) : max(0, min($position, count($children)));
+            array_splice($children, $idx, 0, [$childToInsert]);
+            $node['children'] = $children;
+            return true;
+        }
+        if (!is_array($node['children'] ?? null)) {
+            return false;
+        }
+        foreach ($node['children'] as &$child) {
+            if (is_array($child) && $this->insertUnderParent($child, $targetParentId, $position, $childToInsert)) {
+                return true;
+            }
+        }
+        unset($child);
+        return false;
     }
 }
