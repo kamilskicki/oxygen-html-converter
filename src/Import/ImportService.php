@@ -52,14 +52,26 @@ final class ImportService
 
     private DialectSanitizer $sanitizer;
     private ImportJournal $journal;
+    private StyleLifecycleManager $lifecycle;
 
     public function __construct(
         private readonly OxygenRuntimeInterface $runtime,
         ?DialectSanitizer $sanitizer = null,
         ?ImportJournal $journal = null,
+        ?StyleLifecycleManager $lifecycle = null,
     ) {
         $this->sanitizer = $sanitizer ?? new DialectSanitizer();
         $this->journal = $journal ?? new ImportJournal();
+        $this->lifecycle = $lifecycle ?? new StyleLifecycleManager(
+            $this->runtime,
+            $this->journal->registryStore(),
+            $this->journal
+        );
+    }
+
+    public function lifecycleManager(): StyleLifecycleManager
+    {
+        return $this->lifecycle;
     }
 
     /**
@@ -118,7 +130,9 @@ final class ImportService
 
         try {
             return $this->runtime->withDesignLock(
-                fn (): ImportResult => $this->executeImportLocked($target, $importId, $markedHtml, $sanitized, $options, $startNs)
+                fn (): ImportResult => $this->lifecycle->runManaged(
+                    fn (): ImportResult => $this->executeImportLocked($target, $importId, $markedHtml, $sanitized, $options, $startNs)
+                )
             );
         } catch (Throwable $e) {
             return ImportResult::failed($e->getMessage(), 'design_lock_failed', $target->postId, $sanitized->findings, [], $this->elapsedMs($startNs));
@@ -172,7 +186,11 @@ final class ImportService
         $force = !empty($options['force']);
 
         try {
-            return $this->runtime->withDesignLock(fn (): ImportResult => $this->executeUndoLocked($postId, $record, $force, $startNs));
+            return $this->runtime->withDesignLock(
+                fn (): ImportResult => $this->lifecycle->runManaged(
+                    fn (): ImportResult => $this->executeUndoLocked($postId, $record, $force, $startNs)
+                )
+            );
         } catch (Throwable $e) {
             return ImportResult::failed(
                 sprintf(/* translators: %s: error message during undo. */ __('Failed to undo import: %s', 'oxygen-html-converter'), $e->getMessage()),
@@ -250,6 +268,7 @@ final class ImportService
 
                 return [
                     'success' => true,
+                    'dryRun' => true,
                     'items' => $items,
                     'count' => count($items),
                     'selectorCount' => $selectorCount,
@@ -291,7 +310,7 @@ final class ImportService
      */
     public function removeUnusedImportedSelectors(array $ids, array $options = []): array
     {
-        unset($options);
+        $dryRun = !empty($options['dryRun']);
 
         $capabilityError = $this->checkCleanupCapabilities();
         if ($capabilityError !== null) {
@@ -355,7 +374,7 @@ final class ImportService
         }
 
         try {
-            return $this->runtime->withDesignLock(function () use ($requestedIds): array {
+            return $this->runtime->withDesignLock(function () use ($requestedIds, $dryRun): array {
                 $analysis = $this->computeUnusedDesignTokensLocked(true);
                 $store = $analysis['store'];
                 $unusedSelectorsById = $analysis['unusedSelectorsById'];
@@ -429,6 +448,23 @@ final class ImportService
                         ),
                         $skippedCount
                     );
+                }
+
+                if ($dryRun) {
+                    return [
+                        'success' => true,
+                        'dryRun' => true,
+                        'removed' => $removedItems,
+                        'removedCount' => count($removedItems),
+                        'removedSelectors' => count($removeSelIds),
+                        'removedVariables' => count($removeVarIds),
+                        'skippedIds' => $skippedIds,
+                        'skippedCount' => count($skippedIds),
+                        'canRestore' => $this->journal->readCleanupSnapshot() !== null,
+                        'notices' => $notices,
+                        'error' => null,
+                        'errorCode' => null,
+                    ];
                 }
 
                 if ($removeSelIds === [] && $removeVarIds === []) {
@@ -779,11 +815,19 @@ final class ImportService
             : null;
 
         $beforeStore = $this->runtime->readDesignStore();
-        $this->pruneRegistriesAgainstStore($beforeStore);
-        $beforeRegistry = $this->journal->readSelectorRegistry();
-        $beforeVarRegistry = $this->journal->readVariableRegistry();
-        $allJournals = $this->journal->readAllCompleted();
         $incomingCssHashes = $this->extractSelectorCssHashes($sanitized->css);
+        $isUncapped = $this->journal->isUncapped();
+        if ($isUncapped) {
+            $incomingNames = array_keys($incomingCssHashes);
+            $this->pruneTargetedRegistryEntries($beforeStore, $incomingNames);
+            $beforeRegistry = $this->journal->readSelectorRegistryEntries($incomingNames);
+            $beforeVarRegistry = [];
+        } else {
+            $this->pruneRegistriesAgainstStore($beforeStore);
+            $beforeRegistry = $this->journal->readSelectorRegistry();
+            $beforeVarRegistry = $this->journal->readVariableRegistry();
+        }
+        $allJournals = $this->journal->readAllCompleted();
 
         // M1 + H1 server defence in depth:
         // - Same plugin-created selector name + same creation CSS signature => reuse the
@@ -900,6 +944,8 @@ final class ImportService
         /** @var array<int, array<string, mixed>> $transferredJournalBackups */
         $transferredJournalBackups = [];
         $failureCode = 'importer_failed';
+        /** @var array<string, string|null> $beforeShardSnapshots */
+        $beforeShardSnapshots = [];
         $legacyPageStylesSnapshot = null;
         $retiredLegacyPageStyles = false;
         if (!$createdDraft && function_exists('get_post_meta')) {
@@ -1099,24 +1145,29 @@ final class ImportService
                     $registryUpdates[$ovEntry['name']] = $ovUpdate;
                 }
             }
-            $evictedSelectors = 0;
-            if ($registryUpdates !== []) {
-                $evictedSelectors = $this->journal->recordSelectorsInRegistry($registryUpdates);
-            }
+            $prunedNames = [];
             if ($prunedDuringReplace['selectors'] !== []) {
-                $prunedNames = [];
                 foreach ($prunedDuringReplace['selectors'] as $prunedEntry) {
                     $pName = is_string($prunedEntry['record']['name'] ?? null) ? $prunedEntry['record']['name'] : '';
                     if ($pName !== '' && !isset($registryUpdates[$pName])) {
                         $prunedNames[] = $pName;
                     }
                 }
-                if ($prunedNames !== []) {
-                    $this->journal->removeSelectorsFromRegistry($prunedNames);
-                }
             }
 
             $varRegistryUpdates = [];
+            if ($isUncapped && $diff['overwrittenVariables'] !== []) {
+                $ovVarNames = [];
+                foreach ($diff['overwrittenVariables'] as $ovVarEntry) {
+                    $k = $ovVarEntry['name'] !== '' ? $ovVarEntry['name'] : $ovVarEntry['id'];
+                    if ($k !== '') {
+                        $ovVarNames[] = $k;
+                    }
+                }
+                if ($ovVarNames !== []) {
+                    $beforeVarRegistry = $this->journal->readVariableRegistryEntries($ovVarNames);
+                }
+            }
             foreach ($diff['createdVariables'] as $createdVarEntry) {
                 $varRegKey = $createdVarEntry['name'] !== '' ? $createdVarEntry['name'] : $createdVarEntry['id'];
                 if ($varRegKey !== '') {
@@ -1140,13 +1191,8 @@ final class ImportService
                     $varRegistryUpdates[$varRegKey] = $varUpdate;
                 }
             }
-            $evictedVariables = 0;
-            if ($varRegistryUpdates !== []) {
-                $evictedVariables = $this->journal->recordVariablesInRegistry($varRegistryUpdates);
-            }
-            $this->appendRegistryEvictionNotices($notices, $evictedSelectors, $evictedVariables);
+            $prunedVarNames = [];
             if ($prunedDuringReplace['variables'] !== []) {
-                $prunedVarNames = [];
                 foreach ($prunedDuringReplace['variables'] as $prunedVarEntry) {
                     $pvName = is_string($prunedVarEntry['record']['cssVariableName'] ?? null) && $prunedVarEntry['record']['cssVariableName'] !== ''
                         ? $prunedVarEntry['record']['cssVariableName']
@@ -1155,9 +1201,32 @@ final class ImportService
                         $prunedVarNames[] = $pvName;
                     }
                 }
-                if ($prunedVarNames !== []) {
-                    $this->journal->removeVariablesFromRegistry($prunedVarNames);
-                }
+            }
+
+            if ($isUncapped) {
+                $selTouchedKeys = array_values(array_unique(array_merge(array_keys($registryUpdates), $prunedNames)));
+                $varTouchedKeys = array_values(array_unique(array_merge(array_keys($varRegistryUpdates), $prunedVarNames)));
+                $beforeShardSnapshots = array_merge(
+                    $this->journal->registryStore()->snapshotShards(StyleRegistryStore::KIND_SELECTOR, $selTouchedKeys),
+                    $this->journal->registryStore()->snapshotShards(StyleRegistryStore::KIND_VARIABLE, $varTouchedKeys)
+                );
+            }
+
+            $evictedSelectors = 0;
+            if ($registryUpdates !== []) {
+                $evictedSelectors = $this->journal->recordSelectorsInRegistry($registryUpdates);
+            }
+            if ($prunedNames !== []) {
+                $this->journal->removeSelectorsFromRegistry($prunedNames);
+            }
+
+            $evictedVariables = 0;
+            if ($varRegistryUpdates !== []) {
+                $evictedVariables = $this->journal->recordVariablesInRegistry($varRegistryUpdates);
+            }
+            $this->appendRegistryEvictionNotices($notices, $evictedSelectors, $evictedVariables);
+            if ($prunedVarNames !== []) {
+                $this->journal->removeVariablesFromRegistry($prunedVarNames);
             }
 
             $this->journal->saveCompleted($postId, array_merge([
@@ -1172,6 +1241,28 @@ final class ImportService
                 'usedVariables' => $used['variables'],
                 'legacyPageStylesSnapshot' => $legacyPageStylesSnapshot,
             ], $diff));
+
+            if ($isUncapped) {
+                if ($prunedDuringReplace['selectors'] !== [] || $prunedDuringReplace['variables'] !== []) {
+                    $this->lifecycle->archiveRecordsForRevision(
+                        $postId,
+                        $prunedDuringReplace['selectors'],
+                        $prunedDuringReplace['variables']
+                    );
+                }
+                $lifecycleReport = $this->lifecycle->reconcileAfterImportLocked(
+                    $postId,
+                    $effectiveStore,
+                    $diff,
+                    $treeAfter,
+                    $incomingCssHashes,
+                    $used['selectors'],
+                    $used['variables'],
+                    !empty($options['replace'])
+                );
+                $prunedPreviousSelectors += count($lifecycleReport['removedSelectors']);
+                $prunedPreviousVariables += count($lifecycleReport['removedVariables']);
+            }
 
             $succeededResult = ImportResult::succeeded(
                 $postId,
@@ -1210,8 +1301,12 @@ final class ImportService
             if ($retiredLegacyPageStyles && $legacyPageStylesSnapshot !== null && function_exists('update_post_meta')) {
                 update_post_meta($postId, LegacyStyleEmitter::PAGE_META_KEY, wp_slash($legacyPageStylesSnapshot));
             }
-            $this->journal->writeSelectorRegistry($beforeRegistry);
-            $this->journal->writeVariableRegistry($beforeVarRegistry);
+            if ($isUncapped) {
+                $this->journal->registryStore()->restoreShards($beforeShardSnapshots);
+            } else {
+                $this->journal->writeSelectorRegistry($beforeRegistry);
+                $this->journal->writeVariableRegistry($beforeVarRegistry);
+            }
             $rolledBack = $this->rollbackAfterFailureLocked(
                 $postId,
                 $createdDraft,
@@ -1325,6 +1420,12 @@ final class ImportService
 
         $this->runtime->regenerateCss($postId);
         $this->journal->delete($postId);
+
+        if ($this->journal->isUncapped()) {
+            $undoLifecycle = $this->lifecycle->reconcileAfterUndoLocked($postId, $remainingPostTree, $record);
+            $diffStats['removedSelectors'] += count($undoLifecycle['removedSelectors']);
+            $diffStats['removedVariables'] += count($undoLifecycle['removedVariables']);
+        }
 
         return ImportResult::succeeded(
             $postId,
@@ -4254,6 +4355,42 @@ final class ImportService
             }
         }
         return $fallback;
+    }
+
+    /**
+     * Prune ONLY the targeted selector names whose stored ID no longer exists in Oxygen's
+     * design store (O(delta) alternative to full-site pruning when the registry is uncapped).
+     *
+     * @param array{
+     *     selectors: list<array<string, mixed>>,
+     *     selectorCollections: list<string>,
+     *     variables: list<array<string, mixed>>,
+     *     variableCollections: list<string>
+     * } $store
+     * @param list<string> $names
+     */
+    private function pruneTargetedRegistryEntries(array $store, array $names): void
+    {
+        if ($names === []) {
+            return;
+        }
+        $liveSelIds = [];
+        foreach ($store['selectors'] as $rec) {
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            if ($id !== '') {
+                $liveSelIds[$id] = true;
+            }
+        }
+        $entries = $this->journal->readSelectorRegistryEntries($names);
+        $staleNames = [];
+        foreach ($entries as $name => $entry) {
+            if (!isset($liveSelIds[$entry['id']])) {
+                $staleNames[] = $name;
+            }
+        }
+        if ($staleNames !== []) {
+            $this->journal->removeSelectorsFromRegistry($staleNames);
+        }
     }
 
     /**

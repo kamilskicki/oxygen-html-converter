@@ -11,6 +11,7 @@ use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Import\ImportService;
 use OxyHtmlConverter\Import\OxygenRuntime;
 use OxyHtmlConverter\Import\OxygenRuntimeInterface;
+use OxyHtmlConverter\Import\StyleLifecycleManager;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 
 /**
@@ -42,6 +43,7 @@ final class Plugin
     private ?OxygenRuntimeInterface $runtime = null;
     private ?ImportJournal $journal = null;
     private ?ImportService $importService = null;
+    private ?StyleLifecycleManager $lifecycleManager = null;
     private ?ImportController $ajaxController = null;
     private ?ToolPage $toolPage = null;
     private ?ImportAbilities $abilities = null;
@@ -77,10 +79,43 @@ final class Plugin
 
     private function init(): void
     {
-        // Journal cleanup on permanent post deletion (admin, REST, WP-CLI, cron, or programmatic).
-        // Static callable, as before: third parties can remove_action() it, and the class
-        // is only autoloaded when a post is actually deleted.
-        add_action('before_delete_post', [ImportJournal::class, 'handleBeforeDeletePost']);
+        // Exact style lifecycle & automatic garbage collection hooks (all lazy — zero front-end class loads).
+        add_action('before_delete_post', function (mixed $postId): void {
+            if (is_numeric($postId) && (int) $postId > 0) {
+                $this->lifecycleManager()->handleBeforeDeletePost((int) $postId);
+            }
+        });
+        add_action('transition_post_status', function (mixed $newStatus, mixed $oldStatus, mixed $post): void {
+            if (is_string($newStatus) && is_string($oldStatus) && $newStatus !== $oldStatus) {
+                if ($newStatus === 'trash' || $oldStatus === 'trash' || $oldStatus === 'auto-draft') {
+                    $this->lifecycleManager()->handleTransitionPostStatus($newStatus, $oldStatus, $post);
+                }
+            }
+        }, 10, 3);
+        add_action('wp_restore_post_revision', function (mixed $postId, mixed $revisionId): void {
+            if (is_numeric($postId) && is_numeric($revisionId) && (int) $postId > 0 && (int) $revisionId > 0) {
+                $this->lifecycleManager()->handleRevisionRestored((int) $postId, (int) $revisionId);
+            }
+        }, 10, 2);
+        add_action('breakdance_after_save_document', function (mixed $postId): void {
+            if (is_numeric($postId) && (int) $postId > 0) {
+                $this->lifecycleManager()->flushDeferredPost((int) $postId);
+            }
+        });
+        $metaChangedHandler = function (mixed $metaId, mixed $postId, mixed $metaKey): void {
+            unset($metaId);
+            if (
+                is_numeric($postId)
+                && (int) $postId > 0
+                && is_string($metaKey)
+                && ($metaKey === '_oxygen_data' || $metaKey === '_breakdance_data')
+            ) {
+                $this->lifecycleManager()->handleOxygenMetaChanged((int) $postId, $metaKey);
+            }
+        };
+        add_action('added_post_meta', $metaChangedHandler, 10, 3);
+        add_action('updated_post_meta', $metaChangedHandler, 10, 3);
+        add_action('deleted_post_meta', $metaChangedHandler, 10, 3);
 
         // Read-only 0.9.x legacy style emission & dismissible admin notice (loaded only when needed).
         if ($this->hasPotentialLegacyGlobalStyles()) {
@@ -249,10 +284,24 @@ final class Plugin
     private function importService(): ImportService
     {
         if ($this->importService === null) {
-            $this->importService = new ImportService($this->runtime(), null, $this->journal());
+            $this->importService = new ImportService($this->runtime(), null, $this->journal(), $this->lifecycleManager());
         }
 
         return $this->importService;
+    }
+
+    private function lifecycleManager(): StyleLifecycleManager
+    {
+        if ($this->lifecycleManager === null) {
+            $journal = $this->journal();
+            $this->lifecycleManager = new StyleLifecycleManager(
+                $this->runtime(),
+                $journal->registryStore(),
+                $journal
+            );
+        }
+
+        return $this->lifecycleManager;
     }
 
     private function legacyEmitter(): LegacyStyleEmitter

@@ -27,7 +27,7 @@ final class ImportJournal
     public const CLEANUP_SNAPSHOT_OPTION_KEY = 'ohc_cleanup_snapshot';
     public const LEGACY_SNAPSHOT_OPTION_PREFIX = 'ohc_import_snapshot_';
     public const DEFAULT_MAX_JOURNAL_BYTES = 262144; // 256 KiB
-    public const DEFAULT_MAX_REGISTRY_ENTRIES = 5000;
+    public const DEFAULT_MAX_REGISTRY_ENTRIES = 0; // 0 = unlimited (sharded O(delta) store)
     public const SCHEMA_VERSION = 2;
 
     public const STATUS_PENDING = 'pending';
@@ -35,24 +35,37 @@ final class ImportJournal
 
     private int $maxJournalBytes;
     private int $maxRegistryEntries;
+    private StyleRegistryStore $registryStore;
 
     public function __construct(
         int $maxJournalBytes = self::DEFAULT_MAX_JOURNAL_BYTES,
-        int $maxRegistryEntries = self::DEFAULT_MAX_REGISTRY_ENTRIES
+        int $maxRegistryEntries = self::DEFAULT_MAX_REGISTRY_ENTRIES,
+        ?StyleRegistryStore $registryStore = null
     ) {
         if ($maxJournalBytes < 1) {
             throw new InvalidArgumentException(esc_html__('Journal byte limit must be a positive integer.', 'oxygen-html-converter'));
         }
-        if ($maxRegistryEntries < 1) {
-            throw new InvalidArgumentException(esc_html__('Registry entry limit must be a positive integer.', 'oxygen-html-converter'));
+        if ($maxRegistryEntries < 0) {
+            throw new InvalidArgumentException(esc_html__('Registry entry limit must be a non-negative integer.', 'oxygen-html-converter'));
         }
         $this->maxJournalBytes = $maxJournalBytes;
         $this->maxRegistryEntries = $maxRegistryEntries;
+        $this->registryStore = $registryStore ?? new StyleRegistryStore();
     }
 
     public function maxRegistryEntries(): int
     {
         return $this->maxRegistryEntries;
+    }
+
+    public function isUncapped(): bool
+    {
+        return $this->maxRegistryEntries === 0;
+    }
+
+    public function registryStore(): StyleRegistryStore
+    {
+        return $this->registryStore;
     }
 
     /**
@@ -277,6 +290,31 @@ final class ImportJournal
     }
 
     /**
+     * Fetch ONLY the requested selector registry entries in O(delta) when uncapped.
+     *
+     * @param list<string> $names
+     * @return array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}>
+     */
+    public function readSelectorRegistryEntries(array $names): array
+    {
+        if ($names === []) {
+            return [];
+        }
+        if ($this->maxRegistryEntries === 0) {
+            $raw = $this->registryStore->getEntries(StyleRegistryStore::KIND_SELECTOR, $names);
+            return $this->formatSelectorRegistryMap($raw);
+        }
+        $all = $this->readSelectorRegistry();
+        $out = [];
+        foreach ($names as $name) {
+            if (isset($all[$name])) {
+                $out[$name] = $all[$name];
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Read the site-wide registry of plugin-created selector creation signatures.
      * Keyed by selector name (`ohc-...`), storing creation `id`, `hash` (design-store
      * record hash at creation), `cssHash` (server-computed payload CSS signature, or ''
@@ -286,6 +324,10 @@ final class ImportJournal
      */
     public function readSelectorRegistry(): array
     {
+        if ($this->maxRegistryEntries === 0) {
+            return $this->formatSelectorRegistryMap($this->registryStore->readAll(StyleRegistryStore::KIND_SELECTOR));
+        }
+
         if (!function_exists('get_option')) {
             return [];
         }
@@ -295,27 +337,7 @@ final class ImportJournal
             return [];
         }
 
-        $out = [];
-        foreach ($decoded as $name => $entry) {
-            $nameStr = (string) $name;
-            if (
-                $nameStr !== ''
-                && is_array($entry)
-                && is_string($entry['id'] ?? null) && $entry['id'] !== ''
-                && is_string($entry['hash'] ?? null) && $entry['hash'] !== ''
-            ) {
-                $row = [
-                    'id' => $entry['id'],
-                    'hash' => $entry['hash'],
-                    'cssHash' => is_string($entry['cssHash'] ?? null) ? $entry['cssHash'] : '',
-                ];
-                if (isset($entry['createdByPostId']) && is_numeric($entry['createdByPostId']) && (int) $entry['createdByPostId'] > 0) {
-                    $row['createdByPostId'] = (int) $entry['createdByPostId'];
-                }
-                $out[$nameStr] = $row;
-            }
-        }
-        return $out;
+        return $this->formatSelectorRegistryMap($decoded);
     }
 
     /**
@@ -329,6 +351,31 @@ final class ImportJournal
         if ($entries === []) {
             return 0;
         }
+        if ($this->maxRegistryEntries === 0) {
+            $keys = array_values(array_filter(array_keys($entries), static fn (string $k): bool => $k !== ''));
+            $this->registryStore->mutateEntries(StyleRegistryStore::KIND_SELECTOR, $keys, static function (array &$shardEntries, array $shardKeys) use ($entries): void {
+                foreach ($shardKeys as $name) {
+                    $entry = $entries[$name] ?? null;
+                    if (!is_array($entry) || $entry['id'] === '' || $entry['hash'] === '') {
+                        continue;
+                    }
+                    $existing = $shardEntries[$name] ?? [];
+                    $merged = array_merge($existing, [
+                        'id' => $entry['id'],
+                        'name' => $name,
+                        'hash' => $entry['hash'],
+                        'cssHash' => $entry['cssHash'],
+                        'origin' => PlacementTransitionPlanner::ORIGIN_PLUGIN,
+                    ]);
+                    if (isset($entry['createdByPostId']) && $entry['createdByPostId'] > 0) {
+                        $merged['createdByPostId'] = $entry['createdByPostId'];
+                    }
+                    $shardEntries[$name] = $merged;
+                }
+            });
+            return 0;
+        }
+
         $registry = $this->readSelectorRegistry();
         $changed = false;
         foreach ($entries as $name => $entry) {
@@ -364,6 +411,10 @@ final class ImportJournal
      */
     public function pruneSelectorsMissingIds(array $liveIds): int
     {
+        if ($this->maxRegistryEntries === 0) {
+            return $this->registryStore->pruneMissingIds(StyleRegistryStore::KIND_SELECTOR, $liveIds);
+        }
+
         $registry = $this->readSelectorRegistry();
         if ($registry === []) {
             return 0;
@@ -392,6 +443,16 @@ final class ImportJournal
         if ($names === []) {
             return;
         }
+        if ($this->maxRegistryEntries === 0) {
+            $clean = array_values(array_filter($names, static fn (string $n): bool => $n !== ''));
+            $this->registryStore->mutateEntries(StyleRegistryStore::KIND_SELECTOR, $clean, static function (array &$shardEntries, array $shardKeys): void {
+                foreach ($shardKeys as $name) {
+                    unset($shardEntries[$name]);
+                }
+            });
+            return;
+        }
+
         $registry = $this->readSelectorRegistry();
         $changed = false;
         foreach ($names as $name) {
@@ -413,6 +474,11 @@ final class ImportJournal
      */
     public function writeSelectorRegistry(array $registry): int
     {
+        if ($this->maxRegistryEntries === 0) {
+            $this->registryStore->replaceAll(StyleRegistryStore::KIND_SELECTOR, $registry);
+            return 0;
+        }
+
         if ($registry === []) {
             if (function_exists('delete_option')) {
                 delete_option(self::SELECTOR_REGISTRY_OPTION_KEY);
@@ -433,12 +499,41 @@ final class ImportJournal
     }
 
     /**
+     * Fetch ONLY the requested variable registry entries in O(delta) when uncapped.
+     *
+     * @param list<string> $names
+     * @return array<string, array{id: string, hash: string, createdByPostId?: int}>
+     */
+    public function readVariableRegistryEntries(array $names): array
+    {
+        if ($names === []) {
+            return [];
+        }
+        if ($this->maxRegistryEntries === 0) {
+            $raw = $this->registryStore->getEntries(StyleRegistryStore::KIND_VARIABLE, $names);
+            return $this->formatVariableRegistryMap($raw);
+        }
+        $all = $this->readVariableRegistry();
+        $out = [];
+        foreach ($names as $name) {
+            if (isset($all[$name])) {
+                $out[$name] = $all[$name];
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Read the site-wide registry of plugin-created CSS variable signatures.
      *
      * @return array<string, array{id: string, hash: string, createdByPostId?: int}>
      */
     public function readVariableRegistry(): array
     {
+        if ($this->maxRegistryEntries === 0) {
+            return $this->formatVariableRegistryMap($this->registryStore->readAll(StyleRegistryStore::KIND_VARIABLE));
+        }
+
         if (!function_exists('get_option')) {
             return [];
         }
@@ -448,26 +543,7 @@ final class ImportJournal
             return [];
         }
 
-        $out = [];
-        foreach ($decoded as $name => $entry) {
-            $nameStr = (string) $name;
-            if (
-                $nameStr !== ''
-                && is_array($entry)
-                && is_string($entry['id'] ?? null) && $entry['id'] !== ''
-                && is_string($entry['hash'] ?? null) && $entry['hash'] !== ''
-            ) {
-                $row = [
-                    'id' => $entry['id'],
-                    'hash' => $entry['hash'],
-                ];
-                if (isset($entry['createdByPostId']) && is_numeric($entry['createdByPostId']) && (int) $entry['createdByPostId'] > 0) {
-                    $row['createdByPostId'] = (int) $entry['createdByPostId'];
-                }
-                $out[$nameStr] = $row;
-            }
-        }
-        return $out;
+        return $this->formatVariableRegistryMap($decoded);
     }
 
     /**
@@ -481,6 +557,30 @@ final class ImportJournal
         if ($entries === []) {
             return 0;
         }
+        if ($this->maxRegistryEntries === 0) {
+            $keys = array_values(array_filter(array_keys($entries), static fn (string $k): bool => $k !== ''));
+            $this->registryStore->mutateEntries(StyleRegistryStore::KIND_VARIABLE, $keys, static function (array &$shardEntries, array $shardKeys) use ($entries): void {
+                foreach ($shardKeys as $name) {
+                    $entry = $entries[$name] ?? null;
+                    if (!is_array($entry) || $entry['id'] === '' || $entry['hash'] === '') {
+                        continue;
+                    }
+                    $existing = $shardEntries[$name] ?? [];
+                    $merged = array_merge($existing, [
+                        'id' => $entry['id'],
+                        'name' => $name,
+                        'hash' => $entry['hash'],
+                        'origin' => PlacementTransitionPlanner::ORIGIN_PLUGIN,
+                    ]);
+                    if (isset($entry['createdByPostId']) && $entry['createdByPostId'] > 0) {
+                        $merged['createdByPostId'] = $entry['createdByPostId'];
+                    }
+                    $shardEntries[$name] = $merged;
+                }
+            });
+            return 0;
+        }
+
         $registry = $this->readVariableRegistry();
         $changed = false;
         foreach ($entries as $name => $entry) {
@@ -515,6 +615,10 @@ final class ImportJournal
      */
     public function pruneVariablesMissingIds(array $liveIds): int
     {
+        if ($this->maxRegistryEntries === 0) {
+            return $this->registryStore->pruneMissingIds(StyleRegistryStore::KIND_VARIABLE, $liveIds);
+        }
+
         $registry = $this->readVariableRegistry();
         if ($registry === []) {
             return 0;
@@ -542,6 +646,16 @@ final class ImportJournal
         if ($names === []) {
             return;
         }
+        if ($this->maxRegistryEntries === 0) {
+            $clean = array_values(array_filter($names, static fn (string $n): bool => $n !== ''));
+            $this->registryStore->mutateEntries(StyleRegistryStore::KIND_VARIABLE, $clean, static function (array &$shardEntries, array $shardKeys): void {
+                foreach ($shardKeys as $name) {
+                    unset($shardEntries[$name]);
+                }
+            });
+            return;
+        }
+
         $registry = $this->readVariableRegistry();
         $changed = false;
         foreach ($names as $name) {
@@ -563,6 +677,11 @@ final class ImportJournal
      */
     public function writeVariableRegistry(array $registry): int
     {
+        if ($this->maxRegistryEntries === 0) {
+            $this->registryStore->replaceAll(StyleRegistryStore::KIND_VARIABLE, $registry);
+            return 0;
+        }
+
         if ($registry === []) {
             if (function_exists('delete_option')) {
                 delete_option(self::VARIABLE_REGISTRY_OPTION_KEY);
@@ -580,6 +699,63 @@ final class ImportJournal
             $this->writeNonAutoloadedOption(self::VARIABLE_REGISTRY_OPTION_KEY, $encoded);
         }
         return $evicted;
+    }
+
+    /**
+     * @param array<string, mixed> $raw
+     * @return array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}>
+     */
+    private function formatSelectorRegistryMap(array $raw): array
+    {
+        $out = [];
+        foreach ($raw as $name => $entry) {
+            $nameStr = (string) $name;
+            if (
+                $nameStr !== ''
+                && is_array($entry)
+                && is_string($entry['id'] ?? null) && $entry['id'] !== ''
+                && is_string($entry['hash'] ?? null) && $entry['hash'] !== ''
+            ) {
+                $row = [
+                    'id' => $entry['id'],
+                    'hash' => $entry['hash'],
+                    'cssHash' => is_string($entry['cssHash'] ?? null) ? $entry['cssHash'] : '',
+                ];
+                if (isset($entry['createdByPostId']) && is_numeric($entry['createdByPostId']) && (int) $entry['createdByPostId'] > 0) {
+                    $row['createdByPostId'] = (int) $entry['createdByPostId'];
+                }
+                $out[$nameStr] = $row;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $raw
+     * @return array<string, array{id: string, hash: string, createdByPostId?: int}>
+     */
+    private function formatVariableRegistryMap(array $raw): array
+    {
+        $out = [];
+        foreach ($raw as $name => $entry) {
+            $nameStr = (string) $name;
+            if (
+                $nameStr !== ''
+                && is_array($entry)
+                && is_string($entry['id'] ?? null) && $entry['id'] !== ''
+                && is_string($entry['hash'] ?? null) && $entry['hash'] !== ''
+            ) {
+                $row = [
+                    'id' => $entry['id'],
+                    'hash' => $entry['hash'],
+                ];
+                if (isset($entry['createdByPostId']) && is_numeric($entry['createdByPostId']) && (int) $entry['createdByPostId'] > 0) {
+                    $row['createdByPostId'] = (int) $entry['createdByPostId'];
+                }
+                $out[$nameStr] = $row;
+            }
+        }
+        return $out;
     }
 
     /**

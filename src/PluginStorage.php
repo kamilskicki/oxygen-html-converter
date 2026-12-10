@@ -23,6 +23,8 @@ final class PluginStorage
         'ohc_import_pending',
         'ohc_selector_registry',
         'ohc_variable_registry',
+        'ohc_col_registry',
+        'ohc_lifecycle_lock',
         'ohc_cleanup_snapshot',
         // 0.9.x legacy
         'oxy_html_converter_class_mode',
@@ -41,6 +43,8 @@ final class PluginStorage
      */
     public const OPTION_PREFIXES = [
         'ohc_import_snapshot_',
+        'ohc_sel_reg_',
+        'ohc_var_reg_',
     ];
 
     /**
@@ -51,6 +55,9 @@ final class PluginStorage
     public const POST_META_KEYS = [
         // 1.0+
         '_ohc_import_journal',
+        '_ohc_post_style_refs',
+        '_ohc_trashed_styles',
+        '_ohc_revision_archive',
         // 0.9.x legacy
         '_oxy_html_converter_page_styles',
         '_oxy_html_converter_import_manifest',
