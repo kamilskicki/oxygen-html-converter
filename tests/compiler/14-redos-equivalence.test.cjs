@@ -500,6 +500,8 @@ async function run() {
     const handSels = [
       ':host',
       ':host(.active)',
+      '.\u0130\u0130\u0130:host(.dark) a',
+      '[title="\u0130"]:host(.x)',
       ':host( .active )',
       ':host([disabled]) .inner',
       ':host(.a) > :host(.b)',
@@ -589,7 +591,10 @@ async function run() {
       'url("data:image/svg+xml,%3Csvg%3E") url(data:image/svg+xml,<svg>)',
       'url("data:image/svg+xml" ) url(data:image/svg+xml,<a/>)',
       'content: "</style><script>"',
-      'URL(DATA:IMAGE/SVG+XML,<SVG>)'
+      'URL(DATA:IMAGE/SVG+XML,<SVG>)',
+      // U+0130 lowercases to two chars; indexes must still line up (C12-F1).
+      '"\u0130leti\u015fim" url(data:image/svg+xml,<svg>)',
+      '\u0130\u0130\u0130 url("data:image/svg+xml,<svg></style></svg>")'
     ];
     for (const v of hand) {
       assert.strictEqual(internals.sanitizeCssValueForEmit(v), oldSanitizeCssValueForEmit(v), `sanitizeCssValueForEmit hand: ${v}`);
@@ -671,7 +676,9 @@ async function run() {
       '@import "https://imp.example/a.css"; @import \'//imp2.example/b.css\';',
       '.ohc-d { background-image: image-set("https://is1.example/1.png" 1x, type("image/webp"), "rel/img.png" 2x); }',
       '.ohc-e { --bg: "https://var1.example/v.png"; --other: \'//var2.example/v2.png\'; }',
-      '@property --ohc-p { syntax: "*"; initial-value: "https://prop.example/p.png"; }'
+      '@property --ohc-p { syntax: "*"; initial-value: "https://prop.example/p.png"; }',
+      // U+0130 before a url() must not shift the reported host (C12-F1).
+      '.ohc-a::before { content: "\u0130leti\u015fim"; background: url(https://tracker.example/p.gif); }'
     ];
     for (const css of handCss) {
       const classes = ['ohc-a', 'ohc-b', 'ohc-c', 'ohc-d', 'ohc-e', 'ohc-m'];

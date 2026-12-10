@@ -547,7 +547,8 @@ function matchCssRemAt(str, start) {
 
 function scanSvgDataUrls(val, visitor) {
   if (!val || val.length < 23) return;
-  const lower = val.toLowerCase();
+  // ASCII-only lowercasing keeps string length, so indexes stay valid on the original ("\u0130".toLowerCase() is two chars).
+  const lower = val.replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
   if (lower.indexOf('data:image/svg+xml') === -1) return;
   const len = val.length;
   const lastCloseParen = val.lastIndexOf(')');
@@ -10477,7 +10478,8 @@ function captureSvgBoxes() {
 }
 
 function replaceHostFunctionalPseudo(sel, hostAttrSel) {
-  const lower = sel.toLowerCase();
+  // ASCII-only lowercasing keeps string length, so indexes stay valid on the original ("\u0130".toLowerCase() is two chars).
+  const lower = sel.replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
   if (lower.indexOf(':host(') === -1) return sel;
   const len = sel.length;
   let out = '';

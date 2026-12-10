@@ -26,7 +26,8 @@ function captureSvgBoxes() {
 }
 
 function replaceHostFunctionalPseudo(sel, hostAttrSel) {
-  const lower = sel.toLowerCase();
+  // ASCII-only lowercasing keeps string length, so indexes stay valid on the original ("\u0130".toLowerCase() is two chars).
+  const lower = sel.replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
   if (lower.indexOf(':host(') === -1) return sel;
   const len = sel.length;
   let out = '';

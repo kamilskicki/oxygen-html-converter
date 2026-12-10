@@ -1570,7 +1570,8 @@
     function collectCssExternalUrls(cssText, urlsSet, hostsSet, relativeSet) {
         var text = String(cssText || '');
         var len = text.length;
-        var lower = text.toLowerCase();
+        // ASCII-only lowercasing keeps string length, so indexes stay valid on the original ("\u0130".toLowerCase() is two chars).
+        var lower = text.replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
         var i = 0;
         var noMoreDbl = false;
         var noMoreSgl = false;
