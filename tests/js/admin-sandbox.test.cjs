@@ -152,7 +152,7 @@ module.exports = async function run() {
   assert.deepEqual(s2Dirs['script-src'], ["'nonce-abc123'"]);
   for (const tokens of Object.values(s2Dirs)) {
     const hosts = parseCspUrls(tokens).map((u) => u.hostname.toLowerCase());
-    assert.ok(!hosts.includes('cdn.tailwindcss.com'), 'Stage 2 CSP must never reference cdn.tailwindcss.com');
+    assert.ok(hosts.every((h) => h !== 'cdn.tailwindcss.com'), 'Stage 2 CSP must never reference cdn.tailwindcss.com');
   }
   assert.ok(!s2Dirs['script-src'].includes("'unsafe-inline'"));
 

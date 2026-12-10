@@ -705,7 +705,10 @@ async function runHostileRegressions(browser, baseUrl, tracker) {
     await page.goto(`${baseUrl}/admin.html`, { waitUntil: 'load' });
     await page.evaluate(() => {
       window.__ohcAdminSentinel = 'untouched';
-      document.cookie = 'wp_admin_secret=sentinel_cookie_val';
+      document.cookie = 'wp_admin_secret=sentinel_cookie_val; Secure; SameSite=Strict';
+      if (document.cookie.indexOf('sentinel_cookie_val') === -1) {
+        throw new Error('sentinel cookie was not set on the admin harness page');
+      }
       window.wp = { apiSettings: { nonce: 'secret-wp-nonce-999' } };
     });
 
