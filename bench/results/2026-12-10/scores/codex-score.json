@@ -1,0 +1,640 @@
+{
+  "arm": "codex",
+  "scored_at": "2026-12-10T07:21:16.360Z",
+  "findings_file": "../../../../../../../home/skicu/parity-bench-arena/verify/findings-codex.json",
+  "page_level": {
+    "defective_pages_total": 5,
+    "defective_pages_flagged": 5,
+    "defective_pages_inconclusive": 0,
+    "defective_pages_missed": 0,
+    "clean_pages_total": 5,
+    "clean_pages_passed": 0,
+    "clean_pages_wrongly_failed": 5,
+    "clean_pages_inconclusive": 0
+  },
+  "defect_level": {
+    "total_defects": 30,
+    "matched_defects": 30,
+    "defect_recall": 1,
+    "blockers_total": 10,
+    "blockers_matched": 10,
+    "blocker_recall": 1,
+    "visual_total": 20,
+    "visual_matched": 20,
+    "visual_recall": 1,
+    "localised_defects": 30,
+    "localisation_rate": 1,
+    "localisation_of_matched": 1,
+    "by_kind": {
+      "text_altered": {
+        "total": 3,
+        "matched": 3,
+        "localised": 3
+      },
+      "breakpoint_hidden": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      },
+      "spacing_change": {
+        "total": 3,
+        "matched": 3,
+        "localised": 3
+      },
+      "color_change": {
+        "total": 4,
+        "matched": 4,
+        "localised": 4
+      },
+      "typography_change": {
+        "total": 3,
+        "matched": 3,
+        "localised": 3
+      },
+      "decoration_removed": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      },
+      "mobile_overflow": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      },
+      "broken_link": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      },
+      "layout_breakpoint": {
+        "total": 3,
+        "matched": 3,
+        "localised": 3
+      },
+      "missing_media": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      },
+      "alignment_change": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      },
+      "element_removed": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      }
+    }
+  },
+  "clean_pages_noise": {
+    "total_false_findings": 8,
+    "false_findings_per_clean_page": 1.6,
+    "per_case": [
+      {
+        "case_id": "case-6a04",
+        "page_id": "05-tw-edtech",
+        "verdict": "fail",
+        "false_findings": 1
+      },
+      {
+        "case_id": "case-995a",
+        "page_id": "08-css-energy",
+        "verdict": "fail",
+        "false_findings": 1
+      },
+      {
+        "case_id": "case-4559",
+        "page_id": "01-tw-fintech",
+        "verdict": "fail",
+        "false_findings": 3
+      },
+      {
+        "case_id": "case-8ce0",
+        "page_id": "02-tw-dark-devtools",
+        "verdict": "fail",
+        "false_findings": 1
+      },
+      {
+        "case_id": "case-098e",
+        "page_id": "07-css-architecture",
+        "verdict": "fail",
+        "false_findings": 2
+      }
+    ]
+  },
+  "needs_human_review_count": 0,
+  "unmatched_on_defective_count": 6,
+  "pages": [
+    {
+      "case_id": "case-3e51",
+      "page_id": "07-css-architecture",
+      "truth_status": "defective",
+      "arm_verdict": "fail",
+      "findings_count": 7,
+      "matched_defects": 6,
+      "total_defects": 6,
+      "localised_defects": 6
+    },
+    {
+      "case_id": "case-c8e3",
+      "page_id": "02-tw-dark-devtools",
+      "truth_status": "defective",
+      "arm_verdict": "fail",
+      "findings_count": 6,
+      "matched_defects": 6,
+      "total_defects": 6,
+      "localised_defects": 6
+    },
+    {
+      "case_id": "case-6a04",
+      "page_id": "05-tw-edtech",
+      "truth_status": "clean",
+      "arm_verdict": "fail",
+      "findings_count": 1,
+      "matched_defects": 0,
+      "localised_defects": 0
+    },
+    {
+      "case_id": "case-995a",
+      "page_id": "08-css-energy",
+      "truth_status": "clean",
+      "arm_verdict": "fail",
+      "findings_count": 1,
+      "matched_defects": 0,
+      "localised_defects": 0
+    },
+    {
+      "case_id": "case-92ed",
+      "page_id": "01-tw-fintech",
+      "truth_status": "defective",
+      "arm_verdict": "fail",
+      "findings_count": 9,
+      "matched_defects": 6,
+      "total_defects": 6,
+      "localised_defects": 6
+    },
+    {
+      "case_id": "case-4559",
+      "page_id": "01-tw-fintech",
+      "truth_status": "clean",
+      "arm_verdict": "fail",
+      "findings_count": 3,
+      "matched_defects": 0,
+      "localised_defects": 0
+    },
+    {
+      "case_id": "case-8ce0",
+      "page_id": "02-tw-dark-devtools",
+      "truth_status": "clean",
+      "arm_verdict": "fail",
+      "findings_count": 1,
+      "matched_defects": 0,
+      "localised_defects": 0
+    },
+    {
+      "case_id": "case-8bd8",
+      "page_id": "08-css-energy",
+      "truth_status": "defective",
+      "arm_verdict": "fail",
+      "findings_count": 7,
+      "matched_defects": 6,
+      "total_defects": 6,
+      "localised_defects": 6
+    },
+    {
+      "case_id": "case-098e",
+      "page_id": "07-css-architecture",
+      "truth_status": "clean",
+      "arm_verdict": "fail",
+      "findings_count": 2,
+      "matched_defects": 0,
+      "localised_defects": 0
+    },
+    {
+      "case_id": "case-730a",
+      "page_id": "05-tw-edtech",
+      "truth_status": "defective",
+      "arm_verdict": "fail",
+      "findings_count": 7,
+      "matched_defects": 6,
+      "total_defects": 6,
+      "localised_defects": 6
+    }
+  ],
+  "defect_matches": {
+    "def-07-css-architecture-06": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-001",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "body > header > div > a > img",
+        "property": "img",
+        "width": "all"
+      }
+    ],
+    "def-07-css-architecture-04": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-002",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#top > section:nth-of-type(1) > div > div > div > a:nth-of-type(1)",
+        "property": "textContent",
+        "width": "all"
+      }
+    ],
+    "def-07-css-architecture-02": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-003",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#top > section:nth-of-type(1) > div > div > div > a:nth-of-type(2)",
+        "property": "href",
+        "width": "all"
+      }
+    ],
+    "def-07-css-architecture-03": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-004",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#commission > article:nth-of-type(2)",
+        "property": "padding-top",
+        "width": 1440
+      }
+    ],
+    "def-07-css-architecture-05": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-005",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#selected-works > div > div:nth-of-type(2) > article:nth-of-type(3)",
+        "property": "border-radius",
+        "width": "all"
+      }
+    ],
+    "def-07-css-architecture-01": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-006",
+        "reason": "exact+exact_prop",
+        "localised": true,
+        "locator": "#voices > div > div:nth-of-type(2) > blockquote:nth-of-type(2)",
+        "property": "display",
+        "width": [
+          600,
+          390
+        ]
+      }
+    ],
+    "def-02-tw-dark-devtools-05": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-008",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "body > header > div > a > img",
+        "property": "img",
+        "width": "all"
+      }
+    ],
+    "def-02-tw-dark-devtools-02": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-009",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#hero > section:nth-of-type(1) > div > div > div:nth-of-type(1) > div > a:nth-of-type(2)",
+        "property": "href",
+        "width": "all"
+      }
+    ],
+    "def-02-tw-dark-devtools-03": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-010",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#features > div",
+        "property": "grid-template-columns",
+        "width": 1440
+      }
+    ],
+    "def-02-tw-dark-devtools-06": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-011",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#proof > div > h2",
+        "property": "text-align",
+        "width": "all"
+      }
+    ],
+    "def-02-tw-dark-devtools-01": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-012",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#proof > div > div > blockquote:nth-of-type(2)",
+        "property": "min-width",
+        "width": 390
+      }
+    ],
+    "def-02-tw-dark-devtools-04": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-013",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#plans > div > div:nth-of-type(2)",
+        "property": "background-color",
+        "width": "all"
+      }
+    ],
+    "def-01-tw-fintech-04": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-016",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "body > header > div > div > a",
+        "property": "background-color",
+        "width": [
+          1440,
+          1100,
+          900
+        ]
+      }
+    ],
+    "def-01-tw-fintech-05": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-017",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#capabilities > div:nth-of-type(1) > h2",
+        "property": "font-size",
+        "width": "all"
+      }
+    ],
+    "def-01-tw-fintech-03": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-018",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#capabilities > div:nth-of-type(2) > article:nth-of-type(2)",
+        "property": "padding-top",
+        "width": 1440
+      }
+    ],
+    "def-01-tw-fintech-02": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-019",
+        "reason": "exact+exact_prop",
+        "localised": true,
+        "locator": "#liquidity > div > div:nth-of-type(2) > table",
+        "property": "display",
+        "width": [
+          600,
+          390
+        ]
+      }
+    ],
+    "def-01-tw-fintech-06": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-020",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#pricing > div:nth-of-type(2) > div:nth-of-type(1)",
+        "property": "border-radius",
+        "width": "all"
+      }
+    ],
+    "def-01-tw-fintech-01": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-021",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#pricing > div:nth-of-type(2) > div:nth-of-type(2) > p:nth-of-type(2)",
+        "property": "textContent",
+        "width": "all"
+      }
+    ],
+    "def-08-css-energy-04": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-029",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#top > section:nth-of-type(1) > div > div:nth-of-type(1) > div > a:nth-of-type(1)",
+        "property": "background-color",
+        "width": "all"
+      }
+    ],
+    "def-08-css-energy-03": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-030",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#platform > div > div",
+        "property": "grid-template-columns",
+        "width": 1440
+      }
+    ],
+    "def-08-css-energy-05": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-031",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#sites > div > h2",
+        "property": "font-size",
+        "width": "all"
+      }
+    ],
+    "def-08-css-energy-06": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-032",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#pricing > div > h2",
+        "property": "text-align",
+        "width": "all"
+      }
+    ],
+    "def-08-css-energy-02": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-033",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#pricing > div > div > div:nth-of-type(3)",
+        "property": "element",
+        "width": "all"
+      }
+    ],
+    "def-08-css-energy-01": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-034",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#faq > div > div > details:nth-of-type(2)",
+        "property": "min-width",
+        "width": 390
+      }
+    ],
+    "def-05-tw-edtech-04": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-038",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#top > section:nth-of-type(1) > div > div > h1",
+        "property": "font-size",
+        "width": 1440
+      }
+    ],
+    "def-05-tw-edtech-05": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-039",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#top > section:nth-of-type(1) > div > div > div > a:nth-of-type(1)",
+        "property": "background-color",
+        "width": "all"
+      }
+    ],
+    "def-05-tw-edtech-03": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-040",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#tracks > div:nth-of-type(2)",
+        "property": "grid-template-columns",
+        "width": [
+          600,
+          390
+        ]
+      }
+    ],
+    "def-05-tw-edtech-02": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-041",
+        "reason": "exact+exact_prop",
+        "localised": true,
+        "locator": "#alumni > div > div > blockquote:nth-of-type(3)",
+        "property": "element",
+        "width": "all"
+      }
+    ],
+    "def-05-tw-edtech-01": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-042",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#tuition > div > div:nth-of-type(2) > p:nth-of-type(1)",
+        "property": "textContent",
+        "width": "all"
+      }
+    ],
+    "def-05-tw-edtech-06": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-043",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#faq > div > details:nth-of-type(2)",
+        "property": "margin-top",
+        "width": "all"
+      }
+    ]
+  },
+  "missed_defects": [],
+  "unmatched_findings": [
+    {
+      "case_id": "case-3e51",
+      "page_id": "07-css-architecture",
+      "ambiguous": false,
+      "locator": "#commission > article:nth-of-type(1) > h3",
+      "property": "font-weight",
+      "source": "Lighter Inter strokes in the reference",
+      "live": "Heavier Inter strokes at the same declared weight",
+      "width": "all",
+      "description": "The practice and project card titles, hero statistics and footer headings appear bolder. The Public Libraries & Galleries title has visibly thicker strokes in corresponding screenshot crops."
+    },
+    {
+      "case_id": "case-92ed",
+      "page_id": "01-tw-fintech",
+      "ambiguous": false,
+      "locator": "body > header > div > a > img",
+      "property": "img",
+      "source": "Teal Meridian mark with white peaks",
+      "live": "Gray generic image placeholder",
+      "width": "all",
+      "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+    },
+    {
+      "case_id": "case-92ed",
+      "page_id": "01-tw-fintech",
+      "ambiguous": false,
+      "locator": "#top > section:nth-of-type(1) > div > div:nth-of-type(2) > div > div > div > p:nth-of-type(2)",
+      "property": "font-weight",
+      "source": "Lighter bold JetBrains Mono strokes",
+      "live": "Heavier bold JetBrains Mono strokes",
+      "width": "all",
+      "description": "The Consolidated Pool balance and bold prices render with thicker strokes at all five widths, despite the same declared weight."
+    },
+    {
+      "case_id": "case-92ed",
+      "page_id": "01-tw-fintech",
+      "ambiguous": false,
+      "locator": "#footer-links > div:nth-of-type(1) > div:nth-of-type(4) > p:nth-of-type(2)",
+      "property": "font-weight",
+      "source": "Heavier regular JetBrains Mono strokes",
+      "live": "Lighter regular JetBrains Mono strokes",
+      "width": "all",
+      "description": "The footer phone number renders thinner at all five widths. The same change appears in the currency codes and net-flow amounts wherever the liquidity table is visible."
+    },
+    {
+      "case_id": "case-8bd8",
+      "page_id": "08-css-energy",
+      "ambiguous": false,
+      "locator": "body > header > div > a > img",
+      "property": "img",
+      "source": "Dark green Solstice mark with a gold sun",
+      "live": "Gray generic image placeholder",
+      "width": "all",
+      "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+    },
+    {
+      "case_id": "case-730a",
+      "page_id": "05-tw-edtech",
+      "ambiguous": false,
+      "locator": "body > header > div > a > img",
+      "property": "img",
+      "source": "Plum Loomworks emblem with three gold lines",
+      "live": "Gray generic image placeholder",
+      "width": "all",
+      "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+    }
+  ]
+}

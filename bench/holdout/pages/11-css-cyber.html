@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bastion Identity — Phishing-Resistant Workforce Access</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bi-bg: #f5f7fb;
+      --bi-white: #ffffff;
+      --bi-slate: #111827;
+      --bi-indigo: #3730a3;
+      --bi-indigo-bright: #4f46e5;
+      --bi-muted: #4b5563;
+      --bi-border: #d9e0ec;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bi-bg);
+      color: var(--bi-slate);
+      font-family: "IBM Plex Sans", system-ui, sans-serif;
+      line-height: 1.58;
+    }
+    a { color: inherit; text-decoration: none; }
+    .bi-wrap { max-width: 1180px; margin: 0 auto; padding: 0 22px; }
+    .bi-header {
+      position: sticky;
+      top: 0;
+      z-index: 25;
+      background: rgba(255, 255, 255, 0.96);
+      border-bottom: 1px solid var(--bi-border);
+    }
+    .bi-header__in { display: flex; align-items: center; justify-content: space-between; padding: 15px 0; gap: 16px; }
+    .bi-brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.08rem; color: var(--bi-slate); }
+    .bi-nav { display: flex; gap: 26px; font-size: 0.9rem; font-weight: 500; color: var(--bi-muted); }
+    .bi-nav a:hover, .bi-nav a:focus-visible { color: var(--bi-indigo-bright); }
+    .bi-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 18px;
+      border-radius: 7px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .bi-btn--primary { background: var(--bi-indigo-bright); color: #ffffff; }
+    .bi-btn--primary:hover { background: var(--bi-indigo); }
+    .bi-btn--ghost { border-color: rgba(255, 255, 255, 0.35); color: #ffffff; }
+    .bi-btn--ghost:hover { background: rgba(255, 255, 255, 0.12); }
+    .bi-menu {
+      display: none;
+      width: 40px;
+      height: 40px;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--bi-border);
+      border-radius: 7px;
+      background: #ffffff;
+      color: var(--bi-slate);
+    }
+    .bi-hero {
+      background: linear-gradient(130deg, #0f172a 0%, #1e1b4b 58%, #3730a3 100%);
+      color: #f8fafc;
+      padding: clamp(54px, 7vw, 96px) 0;
+    }
+    .bi-hero__grid { display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 40px; align-items: center; }
+    .bi-pill {
+      display: inline-block;
+      padding: 4px 11px;
+      border-radius: 6px;
+      background: rgba(129, 140, 248, 0.2);
+      border: 1px solid rgba(165, 180, 252, 0.4);
+      color: #c7d2fe;
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .bi-hero__h1 { font-size: clamp(2rem, 4vw, 3.1rem); line-height: 1.12; margin: 16px 0 0; font-weight: 700; }
+    .bi-hero__p { margin: 16px 0 0; color: #dbe2f3; max-width: 560px; font-size: 1rem; }
+    .bi-hero__btns { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+    .bi-posture {
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid rgba(165, 180, 252, 0.25);
+      border-radius: 12px;
+      padding: 22px;
+    }
+    .bi-posture__rows { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 10px; font-size: 0.88rem; }
+    .bi-posture__rows li { display: flex; justify-content: space-between; padding: 9px 12px; border-radius: 7px; background: rgba(255,255,255,0.06); }
+    .bi-sec { padding: clamp(46px, 5.5vw, 74px) 0; }
+    .bi-sec--white { background: var(--bi-white); border-top: 1px solid var(--bi-border); border-bottom: 1px solid var(--bi-border); }
+    .bi-h2 { font-size: clamp(1.55rem, 2.8vw, 2.15rem); margin: 0; color: var(--bi-slate); }
+    .bi-sub { margin: 8px 0 0; color: var(--bi-muted); max-width: 620px; font-size: 0.95rem; }
+    .bi-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 28px; }
+    .bi-card { background: var(--bi-white); border: 1px solid var(--bi-border); border-radius: 10px; padding: 22px; }
+    .bi-card h3 { margin: 0 0 8px; font-size: 1.02rem; color: var(--bi-indigo); }
+    .bi-card p { margin: 0; font-size: 0.88rem; color: var(--bi-muted); }
+    .bi-table-wrap { margin-top: 24px; overflow-x: auto; border: 1px solid var(--bi-border); border-radius: 10px; background: var(--bi-white); }
+    .bi-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.88rem; }
+    .bi-table th, .bi-table td { padding: 12px 15px; border-bottom: 1px solid #ebeff5; }
+    .bi-table thead th { background: #eef1fa; color: var(--bi-indigo); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .bi-faq { display: grid; gap: 12px; margin-top: 24px; max-width: 780px; }
+    .bi-faq details { background: var(--bi-white); border: 1px solid var(--bi-border); border-radius: 10px; padding: 15px 18px; }
+    .bi-faq summary { font-weight: 600; cursor: pointer; color: var(--bi-slate); }
+    .bi-faq p { margin: 10px 0 0; font-size: 0.9rem; color: var(--bi-muted); }
+    .bi-contact { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 36px; align-items: start; }
+    .bi-form { background: var(--bi-white); border: 1px solid var(--bi-border); border-radius: 12px; padding: 26px; display: grid; gap: 14px; }
+    .bi-form__row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .bi-form label { display: block; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; color: var(--bi-muted); margin-bottom: 5px; }
+    .bi-form input, .bi-form select { width: 100%; padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 7px; font: inherit; font-size: 0.9rem; }
+    .bi-footer { background: var(--bi-slate); color: #cbd5e1; padding: 42px 0 24px; font-size: 0.86rem; }
+    .bi-footer__grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 26px; padding-bottom: 24px; border-bottom: 1px solid rgba(255,255,255,0.12); }
+    .bi-footer h4 { margin: 0 0 10px; color: #ffffff; font-size: 0.82rem; text-transform: uppercase; }
+    .bi-footer ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+    @media (max-width: 1200px) { .bi-wrap { max-width: 980px; } }
+    @media (max-width: 768px) {
+      .bi-nav, .bi-header__cta { display: none; }
+      .bi-menu { display: inline-flex; }
+      .bi-hero__grid, .bi-contact { grid-template-columns: 1fr; }
+      .bi-grid-3, .bi-footer__grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 480px) {
+      .bi-form__row { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="bi-header">
+    <div class="bi-wrap bi-header__in">
+      <a href="#top" class="bi-brand">
+        <img alt="Bastion shield" width="28" height="28" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M14 2l10 4v7c0 6-4 10.5-10 13-6-2.5-10-7-10-13V6l10-4z' fill='%233730a3'/%3E%3Cpath d='M10 14l3 3 5-6' fill='none' stroke='%23ffffff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+        <span>Bastion Identity</span>
+      </a>
+      <nav aria-label="Primary" class="bi-nav">
+        <a href="#controls">Controls</a>
+        <a href="#matrix">Compliance Matrix</a>
+        <a href="#faq">Security FAQ</a>
+        <a href="#eval">Request Pilot</a>
+      </nav>
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <a href="#eval" class="bi-btn bi-btn--primary bi-header__cta">Schedule security briefing</a>
+        <button type="button" aria-label="Open menu" class="bi-menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="bi-hero">
+      <div class="bi-wrap bi-hero__grid">
+        <div>
+          <span class="bi-pill">FIDO2 / WebAuthn · FIPS 140-3 Hardware Keys</span>
+          <h1 class="bi-hero__h1">Eliminate credential phishing across SSH, cloud consoles, and SaaS SSO.</h1>
+          <p class="bi-hero__p">
+            Bastion issues hardware-bound passkeys and short-lived device certificates so attacker-in-the-middle proxies can never replay an employee session cookie.
+          </p>
+          <div class="bi-hero__btns">
+            <a href="#eval" class="bi-btn bi-btn--primary">Start 50-seat pilot</a>
+            <a href="#matrix" class="bi-btn bi-btn--ghost">View NIST AAL3 matrix</a>
+          </div>
+        </div>
+        <aside class="bi-posture">
+          <strong style="font-size: 0.86rem; color: #c7d2fe;">Live Policy Enforcement</strong>
+          <ul class="bi-posture__rows">
+            <li><span>Production AWS Root</span><strong style="color: #86efac;">FIDO2 + MDM</strong></li>
+            <li><span>GitHub Enterprise Org</span><strong style="color: #86efac;">Touch Verified</strong></li>
+            <li><span>Kubernetes Bastion SSH</span><strong style="color: #86efac;">8-Hour Cert</strong></li>
+            <li><span>SMS / Push OTP Fallback</span><strong style="color: #fca5a5;">Blocked</strong></li>
+          </ul>
+        </aside>
+      </div>
+    </section>
+
+    <section id="controls" class="bi-sec">
+      <div class="bi-wrap">
+        <h2 class="bi-h2">Zero-trust identity controls without helpdesk friction</h2>
+        <p class="bi-sub">Drop in front of Okta, Entra ID, or Google Workspace in under an hour.</p>
+        <div class="bi-grid-3">
+          <article class="bi-card">
+            <h3>Hardware Key Provisioning</h3>
+            <p>Ship pre-enrolled YubiKeys directly to remote hires with automated backup-key attestation before day-one login.</p>
+          </article>
+          <article class="bi-card">
+            <h3>Ephemeral SSH &amp; DB Certs</h3>
+            <p>Replace static PEM files and shared bastion passwords with 8-hour signed OpenSSH and Postgres client certificates.</p>
+          </article>
+          <article class="bi-card">
+            <h3>Device Posture Binding</h3>
+            <p>Require disk encryption, active EDR heartbeat, and OS patch currency on every token refresh—not just initial login.</p>
+          </article>
+          <article class="bi-card">
+            <h3>Break-Glass Recovery</h3>
+            <p>Cryptographic M-of-N approval workflows let security leads recover locked laptops without weakening MFA policy.</p>
+          </article>
+          <article class="bi-card">
+            <h3>Session Hijack Detection</h3>
+            <p>Automatically revoke OAuth refresh tokens when a session token jumps ASN or TLS fingerprint mid-flight.</p>
+          </article>
+          <article class="bi-card">
+            <h3>SIEM Event Streaming</h3>
+            <p>Emit structured OCSF authentication logs straight to Splunk, Chronicle, or Snowflake with sub-second delivery.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="matrix" class="bi-sec bi-sec--white">
+      <div class="bi-wrap">
+        <h2 class="bi-h2">Authentication assurance comparison</h2>
+        <div class="bi-table-wrap">
+          <table class="bi-table">
+            <thead>
+              <tr>
+                <th>Threat Vector</th>
+                <th>SMS / TOTP App</th>
+                <th>Push Notification</th>
+                <th>Bastion FIDO2 + Device Cert</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Reverse-Proxy Phishing (AiTM)</strong></td>
+                <td>Vulnerable</td>
+                <td>Vulnerable</td>
+                <td><strong style="color: #166534;">Blocked cryptographically</strong></td>
+              </tr>
+              <tr>
+                <td><strong>MFA Fatigue Prompt Bombing</strong></td>
+                <td>Partial risk</td>
+                <td>Vulnerable</td>
+                <td><strong style="color: #166534;">Eliminated (origin-bound)</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Stolen Session Cookie Replay</strong></td>
+                <td>No protection</td>
+                <td>No protection</td>
+                <td><strong style="color: #166534;">Blocked via mTLS posture</strong></td>
+              </tr>
+              <tr>
+                <td><strong>NIST SP 800-63B Level</strong></td>
+                <td>AAL2</td>
+                <td>AAL2</td>
+                <td><strong style="color: #3730a3;">AAL3 Compliant</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="bi-sec">
+      <div class="bi-wrap">
+        <h2 class="bi-h2">Architecture FAQ</h2>
+        <div class="bi-faq">
+          <details open>
+            <summary>Does Bastion replace our existing identity provider?</summary>
+            <p>No. Bastion integrates as a delegated FIDO2/mTLS assurance layer in front of Okta, Microsoft Entra ID, or Google Workspace.</p>
+          </details>
+          <details>
+            <summary>How are contractors and Linux developer workstations supported?</summary>
+            <p>Our open-source CLI runs natively on macOS, Windows, and Linux and works with both USB-C security keys and Touch ID enclaves.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section id="eval" class="bi-sec bi-sec--white">
+      <div class="bi-wrap bi-contact">
+        <div>
+          <h2 class="bi-h2">Evaluate Bastion with your security team</h2>
+          <p class="bi-sub">We ship ten evaluation security keys and configure a sandbox tenant connected to your staging IdP within 48 hours.</p>
+        </div>
+        <form class="bi-form" action="#eval" method="post">
+          <div class="bi-form__row">
+            <div>
+              <label for="bi-name">Full Name</label>
+              <input id="bi-name" name="name" type="text" placeholder="Daniel Brooks" />
+            </div>
+            <div>
+              <label for="bi-email">Work Email</label>
+              <input id="bi-email" name="email" type="email" placeholder="security@enterprise.example" />
+            </div>
+          </div>
+          <div class="bi-form__row">
+            <div>
+              <label for="bi-idp">Primary IdP</label>
+              <select id="bi-idp" name="idp">
+                <option>Okta Workforce Identity</option>
+                <option>Microsoft Entra ID</option>
+                <option>Google Workspace</option>
+                <option>Custom SAML / OIDC</option>
+              </select>
+            </div>
+            <div>
+              <label for="bi-seats">Workforce Size</label>
+              <select id="bi-seats" name="seats">
+                <option>100 – 500 seats</option>
+                <option>500 – 2,500 seats</option>
+                <option>2,500+ seats</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit" class="bi-btn bi-btn--primary">Request sandbox &amp; key kit</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bi-footer">
+    <div class="bi-wrap">
+      <div class="bi-footer__grid">
+        <div>
+          <h4>Bastion Identity</h4>
+          <p style="margin: 0;">Hardware-rooted workforce authentication built in Boston and Berlin.</p>
+        </div>
+        <div>
+          <h4>Platform</h4>
+          <ul>
+            <li><a href="#controls">FIDO2 Orchestration</a></li>
+            <li><a href="#controls">Short-Lived SSH</a></li>
+            <li><a href="#matrix">AAL3 Compliance</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Trust</h4>
+          <ul>
+            <li>SOC 2 Type II</li>
+            <li>ISO 27001</li>
+            <li>FedRAMP In Process</li>
+          </ul>
+        </div>
+        <div>
+          <h4>Security Desk</h4>
+          <p style="margin: 0;">sec-arch@bastionid.example</p>
+          <p style="margin: 6px 0 0; font-size: 0.76rem; color: #94a3b8;">© 2026 Bastion Identity Corp.</p>
+        </div>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

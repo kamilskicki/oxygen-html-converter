@@ -1,0 +1,607 @@
+{
+  "arm": "codex",
+  "generated_at": "2026-12-10T07:20:47.556Z",
+  "cases": [
+    {
+      "case_id": "case-3e51",
+      "verdict": "fail",
+      "findings": [
+        {
+          "id": "f-001",
+          "locator": "body > header > div > a > img",
+          "text_snippet": "Veld and Lind mark",
+          "property": "img",
+          "kind": "missing_media",
+          "source": "28 × 28 px Veld and Lind mark",
+          "live": "No image in the header brand link",
+          "width": "all",
+          "severity": "visual",
+          "description": "The graphic next to the Veld & Lind wordmark is missing."
+        },
+        {
+          "id": "f-002",
+          "locator": "#top > section:nth-of-type(1) > div > div > div > a:nth-of-type(1)",
+          "text_snippet": "Submit project brief",
+          "property": "textContent",
+          "kind": "text_altered",
+          "source": "Submit project brief",
+          "live": "Download studio brochure",
+          "width": "all",
+          "severity": "visual",
+          "description": "The hero button says it downloads a brochure, but still takes visitors to the studio brief form."
+        },
+        {
+          "id": "f-003",
+          "locator": "#top > section:nth-of-type(1) > div > div > div > a:nth-of-type(2)",
+          "text_snippet": "Explore practice areas",
+          "property": "href",
+          "kind": "broken_link",
+          "source": "#disciplines",
+          "live": "https://broken-target.example/missing-practice-404",
+          "width": "all",
+          "severity": "blocker",
+          "description": "Explore practice areas no longer jumps to the on-page Practice section. Its new destination is on the reserved .example domain."
+        },
+        {
+          "id": "f-004",
+          "locator": "#commission > article:nth-of-type(2)",
+          "text_snippet": "Warehouse Overbuilds",
+          "property": "padding-top",
+          "kind": "spacing_change",
+          "source": "26px top and bottom",
+          "live": "50px top and bottom",
+          "width": 1440,
+          "severity": "visual",
+          "description": "The Warehouse Overbuilds card gains 24 px of padding above and below its content at 1440 px, increasing the height of the card row."
+        },
+        {
+          "id": "f-005",
+          "locator": "#selected-works > div > div:nth-of-type(2) > article:nth-of-type(3)",
+          "text_snippet": "Kockums Hall Overbuild",
+          "property": "border-radius",
+          "kind": "decoration_removed",
+          "source": "12px corners with a drop shadow",
+          "live": "0px corners with no shadow",
+          "width": "all",
+          "severity": "visual",
+          "description": "The Kockums Hall Overbuild card has square corners and loses its drop shadow."
+        },
+        {
+          "id": "f-006",
+          "locator": "#voices > div > div:nth-of-type(2) > blockquote:nth-of-type(2)",
+          "text_snippet": "Their daylighting model eliminated 40% of our mechanical cooling demand",
+          "property": "display",
+          "kind": "breakpoint_hidden",
+          "source": "block",
+          "live": "none",
+          "width": [
+            600,
+            390
+          ],
+          "severity": "visual",
+          "description": "The Malcolm Reid testimonial disappears at 600 px and 390 px."
+        },
+        {
+          "id": "f-007",
+          "locator": "#commission > article:nth-of-type(1) > h3",
+          "text_snippet": "Public Libraries & Galleries",
+          "property": "font-weight",
+          "kind": "typography_change",
+          "source": "Lighter Inter strokes in the reference",
+          "live": "Heavier Inter strokes at the same declared weight",
+          "width": "all",
+          "severity": "visual",
+          "description": "The practice and project card titles, hero statistics and footer headings appear bolder. The Public Libraries & Galleries title has visibly thicker strokes in corresponding screenshot crops."
+        }
+      ]
+    },
+    {
+      "case_id": "case-c8e3",
+      "verdict": "fail",
+      "findings": [
+        {
+          "id": "f-008",
+          "locator": "body > header > div > a > img",
+          "text_snippet": "Kestrel logo",
+          "property": "img",
+          "kind": "missing_media",
+          "source": "28 × 28 px Kestrel logo",
+          "live": "No image in the header brand link",
+          "width": "all",
+          "severity": "visual",
+          "description": "The graphic next to the Kestrel Trace wordmark is missing."
+        },
+        {
+          "id": "f-009",
+          "locator": "#hero > section:nth-of-type(1) > div > div > div:nth-of-type(1) > div > a:nth-of-type(2)",
+          "text_snippet": "Read storage whitepaper",
+          "property": "href",
+          "kind": "broken_link",
+          "source": "#features",
+          "live": "https://broken-target.example/missing-whitepaper-404",
+          "width": "all",
+          "severity": "blocker",
+          "description": "Read storage whitepaper no longer jumps to the on-page Engine section. Its new destination is on the reserved .example domain."
+        },
+        {
+          "id": "f-010",
+          "locator": "#features > div",
+          "text_snippet": "eBPF Zero-Code Probes",
+          "property": "grid-template-columns",
+          "kind": "layout_breakpoint",
+          "source": "3 columns of about 347px; 2 rows",
+          "live": "1 column of 1088px; 6 rows",
+          "width": 1440,
+          "severity": "visual",
+          "description": "At 1440 px the six Engine features stack vertically, adding 728 px to the grid height."
+        },
+        {
+          "id": "f-011",
+          "locator": "#proof > div > h2",
+          "text_snippet": "Trusted by infrastructure teams running 24/7 systems",
+          "property": "text-align",
+          "kind": "alignment_change",
+          "source": "start (left)",
+          "live": "right",
+          "width": "all",
+          "severity": "visual",
+          "description": "The customer testimonials heading moves from the left edge of the section to the right edge."
+        },
+        {
+          "id": "f-012",
+          "locator": "#proof > div > div > blockquote:nth-of-type(2)",
+          "text_snippet": "Querying un-sampled traces by exact tenant ID",
+          "property": "min-width",
+          "kind": "mobile_overflow",
+          "source": "auto (358px card, 390px page scroll width)",
+          "live": "560px minimum (560px card, 576px page scroll width)",
+          "width": 390,
+          "severity": "visual",
+          "description": "The Devon Okafor card makes all three testimonials 560 px wide, extending them 186 px beyond the 390 px viewport and causing horizontal page scrolling."
+        },
+        {
+          "id": "f-013",
+          "locator": "#plans > div > div:nth-of-type(2)",
+          "text_snippet": "Scale Fleet",
+          "property": "background-color",
+          "kind": "color_change",
+          "source": "rgb(16, 34, 53)",
+          "live": "rgb(159, 18, 57)",
+          "width": "all",
+          "severity": "visual",
+          "description": "The recommended Scale Fleet plan changes from dark navy to burgundy."
+        }
+      ]
+    },
+    {
+      "case_id": "case-6a04",
+      "verdict": "fail",
+      "findings": [
+        {
+          "id": "f-014",
+          "locator": "body > header > div > a > img",
+          "text_snippet": "Loomworks emblem",
+          "property": "img",
+          "kind": "missing_media",
+          "source": "Plum Loomworks emblem with three gold lines",
+          "live": "Gray generic image placeholder",
+          "width": "all",
+          "severity": "visual",
+          "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+        }
+      ]
+    },
+    {
+      "case_id": "case-995a",
+      "verdict": "fail",
+      "findings": [
+        {
+          "id": "f-015",
+          "locator": "body > header > div > a > img",
+          "text_snippet": "Solstice sun mark",
+          "property": "img",
+          "kind": "missing_media",
+          "source": "Dark green Solstice mark with a gold sun",
+          "live": "Gray generic image placeholder",
+          "width": "all",
+          "severity": "visual",
+          "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+        }
+      ]
+    },
+    {
+      "case_id": "case-92ed",
+      "verdict": "fail",
+      "findings": [
+        {
+          "id": "f-016",
+          "locator": "body > header > div > div > a",
+          "text_snippet": "Book a treasury walk-through",
+          "property": "background-color",
+          "kind": "color_change",
+          "source": "rgb(15, 118, 110)",
+          "live": "rgb(41, 105, 122)",
+          "width": [
+            1440,
+            1100,
+            900
+          ],
+          "severity": "visual",
+          "description": "The header booking button changes from teal to blue-gray at the widths where it is visible."
+        },
+        {
+          "id": "f-017",
+          "locator": "#capabilities > div:nth-of-type(1) > h2",
+          "text_snippet": "Built for finance teams that outgrew fragile CSV macros.",
+          "property": "font-size",
+          "kind": "typography_change",
+          "source": "30px at 1440/1100/900 and 24px at 600/390, weight 800",
+          "live": "19px, weight 400",
+          "width": "all",
+          "severity": "visual",
+          "description": "The Core Architecture heading is smaller and lighter at all five widths."
+        },
+        {
+          "id": "f-018",
+          "locator": "#capabilities > div:nth-of-type(2) > article:nth-of-type(2)",
+          "text_snippet": "13-Week Variance Rolling",
+          "property": "padding-top",
+          "kind": "spacing_change",
+          "source": "24px top and bottom",
+          "live": "46px top and bottom",
+          "width": 1440,
+          "severity": "visual",
+          "description": "The 13-Week Variance Rolling card gains 22 px of padding above and below its content at 1440 px."
+        },
+        {
+          "id": "f-019",
+          "locator": "#liquidity > div > div:nth-of-type(2) > table",
+          "text_snippet": "Entity Primary Bank Currency Available Cash",
+          "property": "display",
+          "kind": "breakpoint_hidden",
+          "source": "table (visible in a horizontally scrollable container)",
+          "live": "none",
+          "width": [
+            600,
+            390
+          ],
+          "severity": "blocker",
+          "description": "The Currency & Entity Matrix disappears at 600 px and 390 px, making its balances and statuses unavailable at those widths."
+        },
+        {
+          "id": "f-020",
+          "locator": "#pricing > div:nth-of-type(2) > div:nth-of-type(1)",
+          "text_snippet": "Growth Treasury",
+          "property": "border-radius",
+          "kind": "decoration_removed",
+          "source": "16px corners with a drop shadow",
+          "live": "0px corners with no shadow",
+          "width": "all",
+          "severity": "visual",
+          "description": "The Growth Treasury plan card has square corners and loses its drop shadow."
+        },
+        {
+          "id": "f-021",
+          "locator": "#pricing > div:nth-of-type(2) > div:nth-of-type(2) > p:nth-of-type(2)",
+          "text_snippet": "$3,200",
+          "property": "textContent",
+          "kind": "text_altered",
+          "source": "$3,200/mo",
+          "live": "$9,200/mo",
+          "width": "all",
+          "severity": "blocker",
+          "description": "Multi-Entity Pro shows $9,200 per month in place of the approved $3,200 per month."
+        },
+        {
+          "id": "f-022",
+          "locator": "body > header > div > a > img",
+          "text_snippet": "Meridian mark",
+          "property": "img",
+          "kind": "missing_media",
+          "source": "Teal Meridian mark with white peaks",
+          "live": "Gray generic image placeholder",
+          "width": "all",
+          "severity": "visual",
+          "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+        },
+        {
+          "id": "f-023",
+          "locator": "#top > section:nth-of-type(1) > div > div:nth-of-type(2) > div > div > div > p:nth-of-type(2)",
+          "text_snippet": "$84,219,400",
+          "property": "font-weight",
+          "kind": "typography_change",
+          "source": "Lighter bold JetBrains Mono strokes",
+          "live": "Heavier bold JetBrains Mono strokes",
+          "width": "all",
+          "severity": "visual",
+          "description": "The Consolidated Pool balance and bold prices render with thicker strokes at all five widths, despite the same declared weight."
+        },
+        {
+          "id": "f-024",
+          "locator": "#footer-links > div:nth-of-type(1) > div:nth-of-type(4) > p:nth-of-type(2)",
+          "text_snippet": "+1 (212) 555-0194",
+          "property": "font-weight",
+          "kind": "typography_change",
+          "source": "Heavier regular JetBrains Mono strokes",
+          "live": "Lighter regular JetBrains Mono strokes",
+          "width": "all",
+          "severity": "visual",
+          "description": "The footer phone number renders thinner at all five widths. The same change appears in the currency codes and net-flow amounts wherever the liquidity table is visible."
+        }
+      ]
+    },
+    {
+      "case_id": "case-4559",
+      "verdict": "fail",
+      "findings": [
+        {
+          "id": "f-025",
+          "locator": "body > header > div > a > img",
+          "text_snippet": "Meridian mark",
+          "property": "img",
+          "kind": "missing_media",
+          "source": "Teal Meridian mark with white peaks",
+          "live": "Gray generic image placeholder",
+          "width": "all",
+          "severity": "visual",
+          "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+        },
+        {
+          "id": "f-026",
+          "locator": "#top > section:nth-of-type(1) > div > div:nth-of-type(2) > div > div > div > p:nth-of-type(2)",
+          "text_snippet": "$84,219,400",
+          "property": "font-weight",
+          "kind": "typography_change",
+          "source": "Lighter bold JetBrains Mono strokes",
+          "live": "Heavier bold JetBrains Mono strokes",
+          "width": "all",
+          "severity": "visual",
+          "description": "The Consolidated Pool balance and bold prices render with thicker strokes at all five widths, despite the same declared weight."
+        },
+        {
+          "id": "f-027",
+          "locator": "#footer-links > div:nth-of-type(1) > div:nth-of-type(4) > p:nth-of-type(2)",
+          "text_snippet": "+1 (212) 555-0194",
+          "property": "font-weight",
+          "kind": "typography_change",
+          "source": "Heavier regular JetBrains Mono strokes",
+          "live": "Lighter regular JetBrains Mono strokes",
+          "width": "all",
+          "severity": "visual",
+          "description": "The footer phone number renders thinner at all five widths. The same change appears in the currency codes and net-flow amounts wherever the liquidity table is visible."
+        }
+      ]
+    },
+    {
+      "case_id": "case-8ce0",
+      "verdict": "fail",
+      "findings": [
+        {
+          "id": "f-028",
+          "locator": "body > header > div > a > img",
+          "text_snippet": "Kestrel logo",
+          "property": "img",
+          "kind": "missing_media",
+          "source": "Dark Kestrel logo with a cyan trace and border",
+          "live": "Gray generic image placeholder",
+          "width": "all",
+          "severity": "visual",
+          "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+        }
+      ]
+    },
+    {
+      "case_id": "case-8bd8",
+      "verdict": "fail",
+      "findings": [
+        {
+          "id": "f-029",
+          "locator": "#top > section:nth-of-type(1) > div > div:nth-of-type(1) > div > a:nth-of-type(1)",
+          "text_snippet": "Start 60-day site trial",
+          "property": "background-color",
+          "kind": "color_change",
+          "source": "rgb(224, 159, 31)",
+          "live": "rgb(147, 51, 234)",
+          "width": "all",
+          "severity": "visual",
+          "description": "The Start 60-day site trial button changes from gold to purple."
+        },
+        {
+          "id": "f-030",
+          "locator": "#platform > div > div",
+          "text_snippet": "Satellite Cloud Nowcasting",
+          "property": "grid-template-columns",
+          "kind": "layout_breakpoint",
+          "source": "3 columns of about 359px; 2 rows",
+          "live": "1 column of 1116px; 6 rows",
+          "width": 1440,
+          "severity": "visual",
+          "description": "At 1440 px the six Forecasting features stack vertically, adding about 400 px to the grid height."
+        },
+        {
+          "id": "f-031",
+          "locator": "#sites > div > h2",
+          "text_snippet": "Verified commercial microgrid benchmarks",
+          "property": "font-size",
+          "kind": "typography_change",
+          "source": "35.2px / 30.8px / 25.2px / 24.8px / 24.8px at 1440 / 1100 / 900 / 600 / 390, weight 700",
+          "live": "20px, weight 400",
+          "width": "all",
+          "severity": "visual",
+          "description": "The benchmarks heading is smaller and lighter at all five widths."
+        },
+        {
+          "id": "f-032",
+          "locator": "#pricing > div > h2",
+          "text_snippet": "Site-based dispatch licensing",
+          "property": "text-align",
+          "kind": "alignment_change",
+          "source": "start (left)",
+          "live": "right",
+          "width": "all",
+          "severity": "visual",
+          "description": "The subscriptions heading moves from the left edge of the section to the right edge."
+        },
+        {
+          "id": "f-033",
+          "locator": "#pricing > div > div > div:nth-of-type(3)",
+          "text_snippet": "Utility & IPP",
+          "property": "element",
+          "kind": "element_removed",
+          "source": "Utility & IPP plan at $7,800/mo with a Contact IPP Team link",
+          "live": "Plan card absent",
+          "width": "all",
+          "severity": "blocker",
+          "description": "The entire Utility & IPP plan is missing, including its features, price and contact link."
+        },
+        {
+          "id": "f-034",
+          "locator": "#faq > div > div > details:nth-of-type(2)",
+          "text_snippet": "What happens if our plant internet link goes offline?",
+          "property": "min-width",
+          "kind": "mobile_overflow",
+          "source": "auto (346px card, 390px page scroll width)",
+          "live": "560px minimum (560px card, 582px page scroll width)",
+          "width": 390,
+          "severity": "visual",
+          "description": "The plant-internet FAQ item expands both FAQ cards to 560 px, extending them 192 px beyond the 390 px viewport and causing horizontal page scrolling."
+        },
+        {
+          "id": "f-035",
+          "locator": "body > header > div > a > img",
+          "text_snippet": "Solstice sun mark",
+          "property": "img",
+          "kind": "missing_media",
+          "source": "Dark green Solstice mark with a gold sun",
+          "live": "Gray generic image placeholder",
+          "width": "all",
+          "severity": "visual",
+          "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+        }
+      ]
+    },
+    {
+      "case_id": "case-098e",
+      "verdict": "fail",
+      "findings": [
+        {
+          "id": "f-036",
+          "locator": "body > header > div > a > img",
+          "text_snippet": "Veld and Lind mark",
+          "property": "img",
+          "kind": "missing_media",
+          "source": "Dark green Veld and Lind mark with two tan outlines",
+          "live": "Gray generic image placeholder",
+          "width": "all",
+          "severity": "visual",
+          "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+        },
+        {
+          "id": "f-037",
+          "locator": "#commission > article:nth-of-type(1) > h3",
+          "text_snippet": "Public Libraries & Galleries",
+          "property": "font-weight",
+          "kind": "typography_change",
+          "source": "Lighter Inter strokes in the reference",
+          "live": "Heavier Inter strokes at the same declared weight",
+          "width": "all",
+          "severity": "visual",
+          "description": "The practice and project card titles, hero statistics and footer headings appear bolder. The Public Libraries & Galleries title has visibly thicker strokes in corresponding screenshot crops."
+        }
+      ]
+    },
+    {
+      "case_id": "case-730a",
+      "verdict": "fail",
+      "findings": [
+        {
+          "id": "f-038",
+          "locator": "#top > section:nth-of-type(1) > div > div > h1",
+          "text_snippet": "Ship real distributed systems with staff engineers reviewing every pull request.",
+          "property": "font-size",
+          "kind": "typography_change",
+          "source": "48px font size and line height",
+          "live": "28px font size and line height",
+          "width": 1440,
+          "severity": "visual",
+          "description": "At 1440 px the hero title shrinks from three lines to two, reducing the height of the hero by 88 px."
+        },
+        {
+          "id": "f-039",
+          "locator": "#top > section:nth-of-type(1) > div > div > div > a:nth-of-type(1)",
+          "text_snippet": "Reserve cohort seat",
+          "property": "background-color",
+          "kind": "color_change",
+          "source": "rgb(217, 119, 6)",
+          "live": "rgb(37, 99, 235)",
+          "width": "all",
+          "severity": "visual",
+          "description": "The Reserve cohort seat button changes from amber to blue."
+        },
+        {
+          "id": "f-040",
+          "locator": "#tracks > div:nth-of-type(2)",
+          "text_snippet": "Storage Engines from Scratch",
+          "property": "grid-template-columns",
+          "kind": "layout_breakpoint",
+          "source": "1 column of 568px at 600px and 358px at 390px",
+          "live": "3 columns of about 173px at 600px and 103px at 390px",
+          "width": [
+            600,
+            390
+          ],
+          "severity": "visual",
+          "description": "The curriculum uses three cramped columns at phone widths. At 390 px the first card’s description wraps into 19 lines instead of three, and long words extend outside their cards."
+        },
+        {
+          "id": "f-041",
+          "locator": "#alumni > div > div > blockquote:nth-of-type(3)",
+          "text_snippet": "My employer covered tuition via our L&D stipend",
+          "property": "element",
+          "kind": "element_removed",
+          "source": "Tessa Lindstrom testimonial with attribution",
+          "live": "Testimonial absent",
+          "width": "all",
+          "severity": "visual",
+          "description": "The third alumni testimonial, about an employer covering tuition, is missing."
+        },
+        {
+          "id": "f-042",
+          "locator": "#tuition > div > div:nth-of-type(2) > p:nth-of-type(1)",
+          "text_snippet": "$1,950",
+          "property": "textContent",
+          "kind": "text_altered",
+          "source": "$1,950",
+          "live": "$5,950",
+          "width": "all",
+          "severity": "blocker",
+          "description": "The Live Mentor Cohort price displays $5,950 in place of the approved $1,950."
+        },
+        {
+          "id": "f-043",
+          "locator": "#faq > div > details:nth-of-type(2)",
+          "text_snippet": "Do you provide itemized receipts for company L&D budgets?",
+          "property": "margin-top",
+          "kind": "spacing_change",
+          "source": "12px",
+          "live": "28px",
+          "width": "all",
+          "severity": "visual",
+          "description": "The gap above the FAQ item about itemized receipts is 16 px larger."
+        },
+        {
+          "id": "f-044",
+          "locator": "body > header > div > a > img",
+          "text_snippet": "Loomworks emblem",
+          "property": "img",
+          "kind": "missing_media",
+          "source": "Plum Loomworks emblem with three gold lines",
+          "live": "Gray generic image placeholder",
+          "width": "all",
+          "severity": "visual",
+          "description": "A gray image placeholder appears in place of the approved brand graphic beside the header wordmark."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Northstar Cold-Chain — Validated Biologics &amp; Perishable Freight</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            cobalt: '#1d4ed8',
+            deepsea: '#0f1f3d',
+            ice: '#eff6ff',
+            steel: '#475569'
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="bg-slate-50 text-slate-900 antialiased">
+  <header class="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
+      <a href="#top" class="flex items-center gap-2.5 font-bold text-deepsea">
+        <img alt="Northstar snowflake icon" width="28" height="28" class="h-7 w-7" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%231d4ed8'/%3E%3Cpath d='M14 5v18M5 14h18M8 8l12 12M20 8L8 20' stroke='%23ffffff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E" />
+        <span class="text-lg">Northstar Cold-Chain</span>
+      </a>
+      <nav aria-label="Main" class="hidden md:flex items-center gap-7 text-sm font-medium text-steel">
+        <a href="#corridors" class="hover:text-cobalt">Capabilities</a>
+        <a href="#lanes" class="hover:text-cobalt">Validated Lanes</a>
+        <a href="#clients" class="hover:text-cobalt">Case Notes</a>
+        <a href="#quote" class="hover:text-cobalt">Lane Quote</a>
+      </nav>
+      <div class="flex items-center gap-3">
+        <a href="#quote" class="hidden sm:inline-flex rounded-md bg-cobalt px-4 py-2 text-sm font-semibold text-white hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-cobalt">Request lane audit</a>
+        <button type="button" aria-label="Open menu" class="inline-flex md:hidden rounded-md border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-100">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="bg-gradient-to-tr from-deepsea via-[#173569] to-cobalt text-white">
+      <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 md:py-24 lg:px-8">
+        <div class="grid gap-10 lg:grid-cols-12 lg:items-center">
+          <div class="lg:col-span-7">
+            <span class="inline-block rounded bg-white/15 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-blue-100">GDP Certified · -70°C to +8°C</span>
+            <h1 class="mt-4 text-3xl font-extrabold tracking-tight sm:text-5xl">
+              Zero thermal excursions from cleanroom dock to regional hospital.
+            </h1>
+            <p class="mt-5 max-w-xl text-base leading-relaxed text-blue-100 sm:text-lg">
+              Northstar operates active-reefer linehaul fleets, dry-ice air corridors, and continuous cellular NIST-calibrated probes with live customs intervention desks.
+            </p>
+            <div class="mt-8 flex flex-wrap gap-4">
+              <a href="#quote" class="rounded-md bg-white px-5 py-3 text-sm font-bold text-deepsea shadow hover:bg-ice">Price a validated lane</a>
+              <a href="#lanes" class="rounded-md border border-white/30 px-5 py-3 text-sm font-semibold text-white hover:bg-white/10">View active corridors</a>
+            </div>
+          </div>
+          <div class="lg:col-span-5">
+            <div class="rounded-xl border border-white/20 bg-deepsea/80 p-6 shadow-xl">
+              <p class="text-xs font-semibold uppercase tracking-wider text-blue-200">2026 Network Telemetry</p>
+              <dl class="mt-4 grid grid-cols-2 gap-4">
+                <div class="rounded-lg bg-white/10 p-4">
+                  <dt class="text-xs text-blue-200">In-Spec Delivery</dt>
+                  <dd class="mt-1 text-2xl font-bold text-white">99.94%</dd>
+                </div>
+                <div class="rounded-lg bg-white/10 p-4">
+                  <dt class="text-xs text-blue-200">GDP Hubs</dt>
+                  <dd class="mt-1 text-2xl font-bold text-white">18 Sites</dd>
+                </div>
+                <div class="rounded-lg bg-white/10 p-4">
+                  <dt class="text-xs text-blue-200">Probe Interval</dt>
+                  <dd class="mt-1 text-2xl font-bold text-white">60 sec</dd>
+                </div>
+                <div class="rounded-lg bg-white/10 p-4">
+                  <dt class="text-xs text-blue-200">Customs Hold Avg</dt>
+                  <dd class="mt-1 text-2xl font-bold text-white">2.1 hrs</dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="corridors" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <h2 class="text-2xl font-bold text-deepsea sm:text-3xl">Built for clinical trials and specialty pharmaceuticals</h2>
+      <div class="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h3 class="text-base font-bold text-deepsea">Active Cryo Containers</h3>
+          <p class="mt-2 text-sm text-steel">Phase-change and compressor-backed ULDs holding -70°C, -20°C, or 2–8°C for 120 hours independent of tarmac power.</p>
+        </article>
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h3 class="text-base font-bold text-deepsea">Dual-Probe Telemetry</h3>
+          <p class="mt-2 text-sm text-steel">Every pallet ships with independent internal and ambient cellular loggers streaming signed PDF compliance packets on delivery.</p>
+        </article>
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h3 class="text-base font-bold text-deepsea">24/7 Intervention Desk</h3>
+          <p class="mt-2 text-sm text-steel">Dedicated flight dispatchers trigger dry-ice top-offs or customs release escalations within 15 minutes of a drift alert.</p>
+        </article>
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h3 class="text-base font-bold text-deepsea">Bonded Cross-Dock Vaults</h3>
+          <p class="mt-2 text-sm text-steel">Validated 2–8°C staging rooms inside Chicago O'Hare, Basel, Schiphol, and Toronto Pearson cargo terminals.</p>
+        </article>
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h3 class="text-base font-bold text-deepsea">21 CFR Part 11 Logs</h3>
+          <p class="mt-2 text-sm text-steel">Tamper-evident custody signatures, calibration certificates, and deviation CAPA workflows ready for FDA and EMA inspection.</p>
+        </article>
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h3 class="text-base font-bold text-deepsea">Direct-to-Clinic Final Mile</h3>
+          <p class="mt-2 text-sm text-steel">Uniformed medical couriers deliver locked shippers directly to oncology pharmacies with verified temperature sign-off.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="workflow" class="mx-auto max-w-6xl px-4 pb-16 sm:px-6 lg:px-8">
+      <h2 class="text-2xl font-bold text-deepsea">Four-stage thermal custody protocol</h2>
+      <ol class="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+        <li class="rounded-xl border border-slate-200 bg-white p-5">
+          <span class="inline-block rounded bg-ice px-2.5 py-1 text-xs font-bold text-cobalt">Step 01</span>
+          <h3 class="mt-3 font-bold text-deepsea">Pre-Conditioning</h3>
+          <p class="mt-1.5 text-sm text-steel">Active containers stabilize for 12 hours and pass dual-sensor calibration before dock pickup.</p>
+        </li>
+        <li class="rounded-xl border border-slate-200 bg-white p-5">
+          <span class="inline-block rounded bg-ice px-2.5 py-1 text-xs font-bold text-cobalt">Step 02</span>
+          <h3 class="mt-3 font-bold text-deepsea">Priority Tarmac Transfer</h3>
+          <p class="mt-1.5 text-sm text-steel">Dedicated climate tugs move ULDs straight from bonded cooler vaults to aircraft belly loading.</p>
+        </li>
+        <li class="rounded-xl border border-slate-200 bg-white p-5">
+          <span class="inline-block rounded bg-ice px-2.5 py-1 text-xs font-bold text-cobalt">Step 03</span>
+          <h3 class="mt-3 font-bold text-deepsea">Pre-Arrival Customs</h3>
+          <p class="mt-1.5 text-sm text-steel">Import permits, COA packets, and broker filings clear wheels-up prior to landing.</p>
+        </li>
+        <li class="rounded-xl border border-slate-200 bg-white p-5">
+          <span class="inline-block rounded bg-ice px-2.5 py-1 text-xs font-bold text-cobalt">Step 04</span>
+          <h3 class="mt-3 font-bold text-deepsea">Signed QA Release</h3>
+          <p class="mt-1.5 text-sm text-steel">Automated Part 11 PDF telemetry curves arrive in your QMS inbox on recipient signature.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section id="lanes" class="border-y border-slate-200 bg-white py-16">
+      <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <h2 class="text-2xl font-bold text-deepsea">Scheduled Temperature-Controlled Lanes</h2>
+        <p class="mt-2 text-sm text-steel">Pre-qualified air and refrigerated linehaul departures with fixed capacity blocks.</p>
+        <div class="mt-6 overflow-x-auto rounded-xl border border-slate-200">
+          <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
+            <thead class="bg-ice text-xs font-bold uppercase tracking-wider text-deepsea">
+              <tr>
+                <th scope="col" class="px-4 py-3">Corridor</th>
+                <th scope="col" class="px-4 py-3">Mode</th>
+                <th scope="col" class="px-4 py-3">Temp Band</th>
+                <th scope="col" class="px-4 py-3">Transit SLA</th>
+                <th scope="col" class="px-4 py-3">Frequency</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 bg-white">
+              <tr>
+                <td class="px-4 py-3 font-semibold text-deepsea">Boston (BOS) → Basel (BSL)</td>
+                <td class="px-4 py-3 text-steel">Active Air ULD</td>
+                <td class="px-4 py-3 font-medium text-cobalt">2°C to 8°C</td>
+                <td class="px-4 py-3 text-slate-700">28 hours door-to-door</td>
+                <td class="px-4 py-3 text-slate-700">Daily</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3 font-semibold text-deepsea">Chicago (ORD) → Frankfurt (FRA)</td>
+                <td class="px-4 py-3 text-steel">Cryo Dry-Ice Air</td>
+                <td class="px-4 py-3 font-medium text-cobalt">-70°C ± 5°C</td>
+                <td class="px-4 py-3 text-slate-700">34 hours door-to-door</td>
+                <td class="px-4 py-3 text-slate-700">5× weekly</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3 font-semibold text-deepsea">Raleigh → Toronto (YYZ)</td>
+                <td class="px-4 py-3 text-steel">Dual-Temp Reefer</td>
+                <td class="px-4 py-3 font-medium text-cobalt">-20°C / 2–8°C</td>
+                <td class="px-4 py-3 text-slate-700">18 hours team driver</td>
+                <td class="px-4 py-3 text-slate-700">Mon / Wed / Fri</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3 font-semibold text-deepsea">Amsterdam (AMS) → Singapore (SIN)</td>
+                <td class="px-4 py-3 text-steel">Active Air ULD</td>
+                <td class="px-4 py-3 font-medium text-cobalt">15°C to 25°C</td>
+                <td class="px-4 py-3 text-slate-700">40 hours door-to-door</td>
+                <td class="px-4 py-3 text-slate-700">Daily</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="clients" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <h2 class="text-2xl font-bold text-deepsea">Quality assurance sign-offs</h2>
+      <div class="mt-8 grid gap-6 md:grid-cols-2">
+        <blockquote class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <p class="text-sm leading-relaxed text-slate-700">“Across 310 Phase III biologic shipments between Boston and Zurich, Northstar logged zero temperature deviations and delivered audit packets before our QA team requested them.”</p>
+          <footer class="mt-4 text-xs font-semibold text-deepsea">Dr. Henrik Lindqvist · Director of Clinical Supply, Helvetia Bio</footer>
+        </blockquote>
+        <blockquote class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+          <p class="text-sm leading-relaxed text-slate-700">“Their customs desk cleared an urgent reagent pallet in Schiphol during a winter weather backlog when two legacy forwarders rolled freight to the next week.”</p>
+          <footer class="mt-4 text-xs font-semibold text-deepsea">Elena Morales · VP Global Logistics, Veridian Diagnostics</footer>
+        </blockquote>
+      </div>
+    </section>
+
+    <section id="quote" class="bg-deepsea py-16 text-white">
+      <div class="mx-auto grid max-w-6xl gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:px-8">
+        <div class="lg:col-span-5">
+          <h2 class="text-2xl font-bold sm:text-3xl">Request a lane qualification</h2>
+          <p class="mt-3 text-sm text-blue-100">Send origin, destination, and thermal profile. Our cold-chain engineers return a risk assessment and fixed lane quote within 24 hours.</p>
+        </div>
+        <form class="rounded-xl bg-white p-6 text-slate-800 shadow-lg lg:col-span-7" action="#quote" method="post">
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label for="ns-org" class="block text-xs font-bold uppercase text-steel">Company</label>
+              <input id="ns-org" name="org" type="text" placeholder="Helvetia Biologics" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-cobalt focus:outline-none focus:ring-2 focus:ring-cobalt/30" />
+            </div>
+            <div>
+              <label for="ns-email" class="block text-xs font-bold uppercase text-steel">Work Email</label>
+              <input id="ns-email" name="email" type="email" placeholder="supply@company.example" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-cobalt focus:outline-none focus:ring-2 focus:ring-cobalt/30" />
+            </div>
+            <div>
+              <label for="ns-origin" class="block text-xs font-bold uppercase text-steel">Origin → Destination</label>
+              <input id="ns-origin" name="lane" type="text" placeholder="BOS to BSL" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-cobalt focus:outline-none focus:ring-2 focus:ring-cobalt/30" />
+            </div>
+            <div>
+              <label for="ns-temp" class="block text-xs font-bold uppercase text-steel">Thermal Band</label>
+              <select id="ns-temp" name="temp" class="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus:border-cobalt focus:outline-none focus:ring-2 focus:ring-cobalt/30">
+                <option>2°C to 8°C (Refrigerated)</option>
+                <option>-20°C (Frozen)</option>
+                <option>-70°C (Ultra-Low Cryo)</option>
+                <option>15°C to 25°C (CRT)</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit" class="mt-5 w-full rounded-md bg-cobalt px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-800">Submit lane specification</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-slate-200 bg-white text-sm text-steel">
+    <div class="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:grid-cols-3 sm:px-6 lg:px-8">
+      <div>
+        <p class="font-bold text-deepsea">Northstar Cold-Chain Logistics</p>
+        <p class="mt-2">GDP-certified pharmaceutical air and ground forwarding across North America and Europe.</p>
+      </div>
+      <div>
+        <h4 class="font-semibold text-deepsea">Compliance</h4>
+        <ul class="mt-2 space-y-1.5">
+          <li><a href="#corridors" class="hover:text-cobalt">EU GDP Certificate</a></li>
+          <li><a href="#lanes" class="hover:text-cobalt">IATA CEIV Pharma</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4 class="font-semibold text-deepsea">Operations Desk</h4>
+        <p class="mt-2">dispatch@northstarcold.example</p>
+        <p class="mt-1 text-xs text-slate-500">© 2026 Northstar Cold-Chain LLC</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

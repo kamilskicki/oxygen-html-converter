@@ -1,0 +1,38 @@
+{
+ "07": {
+  "url": "https://oxytest.lab/zz-converter-test-bench-agent-cb-07/",
+  "post_id": 1308,
+  "minutes": 2.5,
+  "notes": "Shared tooling (work-cb/transform.cjs) built 07:11-07:14Z before page 07, plus a ~4.9 min re-conversion pass for all six pages at the end (not counted per page). Text-block geometry/typography matches reference at 1440/1100/900/600/390 (0 mismatches in automated check). Known: <button> elements become Oxygen TextLink elements rendered as <button> (no href warning); form fields are plain HTML input/select/textarea elements, not an Oxygen Form element (not wired to submissions); hover/focus states not visually verified; small raw custom_css remains where Oxygen has no native control (e.g. backdrop-filter, font-optical-sizing, background:none, font-variation-settings)."
+ },
+ "08": {
+  "url": "https://oxytest.lab/zz-converter-test-bench-agent-cb-08/",
+  "post_id": 1327,
+  "minutes": 1.5,
+  "notes": "Shared tooling (work-cb/transform.cjs) built 07:11-07:14Z before page 07, plus a ~4.9 min re-conversion pass for all six pages at the end (not counted per page). Text-block geometry/typography matches reference at 1440/1100/900/600/390 (0 mismatches in automated check). Known: <button> elements become Oxygen TextLink elements rendered as <button> (no href warning); form fields are plain HTML input/select/textarea elements, not an Oxygen Form element (not wired to submissions); hover/focus states not visually verified; small raw custom_css remains where Oxygen has no native control (e.g. backdrop-filter, font-optical-sizing, background:none, font-variation-settings)."
+ },
+ "09": {
+  "url": "https://oxytest.lab/zz-converter-test-bench-agent-cb-09/",
+  "post_id": 1349,
+  "minutes": 4.2,
+  "notes": "Shared tooling (work-cb/transform.cjs) built 07:11-07:14Z before page 07, plus a ~4.9 min re-conversion pass for all six pages at the end (not counted per page). Text-block geometry/typography matches reference at 1440/1100/900/600/390 (0 mismatches in automated check). Known: <button> elements become Oxygen TextLink elements rendered as <button> (no href warning); form fields are plain HTML input/select/textarea elements, not an Oxygen Form element (not wired to submissions); hover/focus states not visually verified; small raw custom_css remains where Oxygen has no native control (e.g. backdrop-filter, font-optical-sizing, background:none, font-variation-settings). Newsreader forced to opsz 16 via font-variation-settings because Oxygen serves the variable font while the reference uses static instances; html font-size 18px converted to px (rem*18) since root font-size cannot be set per page."
+ },
+ "10": {
+  "url": "https://oxytest.lab/zz-converter-test-bench-agent-cb-10/",
+  "post_id": 1383,
+  "minutes": 0.5,
+  "notes": "Shared tooling (work-cb/transform.cjs) built 07:11-07:14Z before page 07, plus a ~4.9 min re-conversion pass for all six pages at the end (not counted per page). Text-block geometry/typography matches reference at 1440/1100/900/600/390 (0 mismatches in automated check). Known: <button> elements become Oxygen TextLink elements rendered as <button> (no href warning); form fields are plain HTML input/select/textarea elements, not an Oxygen Form element (not wired to submissions); hover/focus states not visually verified; small raw custom_css remains where Oxygen has no native control (e.g. backdrop-filter, font-optical-sizing, background:none, font-variation-settings)."
+ },
+ "11": {
+  "url": "https://oxytest.lab/zz-converter-test-bench-agent-cb-11/",
+  "post_id": 1387,
+  "minutes": 0.5,
+  "notes": "Shared tooling (work-cb/transform.cjs) built 07:11-07:14Z before page 07, plus a ~4.9 min re-conversion pass for all six pages at the end (not counted per page). Text-block geometry/typography matches reference at 1440/1100/900/600/390 (0 mismatches in automated check). Known: <button> elements become Oxygen TextLink elements rendered as <button> (no href warning); form fields are plain HTML input/select/textarea elements, not an Oxygen Form element (not wired to submissions); hover/focus states not visually verified; small raw custom_css remains where Oxygen has no native control (e.g. backdrop-filter, font-optical-sizing, background:none, font-variation-settings)."
+ },
+ "12": {
+  "url": "https://oxytest.lab/zz-converter-test-bench-agent-cb-12/",
+  "post_id": 1391,
+  "minutes": 0.6,
+  "notes": "Shared tooling (work-cb/transform.cjs) built 07:11-07:14Z before page 07, plus a ~4.9 min re-conversion pass for all six pages at the end (not counted per page). Text-block geometry/typography matches reference at 1440/1100/900/600/390 (0 mismatches in automated check). Known: <button> elements become Oxygen TextLink elements rendered as <button> (no href warning); form fields are plain HTML input/select/textarea elements, not an Oxygen Form element (not wired to submissions); hover/focus states not visually verified; small raw custom_css remains where Oxygen has no native control (e.g. backdrop-filter, font-optical-sizing, background:none, font-variation-settings)."
+ }
+}

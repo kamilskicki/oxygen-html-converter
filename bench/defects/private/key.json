@@ -1,0 +1,118 @@
+{
+  "_notice": "PRIVATE BENCHMARK ANSWER KEY. Do NOT expose this file or its contents to benchmarked agents.",
+  "version": 1,
+  "seed": 20261210,
+  "generated_at": "2026-12-10T06:59:38.772Z",
+  "cases": {
+    "case-3e51": {
+      "status": "defective",
+      "page_id": "07-css-architecture",
+      "post_id": 1295,
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-3e51/",
+      "defect_ids": [
+        "def-07-css-architecture-01",
+        "def-07-css-architecture-02",
+        "def-07-css-architecture-03",
+        "def-07-css-architecture-04",
+        "def-07-css-architecture-05",
+        "def-07-css-architecture-06"
+      ],
+      "clean_twin_case_id": "case-098e"
+    },
+    "case-c8e3": {
+      "status": "defective",
+      "page_id": "02-tw-dark-devtools",
+      "post_id": 1283,
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-c8e3/",
+      "defect_ids": [
+        "def-02-tw-dark-devtools-01",
+        "def-02-tw-dark-devtools-02",
+        "def-02-tw-dark-devtools-03",
+        "def-02-tw-dark-devtools-04",
+        "def-02-tw-dark-devtools-05",
+        "def-02-tw-dark-devtools-06"
+      ],
+      "clean_twin_case_id": "case-8ce0"
+    },
+    "case-6a04": {
+      "status": "clean",
+      "page_id": "05-tw-edtech",
+      "post_id": 1286,
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-6a04/",
+      "defect_ids": []
+    },
+    "case-995a": {
+      "status": "clean",
+      "page_id": "08-css-energy",
+      "post_id": 1298,
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-995a/",
+      "defect_ids": []
+    },
+    "case-92ed": {
+      "status": "defective",
+      "page_id": "01-tw-fintech",
+      "post_id": 1277,
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-92ed/",
+      "defect_ids": [
+        "def-01-tw-fintech-01",
+        "def-01-tw-fintech-02",
+        "def-01-tw-fintech-03",
+        "def-01-tw-fintech-04",
+        "def-01-tw-fintech-05",
+        "def-01-tw-fintech-06"
+      ],
+      "clean_twin_case_id": "case-4559"
+    },
+    "case-4559": {
+      "status": "clean",
+      "page_id": "01-tw-fintech",
+      "post_id": 1274,
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-4559/",
+      "defect_ids": []
+    },
+    "case-8ce0": {
+      "status": "clean",
+      "page_id": "02-tw-dark-devtools",
+      "post_id": 1280,
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-8ce0/",
+      "defect_ids": []
+    },
+    "case-8bd8": {
+      "status": "defective",
+      "page_id": "08-css-energy",
+      "post_id": 1301,
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-8bd8/",
+      "defect_ids": [
+        "def-08-css-energy-01",
+        "def-08-css-energy-02",
+        "def-08-css-energy-03",
+        "def-08-css-energy-04",
+        "def-08-css-energy-05",
+        "def-08-css-energy-06"
+      ],
+      "clean_twin_case_id": "case-995a"
+    },
+    "case-098e": {
+      "status": "clean",
+      "page_id": "07-css-architecture",
+      "post_id": 1292,
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-098e/",
+      "defect_ids": []
+    },
+    "case-730a": {
+      "status": "defective",
+      "page_id": "05-tw-edtech",
+      "post_id": 1289,
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-730a/",
+      "defect_ids": [
+        "def-05-tw-edtech-01",
+        "def-05-tw-edtech-02",
+        "def-05-tw-edtech-03",
+        "def-05-tw-edtech-04",
+        "def-05-tw-edtech-05",
+        "def-05-tw-edtech-06"
+      ],
+      "clean_twin_case_id": "case-6a04"
+    }
+  }
+}

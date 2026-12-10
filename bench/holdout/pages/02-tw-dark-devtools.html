@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kestrel Trace — Sub-Millisecond Distributed Telemetry</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            obsidian: '#090d16',
+            panel: '#111827',
+            cyanwire: '#22d3ee',
+            amberpulse: '#f59e0b'
+          },
+          fontFamily: {
+            sans: ['"Space Grotesk"', 'system-ui', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="bg-obsidian text-slate-100 font-sans antialiased">
+  <header class="sticky top-0 z-30 border-b border-slate-800 bg-obsidian/95 backdrop-blur">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
+      <a href="#hero" class="flex items-center gap-2.5 font-bold text-white focus:outline-none focus:ring-2 focus:ring-cyanwire rounded">
+        <img alt="Kestrel logo" width="28" height="28" class="h-7 w-7" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23111827' stroke='%2322d3ee' stroke-width='2'/%3E%3Cpath d='M7 18l5-8 4 5 5-7' fill='none' stroke='%2322d3ee' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+        <span class="text-lg tracking-tight">Kestrel Trace</span>
+      </a>
+      <nav aria-label="Main navigation" class="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300">
+        <a href="#features" class="hover:text-cyanwire focus:text-cyanwire transition-colors">Engine</a>
+        <a href="#proof" class="hover:text-cyanwire focus:text-cyanwire transition-colors">Teams</a>
+        <a href="#plans" class="hover:text-cyanwire focus:text-cyanwire transition-colors">Pricing</a>
+        <a href="#faq" class="hover:text-cyanwire focus:text-cyanwire transition-colors">FAQ</a>
+      </nav>
+      <div class="flex items-center gap-3">
+        <a href="#plans" class="hidden sm:inline-flex rounded-lg bg-cyanwire px-4 py-2 text-sm font-bold text-obsidian hover:bg-cyan-300 focus:outline-none focus:ring-2 focus:ring-white transition-colors">Deploy collector</a>
+        <button type="button" aria-label="Toggle navigation" class="inline-flex md:hidden items-center justify-center rounded-lg border border-slate-700 bg-panel p-2 text-slate-200 hover:border-cyanwire focus:outline-none focus:ring-2 focus:ring-cyanwire">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="hero">
+    <section class="bg-gradient-to-b from-[#0d192b] via-obsidian to-obsidian border-b border-slate-800/80">
+      <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 md:py-24 lg:px-8">
+        <div class="grid gap-10 lg:grid-cols-12 lg:items-center">
+          <div class="lg:col-span-7">
+            <span class="inline-block rounded-full border border-cyanwire/40 bg-cyanwire/10 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-cyanwire">OpenTelemetry Native · Zero Sampling Tax</span>
+            <h1 class="mt-5 text-3xl font-bold tracking-tight text-white sm:text-5xl">
+              Trace every tail-latency spike across Rust and Go microservices.
+            </h1>
+            <p class="mt-5 max-w-xl text-base leading-relaxed text-slate-300 sm:text-lg">
+              Kestrel stores 100% of high-cardinality spans in columnar object storage so on-call engineers query p99.9 anomalies in under 400 milliseconds.
+            </p>
+            <div class="mt-8 flex flex-wrap gap-4">
+              <a href="#plans" class="rounded-lg bg-cyanwire px-5 py-3 text-sm font-bold text-obsidian shadow-lg shadow-cyan-500/20 hover:bg-cyan-300 focus:outline-none focus:ring-2 focus:ring-white">Launch sandbox cluster</a>
+              <a href="#features" class="rounded-lg border border-slate-700 bg-panel px-5 py-3 text-sm font-semibold text-slate-100 hover:border-slate-500 focus:outline-none focus:ring-2 focus:ring-cyanwire">Read storage whitepaper</a>
+            </div>
+          </div>
+
+          <div class="lg:col-span-5">
+            <div class="rounded-2xl border border-slate-800 bg-panel p-5 shadow-2xl">
+              <div class="flex items-center justify-between border-b border-slate-800 pb-3 text-xs text-slate-400">
+                <span>trace_id: 9f41b2c8e019</span>
+                <span class="rounded bg-amberpulse/20 px-2 py-0.5 font-semibold text-amberpulse">p99.9 · 184ms</span>
+              </div>
+              <div class="mt-4 space-y-3 text-xs">
+                <div>
+                  <div class="flex justify-between text-slate-300"><span>edge-gateway /checkout</span><span>184ms</span></div>
+                  <div class="mt-1 h-2 w-full rounded bg-slate-800"><div class="h-2 w-full rounded bg-cyanwire"></div></div>
+                </div>
+                <div>
+                  <div class="flex justify-between text-slate-300"><span>risk-scorer::evaluate_cart</span><span>42ms</span></div>
+                  <div class="mt-1 h-2 w-full rounded bg-slate-800"><div class="h-2 w-1/4 rounded bg-emerald-400"></div></div>
+                </div>
+                <div>
+                  <div class="flex justify-between text-slate-300"><span>pg-primary SELECT ledger_locks</span><span>119ms</span></div>
+                  <div class="mt-1 h-2 w-full rounded bg-slate-800"><div class="h-2 w-2/3 rounded bg-amberpulse"></div></div>
+                </div>
+                <div>
+                  <div class="flex justify-between text-slate-300"><span>stripe-proxy POST /intents</span><span>21ms</span></div>
+                  <div class="mt-1 h-2 w-full rounded bg-slate-800"><div class="h-2 w-1/6 rounded bg-sky-400"></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <h2 class="text-2xl font-bold text-white sm:text-3xl">Engineered for high-throughput production fleets</h2>
+      <div class="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <article class="rounded-xl border border-slate-800 bg-panel p-6">
+          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyanwire/10 text-cyanwire">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 12h16M12 4v16" stroke-linecap="round"/></svg>
+          </div>
+          <h3 class="text-base font-bold text-cyanwire">eBPF Zero-Code Probes</h3>
+          <p class="mt-2 text-sm text-slate-300">Attach kernel probes to gRPC, HTTP/2, and Postgres sockets without recompiling legacy binaries.</p>
+          <p class="mt-3 text-xs font-medium text-slate-400">Linux 5.8+ · ARM64 &amp; x86_64</p>
+        </article>
+        <article class="rounded-xl border border-slate-800 bg-panel p-6">
+          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyanwire/10 text-cyanwire">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16"/></svg>
+          </div>
+          <h3 class="text-base font-bold text-cyanwire">Columnar Parquet Tiers</h3>
+          <p class="mt-2 text-sm text-slate-300">Keep 90 days of un-sampled spans in your own S3 or GCS bucket at a fraction of legacy APM ingest fees.</p>
+          <p class="mt-3 text-xs font-medium text-slate-400">Zstd compressed · Iceberg catalog</p>
+        </article>
+        <article class="rounded-xl border border-slate-800 bg-panel p-6">
+          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyanwire/10 text-cyanwire">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 18l5-6 4 3 7-9" stroke-linecap="round"/></svg>
+          </div>
+          <h3 class="text-base font-bold text-cyanwire">Continuous CPU Flamegraphs</h3>
+          <p class="mt-2 text-sm text-slate-300">Correlate every slow span directly with sampled stack frames at under 0.6% CPU overhead.</p>
+          <p class="mt-3 text-xs font-medium text-slate-400">DWARF symbols · Go &amp; Rust</p>
+        </article>
+        <article class="rounded-xl border border-slate-800 bg-panel p-6">
+          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyanwire/10 text-cyanwire">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4" stroke-linecap="round"/></svg>
+          </div>
+          <h3 class="text-base font-bold text-cyanwire">SQL + TraceQL Explorer</h3>
+          <p class="mt-2 text-sm text-slate-300">Filter billions of spans by customer tenant, git SHA, or build flag without pre-defining index cardinality limits.</p>
+          <p class="mt-3 text-xs font-medium text-slate-400">Sub-400ms p95 scan</p>
+        </article>
+        <article class="rounded-xl border border-slate-800 bg-panel p-6">
+          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyanwire/10 text-cyanwire">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l8 4v6c0 4.5-3.2 7.5-8 9-4.8-1.5-8-4.5-8-9V7l8-4z"/></svg>
+          </div>
+          <h3 class="text-base font-bold text-cyanwire">Deploy Regression Gates</h3>
+          <p class="mt-2 text-sm text-slate-300">Block canary rollouts automatically whenever downstream lock wait time crosses your SLO error budget.</p>
+          <p class="mt-3 text-xs font-medium text-slate-400">GitHub Actions &amp; ArgoCD</p>
+        </article>
+        <article class="rounded-xl border border-slate-800 bg-panel p-6">
+          <div class="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-cyanwire/10 text-cyanwire">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>
+          </div>
+          <h3 class="text-base font-bold text-cyanwire">Deterministic PII Scrubbing</h3>
+          <p class="mt-2 text-sm text-slate-300">Redact bearer tokens, card numbers, and session cookies at the collector edge before bytes leave your VPC.</p>
+          <p class="mt-3 text-xs font-medium text-slate-400">Regex + Luhn verified</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="proof" class="border-y border-slate-800 bg-[#0c1322] py-16">
+      <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <h2 class="text-2xl font-bold text-white sm:text-3xl">Trusted by infrastructure teams running 24/7 systems</h2>
+        <div class="mt-8 grid gap-6 md:grid-cols-3">
+          <blockquote class="rounded-xl border border-slate-800 bg-panel p-6">
+            <p class="text-sm leading-relaxed text-slate-200">“We cut our observability bill by 61% and caught a Postgres connection-pool deadlock in ten minutes on day one.”</p>
+            <footer class="mt-4 text-xs text-slate-400">
+              <strong class="block text-sm text-white">Nadia Kowalski</strong>
+              Principal SRE, Clearpath Payments
+            </footer>
+          </blockquote>
+          <blockquote class="rounded-xl border border-slate-800 bg-panel p-6">
+            <p class="text-sm leading-relaxed text-slate-200">“Querying un-sampled traces by exact tenant ID eliminated the guesswork during our peak Friday checkout surge.”</p>
+            <footer class="mt-4 text-xs text-slate-400">
+              <strong class="block text-sm text-white">Devon Okafor</strong>
+              VP Platform Engineering, Cartgrid
+            </footer>
+          </blockquote>
+          <blockquote class="rounded-xl border border-slate-800 bg-panel p-6">
+            <p class="text-sm leading-relaxed text-slate-200">“BYOC object storage meant security approved Kestrel in one afternoon instead of six months of vendor review.”</p>
+            <footer class="mt-4 text-xs text-slate-400">
+              <strong class="block text-sm text-white">Hanna Lindholm</strong>
+              Staff Infrastructure Lead, Nordcloud Rail
+            </footer>
+          </blockquote>
+        </div>
+      </div>
+    </section>
+
+    <section id="plans" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <h2 class="text-center text-2xl font-bold text-white sm:text-3xl">Predictable ingest pricing</h2>
+      <div class="mt-10 grid gap-6 lg:grid-cols-3">
+        <div class="rounded-2xl border border-slate-800 bg-panel p-7">
+          <h3 class="text-lg font-bold text-white">Core Team</h3>
+          <p class="mt-4 text-3xl font-bold text-white">$490<span class="text-sm font-normal text-slate-400">/mo</span></p>
+          <p class="mt-2 text-sm text-slate-400">Includes 2 TB monthly span ingest and 30-day hot retention.</p>
+          <a href="#faq" class="mt-6 block rounded-lg border border-slate-700 py-2.5 text-center text-sm font-semibold text-white hover:border-cyanwire">Start Core Team</a>
+        </div>
+        <div class="rounded-2xl border-2 border-cyanwire bg-[#102235] p-7 shadow-xl shadow-cyan-500/10">
+          <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Scale Fleet</h3>
+            <span class="rounded-full bg-cyanwire px-2.5 py-0.5 text-xs font-bold text-obsidian">Recommended</span>
+          </div>
+          <p class="mt-4 text-3xl font-bold text-white">$1,850<span class="text-sm font-normal text-slate-300">/mo</span></p>
+          <p class="mt-2 text-sm text-slate-200">Includes 12 TB monthly ingest, eBPF profiling, and S3/GCS BYOC retention.</p>
+          <a href="#faq" class="mt-6 block rounded-lg bg-cyanwire py-2.5 text-center text-sm font-bold text-obsidian hover:bg-cyan-300">Deploy Scale Fleet</a>
+        </div>
+        <div class="rounded-2xl border border-slate-800 bg-panel p-7">
+          <h3 class="text-lg font-bold text-white">Dedicated VPC</h3>
+          <p class="mt-4 text-3xl font-bold text-white">$4,900<span class="text-sm font-normal text-slate-400">/mo</span></p>
+          <p class="mt-2 text-sm text-slate-400">Unlimited seats, PrivateLink peering, custom retention, and 24/7 Slack channel.</p>
+          <a href="#faq" class="mt-6 block rounded-lg border border-slate-700 py-2.5 text-center text-sm font-semibold text-white hover:border-cyanwire">Talk to solutions</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="mx-auto max-w-4xl px-4 pb-20 sm:px-6 lg:px-8">
+      <h2 class="text-2xl font-bold text-white">Technical FAQ</h2>
+      <div class="mt-6 space-y-3">
+        <details class="rounded-xl border border-slate-800 bg-panel p-5" open>
+          <summary class="cursor-pointer font-semibold text-white">Does Kestrel require a proprietary SDK?</summary>
+          <p class="mt-3 text-sm leading-relaxed text-slate-300">No. Point any standard OTLP/gRPC or OTLP/HTTP exporter at the Kestrel collector endpoint and spans appear immediately.</p>
+        </details>
+        <details class="rounded-xl border border-slate-800 bg-panel p-5">
+          <summary class="cursor-pointer font-semibold text-white">Can spans stay entirely inside our AWS or GCP account?</summary>
+          <p class="mt-3 text-sm leading-relaxed text-slate-300">Yes. On Scale Fleet and Dedicated VPC plans, both the ingest collector and Parquet bucket remain inside your cloud account.</p>
+        </details>
+        <details class="rounded-xl border border-slate-800 bg-panel p-5">
+          <summary class="cursor-pointer font-semibold text-white">How are high-cardinality attributes billed?</summary>
+          <p class="mt-3 text-sm leading-relaxed text-slate-300">They are not billed separately. Attach user IDs, order hashes, and feature flags freely with zero custom-metric surcharges.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-slate-800 bg-[#060911]">
+    <div class="mx-auto grid max-w-6xl gap-8 px-4 py-12 sm:grid-cols-2 lg:grid-cols-4 sm:px-6 lg:px-8 text-sm">
+      <div>
+        <p class="font-bold text-white">Kestrel Trace</p>
+        <p class="mt-2 text-slate-400">High-cardinality distributed tracing built in Seattle and Zurich.</p>
+      </div>
+      <div>
+        <h4 class="font-semibold text-slate-200">Product</h4>
+        <ul class="mt-2 space-y-1.5 text-slate-400">
+          <li><a href="#features" class="hover:text-cyanwire">OTLP Collector</a></li>
+          <li><a href="#features" class="hover:text-cyanwire">eBPF Profiler</a></li>
+          <li><a href="#plans" class="hover:text-cyanwire">Pricing</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4 class="font-semibold text-slate-200">Security</h4>
+        <ul class="mt-2 space-y-1.5 text-slate-400">
+          <li><a href="#faq" class="hover:text-cyanwire">BYOC Architecture</a></li>
+          <li><a href="#faq" class="hover:text-cyanwire">PII Redaction</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4 class="font-semibold text-slate-200">Status</h4>
+        <p class="mt-2 text-emerald-400">All ingest regions operational</p>
+        <p class="mt-1 text-xs text-slate-500">© 2026 Kestrel Systems Inc.</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

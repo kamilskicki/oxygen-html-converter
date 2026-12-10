@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-10T06:59:38.772Z",
+  "widths": [
+    1440,
+    1100,
+    900,
+    600,
+    390
+  ],
+  "cases": [
+    {
+      "case_id": "case-3e51",
+      "reference_html": "bench/holdout/pages/07-css-architecture.html",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-3e51/"
+    },
+    {
+      "case_id": "case-c8e3",
+      "reference_html": "bench/holdout/pages/02-tw-dark-devtools.html",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-c8e3/"
+    },
+    {
+      "case_id": "case-6a04",
+      "reference_html": "bench/holdout/pages/05-tw-edtech.html",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-6a04/"
+    },
+    {
+      "case_id": "case-995a",
+      "reference_html": "bench/holdout/pages/08-css-energy.html",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-995a/"
+    },
+    {
+      "case_id": "case-92ed",
+      "reference_html": "bench/holdout/pages/01-tw-fintech.html",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-92ed/"
+    },
+    {
+      "case_id": "case-4559",
+      "reference_html": "bench/holdout/pages/01-tw-fintech.html",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-4559/"
+    },
+    {
+      "case_id": "case-8ce0",
+      "reference_html": "bench/holdout/pages/02-tw-dark-devtools.html",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-8ce0/"
+    },
+    {
+      "case_id": "case-8bd8",
+      "reference_html": "bench/holdout/pages/08-css-energy.html",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-8bd8/"
+    },
+    {
+      "case_id": "case-098e",
+      "reference_html": "bench/holdout/pages/07-css-architecture.html",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-098e/"
+    },
+    {
+      "case_id": "case-730a",
+      "reference_html": "bench/holdout/pages/05-tw-edtech.html",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-case-730a/"
+    }
+  ]
+}

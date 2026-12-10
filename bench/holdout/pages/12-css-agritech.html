@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TerraPulse Agronomy — Subsurface Moisture &amp; Irrigation Advisory</title>
+  <style>
+    :root {
+      --tp-bg: #f6f4ef;
+      --tp-white: #ffffff;
+      --tp-moss: #23422b;
+      --tp-moss-dark: #162b1b;
+      --tp-clay: #b8532a;
+      --tp-ink: #1f261f;
+      --tp-muted: #566357;
+      --tp-border: #d8ddd2;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--tp-bg);
+      color: var(--tp-ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.58;
+    }
+    a { color: inherit; text-decoration: none; }
+    .tp-wrap { max-width: 1140px; margin: 0 auto; padding: 0 22px; }
+    .tp-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.95);
+      border-bottom: 1px solid var(--tp-border);
+    }
+    .tp-header__row { display: flex; align-items: center; justify-content: space-between; padding: 15px 0; gap: 16px; }
+    .tp-brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 800; font-size: 1.1rem; color: var(--tp-moss); }
+    .tp-nav { display: flex; gap: 24px; font-size: 0.9rem; font-weight: 600; color: var(--tp-muted); }
+    .tp-nav a:hover, .tp-nav a:focus-visible { color: var(--tp-moss); }
+    .tp-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .tp-btn--moss { background: var(--tp-moss); color: #ffffff; }
+    .tp-btn--moss:hover { background: var(--tp-moss-dark); }
+    .tp-btn--clay { background: var(--tp-clay); color: #ffffff; }
+    .tp-btn--clay:hover { background: #98421f; }
+    .tp-btn--outline { border-color: var(--tp-moss); color: var(--tp-moss); }
+    .tp-btn--outline:hover { background: #eaf0ea; }
+    .tp-menu {
+      display: none;
+      width: 40px;
+      height: 40px;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--tp-border);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--tp-moss);
+    }
+    .tp-hero {
+      background: linear-gradient(130deg, #162b1b 0%, #23422b 58%, #475f35 100%);
+      color: #f8faf6;
+      padding: clamp(54px, 7vw, 96px) 0;
+    }
+    .tp-hero__grid { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 38px; align-items: center; }
+    .tp-tag {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(184, 83, 42, 0.28);
+      border: 1px solid rgba(244, 173, 138, 0.45);
+      color: #fbd4c2;
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .tp-hero__h1 { font-size: clamp(2rem, 4.1vw, 3.15rem); line-height: 1.12; margin: 14px 0 0; font-weight: 800; }
+    .tp-hero__p { margin: 16px 0 0; color: #dbe6da; max-width: 540px; font-size: 1rem; }
+    .tp-hero__cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+    .tp-probe {
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 14px;
+      padding: 24px;
+    }
+    .tp-probe dl { margin: 14px 0 0; display: grid; gap: 12px; }
+    .tp-probe__row { display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.14); padding-bottom: 9px; font-size: 0.9rem; }
+    .tp-sec { padding: clamp(46px, 5.5vw, 74px) 0; }
+    .tp-sec--white { background: var(--tp-white); border-top: 1px solid var(--tp-border); border-bottom: 1px solid var(--tp-border); }
+    .tp-h2 { font-size: clamp(1.55rem, 2.8vw, 2.15rem); margin: 0; color: var(--tp-moss); }
+    .tp-sub { margin: 8px 0 0; color: var(--tp-muted); max-width: 600px; }
+    .tp-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 28px; }
+    .tp-card { background: var(--tp-white); border: 1px solid var(--tp-border); border-radius: 12px; padding: 22px; }
+    .tp-card h3 { margin: 0 0 8px; font-size: 1.04rem; color: var(--tp-moss); }
+    .tp-card p { margin: 0; font-size: 0.9rem; color: var(--tp-muted); }
+    .tp-plan { background: var(--tp-bg); border: 1px solid var(--tp-border); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; }
+    .tp-plan--best { background: var(--tp-moss); color: #ffffff; border: 2px solid var(--tp-clay); box-shadow: 0 12px 28px rgba(22, 43, 27, 0.22); }
+    .tp-plan__price { font-size: 1.95rem; font-weight: 800; margin: 14px 0 8px; }
+    .tp-plan ul { margin: 14px 0 22px; padding-left: 18px; font-size: 0.88rem; display: grid; gap: 6px; }
+    .tp-quotes { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 26px; }
+    .tp-quote { margin: 0; padding: 22px; border-radius: 12px; background: var(--tp-white); border: 1px solid var(--tp-border); font-size: 0.92rem; }
+    .tp-quote footer { margin-top: 12px; font-size: 0.82rem; font-weight: 700; color: var(--tp-clay); }
+    .tp-contact { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 36px; align-items: start; }
+    .tp-form { background: var(--tp-bg); border: 1px solid var(--tp-border); border-radius: 12px; padding: 24px; display: grid; gap: 14px; }
+    .tp-form__row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .tp-form label { display: block; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; color: var(--tp-muted); margin-bottom: 5px; }
+    .tp-form input, .tp-form select { width: 100%; padding: 9px 12px; border: 1px solid #c5cdc0; border-radius: 7px; font: inherit; font-size: 0.9rem; background: #ffffff; }
+    .tp-footer { background: var(--tp-moss-dark); color: #cad6ca; padding: 40px 0 22px; font-size: 0.86rem; }
+    .tp-footer__grid { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 26px; padding-bottom: 24px; border-bottom: 1px solid rgba(255,255,255,0.14); }
+    .tp-footer h4 { margin: 0 0 10px; color: #ffffff; font-size: 0.84rem; }
+    .tp-footer ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+    @media (max-width: 1024px) {
+      .tp-hero__grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 992px) {
+      .tp-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .tp-contact { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .tp-nav, .tp-header__cta { display: none; }
+      .tp-menu { display: inline-flex; }
+      .tp-grid-3, .tp-quotes, .tp-form__row, .tp-footer__grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="tp-header">
+    <div class="tp-wrap tp-header__row">
+      <a href="#top" class="tp-brand">
+        <img alt="TerraPulse leaf emblem" width="28" height="28" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%2323422b'/%3E%3Cpath d='M8 20c2-8 7-12 12-12-1 6-5 11-12 12z' fill='%23d97745'/%3E%3C/svg%3E" />
+        <span>TerraPulse Agronomy</span>
+      </a>
+      <nav aria-label="Main" class="tp-nav">
+        <a href="#sensors">Telemetry</a>
+        <a href="#packages">Acreage Plans</a>
+        <a href="#growers">Grower Notes</a>
+        <a href="#demo">Field Trial</a>
+      </nav>
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <a href="#demo" class="tp-btn tp-btn--moss tp-header__cta">Book ranch walk</a>
+        <button type="button" aria-label="Open menu" class="tp-menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="tp-hero">
+      <div class="tp-wrap tp-hero__grid">
+        <div>
+          <span class="tp-tag">Central Valley · Columbia Basin · LoRaWAN Probes</span>
+          <h1 class="tp-hero__h1">Cut orchard pumping water by 22% without stressing root zones.</h1>
+          <p class="tp-hero__p">
+            TerraPulse combines 48-inch multi-depth capacitance probes, Sentinel-2 evapotranspiration maps, and automated pump valve schedules built for almonds, vineyards, and row crops.
+          </p>
+          <div class="tp-hero__cta">
+            <a href="#demo" class="tp-btn tp-btn--clay">Schedule block assessment</a>
+            <a href="#packages" class="tp-btn" style="border: 1px solid rgba(255,255,255,0.35); color: #ffffff;">Compare acreage plans</a>
+          </div>
+        </div>
+        <aside class="tp-probe">
+          <strong style="font-size: 0.88rem; color: #fbd4c2;">Block 14 · Almond Root Profile</strong>
+          <dl>
+            <div class="tp-probe__row"><dt>12 in Active Root Zone</dt><dd style="margin: 0; font-weight: 700;">31.4% VWC</dd></div>
+            <div class="tp-probe__row"><dt>24 in Refill Band</dt><dd style="margin: 0; font-weight: 700;">28.8% VWC</dd></div>
+            <div class="tp-probe__row"><dt>36 in Deep Percolation</dt><dd style="margin: 0; font-weight: 700;">Stable · Zero Leach</dd></div>
+            <div class="tp-probe__row"><dt>Next Pump Window</dt><dd style="margin: 0; font-weight: 700; color: #a7f3d0;">Thu 11:00 PM (Off-Peak)</dd></div>
+          </dl>
+        </aside>
+      </div>
+    </section>
+
+    <section id="sensors" class="tp-sec">
+      <div class="tp-wrap">
+        <h2 class="tp-h2">Built for dusty ranch roads and off-grid blocks</h2>
+        <p class="tp-sub">Solar-powered hardware installed in 20 minutes per block with zero recurring cellular SIM headaches.</p>
+        <div class="tp-grid-3">
+          <article class="tp-card">
+            <h3>6-Depth Soil Probes</h3>
+            <p>Measure volumetric moisture, soil temperature, and bulk salinity every 8 inches down to 48 inches.</p>
+          </article>
+          <article class="tp-card">
+            <h3>Off-Peak Pump Timing</h3>
+            <p>Shift irrigation sets into low-tariff utility windows automatically while meeting weekly crop ET targets.</p>
+          </article>
+          <article class="tp-card">
+            <h3>Pressure-Switch Alerts</h3>
+            <p>Catch mainline breaks, clogged drip filters, and dry pump runs in under five minutes via SMS alert.</p>
+          </article>
+          <article class="tp-card">
+            <h3>SGMA Water Accounting</h3>
+            <p>Generate groundwater sustainability basin compliance logs directly from calibrated flow-meter telemetry.</p>
+          </article>
+          <article class="tp-card">
+            <h3>Frost Inversion Alarms</h3>
+            <p>Track micro-elevation wet-bulb temperatures so wind machines fire only when bud tissue is actually at risk.</p>
+          </article>
+          <article class="tp-card">
+            <h3>Agronomist Shared Views</h3>
+            <p>Grant PCA advisors and irrigation foremen read-only or valve-scheduling roles per ranch block.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="deployment" class="tp-sec">
+      <div class="tp-wrap">
+        <h2 class="tp-h2">How ranch onboarding works</h2>
+        <p class="tp-sub">From soil-map walk-through to automated valve dispatch in under ten days.</p>
+        <div class="tp-grid-3">
+          <article class="tp-card">
+            <strong style="font-size: 0.76rem; color: var(--tp-clay); text-transform: uppercase;">Day 01</strong>
+            <h3 style="margin-top: 6px;">Soil Texture &amp; Zone Survey</h3>
+            <p>Our agronomist identifies representative sandy and clay pockets across each irrigation set so probes mirror real crop stress.</p>
+          </article>
+          <article class="tp-card">
+            <strong style="font-size: 0.76rem; color: var(--tp-clay); text-transform: uppercase;">Day 04</strong>
+            <h3 style="margin-top: 6px;">Auger Install &amp; Gateway Link</h3>
+            <p>Non-destructive slurry installation ensures tight soil-to-probe contact with solar LoRaWAN gateways mounted above canopy height.</p>
+          </article>
+          <article class="tp-card">
+            <strong style="font-size: 0.76rem; color: var(--tp-clay); text-transform: uppercase;">Day 07</strong>
+            <h3 style="margin-top: 6px;">Utility TOU Valve Scheduling</h3>
+            <p>Bind pressure switches and pump relays to off-peak electric tariffs while keeping active root zones inside target refill lines.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="packages" class="tp-sec tp-sec--white">
+      <div class="tp-wrap">
+        <h2 class="tp-h2">Per-block seasonal subscriptions</h2>
+        <p class="tp-sub">Hardware warranty, LoRaWAN gateway backhaul, and field calibration included.</p>
+        <div class="tp-grid-3">
+          <div class="tp-plan">
+            <h3 style="margin: 0; color: var(--tp-moss);">Family Orchard</h3>
+            <p class="tp-plan__price">$145<span style="font-size: 0.9rem; font-weight: 400; color: var(--tp-muted);">/block/mo</span></p>
+            <p style="margin: 0; font-size: 0.88rem; color: var(--tp-muted);">1 to 5 blocks · moisture probes &amp; weekly irrigation recommendations.</p>
+            <ul>
+              <li>48-inch probe + solar logger</li>
+              <li>Daily crop ET water balance</li>
+              <li>SMS frost &amp; pressure alerts</li>
+            </ul>
+            <a href="#demo" class="tp-btn tp-btn--outline">Start Family Plan</a>
+          </div>
+          <div class="tp-plan tp-plan--best">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <h3 style="margin: 0;">Commercial Ranch</h3>
+              <span style="background: var(--tp-clay); color: #ffffff; padding: 3px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 800;">MOST POPULAR</span>
+            </div>
+            <p class="tp-plan__price">$118<span style="font-size: 0.9rem; font-weight: 400; color: #c7d9c9;">/block/mo</span></p>
+            <p style="margin: 0; font-size: 0.88rem; color: #dbe6da;">6 to 25 blocks with automated pump and solenoid scheduling.</p>
+            <ul>
+              <li>Automated TOU pump control</li>
+              <li>Flow-meter &amp; SGMA ledger export</li>
+              <li>Dedicated regional field technician</li>
+            </ul>
+            <a href="#demo" class="tp-btn tp-btn--clay">Book Commercial Trial</a>
+          </div>
+          <div class="tp-plan">
+            <h3 style="margin: 0; color: var(--tp-moss);">Farming Cooperative</h3>
+            <p class="tp-plan__price">$92<span style="font-size: 0.9rem; font-weight: 400; color: var(--tp-muted);">/block/mo</span></p>
+            <p style="margin: 0; font-size: 0.88rem; color: var(--tp-muted);">25+ blocks across multi-ranch portfolios with ERP telemetry API.</p>
+            <ul>
+              <li>Private LoRaWAN tower deployment</li>
+              <li>Custom SCADA &amp; ERP integration</li>
+              <li>Seasonal agronomic yield audits</li>
+            </ul>
+            <a href="#demo" class="tp-btn tp-btn--outline">Contact Cooperative Team</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="growers" class="tp-sec">
+      <div class="tp-wrap">
+        <h2 class="tp-h2">Measured results in the field</h2>
+        <div class="tp-quotes">
+          <blockquote class="tp-quote">
+            <p>“We trimmed 190 acre-feet of pumping across 640 acres of pistachios and paid off the first year of TerraPulse solely from off-peak PG&amp;E electricity savings.”</p>
+            <footer>Carlos Mendoza · Ranch Manager, San Joaquin Valley Farms</footer>
+          </blockquote>
+          <blockquote class="tp-quote">
+            <p>“Seeing the 36-inch sensor stay flat told us immediately we had stopped pushing nitrogen fertilizer below the vineyard root zone.”</p>
+            <footer>Hannah Sorensen · Vineyard Director, Red Hills Estate</footer>
+          </blockquote>
+        </div>
+      </div>
+    </section>
+
+    <section id="demo" class="tp-sec tp-sec--white">
+      <div class="tp-wrap tp-contact">
+        <div>
+          <h2 class="tp-h2">Request an on-ranch signal check</h2>
+          <p class="tp-sub">Our field agronomist maps your blocks, checks LoRaWAN elevation coverage, and installs a 30-day pilot probe at no obligation.</p>
+        </div>
+        <form class="tp-form" action="#demo" method="post">
+          <div class="tp-form__row">
+            <div>
+              <label for="tp-name">Grower / Manager</label>
+              <input id="tp-name" name="name" type="text" placeholder="Mateo Alvarez" />
+            </div>
+            <div>
+              <label for="tp-county">County &amp; State</label>
+              <input id="tp-county" name="county" type="text" placeholder="Tulare County, CA" />
+            </div>
+          </div>
+          <div class="tp-form__row">
+            <div>
+              <label for="tp-crop">Primary Crop</label>
+              <select id="tp-crop" name="crop">
+                <option>Almonds / Pistachios</option>
+                <option>Wine Grapes</option>
+                <option>Citrus / Avocados</option>
+                <option>Row Crops</option>
+              </select>
+            </div>
+            <div>
+              <label for="tp-acres">Irrigated Acres</label>
+              <input id="tp-acres" name="acres" type="text" placeholder="450 acres" />
+            </div>
+          </div>
+          <button type="submit" class="tp-btn tp-btn--moss">Schedule field visit</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="tp-footer">
+    <div class="tp-wrap">
+      <div class="tp-footer__grid">
+        <div>
+          <h4>TerraPulse Agronomy</h4>
+          <p style="margin: 0;">Precision soil telemetry and irrigation scheduling based in Visalia, California.</p>
+        </div>
+        <div>
+          <h4>Solutions</h4>
+          <ul>
+            <li><a href="#sensors">Moisture Probes</a></li>
+            <li><a href="#packages">Acreage Plans</a></li>
+            <li><a href="#growers">Case Studies</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Field Support</h4>
+          <p style="margin: 0;">agronomy@terrapulse.example</p>
+          <p style="margin: 6px 0 0; font-size: 0.76rem; color: #95aa96;">© 2026 TerraPulse Agronomy Inc.</p>
+        </div>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

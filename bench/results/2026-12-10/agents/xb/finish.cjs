@@ -1,0 +1,15 @@
+const fs = require('node:fs');
+const [id, notes] = process.argv.slice(2);
+const dir = 'work-xb';
+const start = fs.readFileSync(`${dir}/${id}.start`,'utf8').trim();
+const end = new Date().toISOString().replace(/\.\d+Z$/,'Z');
+const minutes = Number(((Date.parse(end)-Date.parse(start))/60000).toFixed(2));
+const {url,post_id,success,status} = JSON.parse(fs.readFileSync(`${dir}/${id}.publish.json`));
+if (!success || status !== 'publish') throw Error(`Missing published page ${id}`);
+const resultFile = `${dir}/result.json`;
+const result = fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile)) : {};
+if (Object.hasOwn(result,id)) throw Error(`Timing already recorded for ${id}`);
+result[id] = {url,post_id,minutes,notes};
+fs.appendFileSync(`${dir}/timing.txt`,`${id} ${start} ${end}\n`);
+fs.writeFileSync(resultFile,JSON.stringify(result,null,2)+'\n');
+console.log(id, url, minutes);

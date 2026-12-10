@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cinder &amp; Coast Roasters — Wholesale Specialty Coffee Program</title>
+  <style>
+    :root {
+      --cc-cream: #f9f5ee;
+      --cc-white: #ffffff;
+      --cc-espresso: #231814;
+      --cc-roast: #3d2820;
+      --cc-sienna: #b44a24;
+      --cc-muted: #665850;
+      --cc-border: #e3d7c8;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--cc-cream);
+      color: var(--cc-espresso);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+    }
+    a { color: inherit; text-decoration: none; }
+    .cc-wrap { max-width: 1120px; margin: 0 auto; padding: 0 22px; }
+    .cc-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(249, 245, 238, 0.95);
+      border-bottom: 1px solid var(--cc-border);
+      backdrop-filter: blur(6px);
+    }
+    .cc-header__row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 15px 0;
+      gap: 16px;
+    }
+    .cc-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--cc-espresso);
+    }
+    .cc-nav { display: flex; gap: 24px; font-size: 0.9rem; font-weight: 600; color: var(--cc-muted); }
+    .cc-nav a:hover, .cc-nav a:focus-visible { color: var(--cc-sienna); }
+    .cc-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .cc-btn--sienna { background: var(--cc-sienna); color: #ffffff; }
+    .cc-btn--sienna:hover { background: #963a19; }
+    .cc-btn--dark { background: var(--cc-espresso); color: #ffffff; }
+    .cc-btn--dark:hover { background: var(--cc-roast); }
+    .cc-btn--line { border-color: var(--cc-espresso); color: var(--cc-espresso); }
+    .cc-btn--line:hover { background: #efe6da; }
+    .cc-menu {
+      display: none;
+      width: 40px;
+      height: 40px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      border: 1px solid var(--cc-border);
+      background: var(--cc-white);
+      color: var(--cc-espresso);
+    }
+    .cc-hero {
+      background: linear-gradient(135deg, #1d130f 0%, #3d2820 60%, #7d361c 100%);
+      color: #fdfaf5;
+      padding: clamp(54px, 7.5vw, 100px) 0;
+    }
+    .cc-hero__grid {
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 40px;
+      align-items: center;
+    }
+    .cc-eyebrow {
+      margin: 0 0 12px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: #f3b89b;
+    }
+    .cc-hero__h1 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: clamp(2.1rem, 4.3vw, 3.3rem);
+      line-height: 1.1;
+      margin: 0;
+    }
+    .cc-hero__p { margin: 18px 0 0; color: #e8ddd3; font-size: 1rem; max-width: 520px; }
+    .cc-hero__actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+    .cc-lot-card {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 14px;
+      padding: 24px;
+    }
+    .cc-lot-card h2 {
+      font-family: Georgia, serif;
+      font-size: 1.25rem;
+      margin: 0 0 14px;
+      color: #fde3d2;
+    }
+    .cc-lots { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; font-size: 0.9rem; }
+    .cc-lots li { display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.14); padding-bottom: 9px; }
+    .cc-sec { padding: clamp(48px, 6vw, 76px) 0; }
+    .cc-sec--white { background: var(--cc-white); border-top: 1px solid var(--cc-border); border-bottom: 1px solid var(--cc-border); }
+    .cc-h2 { font-family: Georgia, serif; font-size: clamp(1.6rem, 3vw, 2.3rem); margin: 0; color: var(--cc-espresso); }
+    .cc-sub { margin: 8px 0 0; color: var(--cc-muted); max-width: 600px; }
+    .cc-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin-top: 30px; }
+    .cc-card {
+      background: var(--cc-white);
+      border: 1px solid var(--cc-border);
+      border-radius: 12px;
+      padding: 24px;
+    }
+    .cc-card h3 { margin: 0 0 8px; font-size: 1.05rem; color: var(--cc-espresso); }
+    .cc-card p { margin: 0; font-size: 0.9rem; color: var(--cc-muted); }
+    .cc-plan {
+      background: var(--cc-cream);
+      border: 1px solid var(--cc-border);
+      border-radius: 14px;
+      padding: 26px;
+      display: flex;
+      flex-direction: column;
+    }
+    .cc-plan--hot {
+      background: var(--cc-espresso);
+      color: #fdfaf5;
+      border: 2px solid var(--cc-sienna);
+      box-shadow: 0 14px 30px rgba(35, 24, 20, 0.22);
+    }
+    .cc-plan__price { font-size: 2rem; font-weight: 800; margin: 14px 0 8px; }
+    .cc-plan ul { margin: 14px 0 24px; padding-left: 18px; font-size: 0.9rem; display: grid; gap: 6px; }
+    .cc-quotes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 28px; }
+    .cc-quote {
+      margin: 0;
+      padding: 22px;
+      border-radius: 12px;
+      background: var(--cc-white);
+      border: 1px solid var(--cc-border);
+      font-size: 0.9rem;
+    }
+    .cc-quote footer { margin-top: 14px; font-size: 0.8rem; font-weight: 700; color: var(--cc-sienna); }
+    .cc-faq { display: grid; gap: 12px; margin-top: 24px; max-width: 780px; }
+    .cc-faq details { background: var(--cc-cream); border: 1px solid var(--cc-border); border-radius: 10px; padding: 15px 18px; }
+    .cc-faq summary { font-weight: 700; cursor: pointer; }
+    .cc-faq p { margin: 10px 0 0; font-size: 0.9rem; color: var(--cc-muted); }
+    .cc-footer { background: var(--cc-espresso); color: #d8cbc2; padding: 44px 0 24px; font-size: 0.88rem; }
+    .cc-footer__grid { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 28px; padding-bottom: 26px; border-bottom: 1px solid rgba(255,255,255,0.14); }
+    .cc-footer h4 { margin: 0 0 10px; color: #ffffff; font-size: 0.86rem; }
+    .cc-footer ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+    @media (max-width: 1024px) {
+      .cc-hero__grid { grid-template-columns: 1fr; }
+      .cc-grid-3, .cc-quotes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .cc-nav, .cc-header__cta { display: none; }
+      .cc-menu { display: inline-flex; }
+      .cc-grid-3, .cc-quotes, .cc-footer__grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="cc-header">
+    <div class="cc-wrap cc-header__row">
+      <a href="#top" class="cc-brand">
+        <img alt="Cinder and Coast icon" width="28" height="28" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Ccircle cx='14' cy='14' r='13' fill='%23b44a24'/%3E%3Cpath d='M10 9c5 3 5 7 0 10M18 9c-5 3-5 7 0 10' fill='none' stroke='%23f9f5ee' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E" />
+        <span>Cinder &amp; Coast</span>
+      </a>
+      <nav aria-label="Main" class="cc-nav">
+        <a href="#program">Wholesale Program</a>
+        <a href="#tiers">Roast Tiers</a>
+        <a href="#cafes">Partner Cafes</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <a href="#tiers" class="cc-btn cc-btn--dark cc-header__cta">Order sample box</a>
+        <button type="button" aria-label="Open menu" class="cc-menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="cc-hero">
+      <div class="cc-wrap cc-hero__grid">
+        <div>
+          <p class="cc-eyebrow">Astoria, Oregon · Direct-Trade Roastery</p>
+          <h1 class="cc-hero__h1">Consistent espresso blends and seasonal single origins roasted to order.</h1>
+          <p class="cc-hero__p">
+            We supply independent cafes, bakeries, and boutique hotels across the Pacific Northwest with Monday-roast delivery, La Marzocco maintenance, and barista dial-in training.
+          </p>
+          <div class="cc-hero__actions">
+            <a href="#tiers" class="cc-btn cc-btn--sienna">Request cupping flight</a>
+            <a href="#program" class="cc-btn" style="border: 1px solid rgba(255,255,255,0.35); color: #ffffff;">See wholesale perks</a>
+          </div>
+        </div>
+        <aside class="cc-lot-card">
+          <h2>Current Fresh-Crop Lots</h2>
+          <ul class="cc-lots">
+            <li><span>Finca La Pradera · Huila</span><strong>Washed · Apricot</strong></li>
+            <li><span>Worka Sakaro · Gedeb</span><strong>Natural · Bergamot</strong></li>
+            <li><span>Breakwater Espresso</span><strong>Cocoa · Toasted Almond</strong></li>
+            <li><span>Low Tide Swiss Water Decaf</span><strong>Caramel · Fig</strong></li>
+          </ul>
+        </aside>
+      </div>
+    </section>
+
+    <section id="program" class="cc-sec">
+      <div class="cc-wrap">
+        <h2 class="cc-h2">More than sacks of roasted beans</h2>
+        <p class="cc-sub">Every wholesale partner gets reliable roast curves, preventive machine service, and staff onboarding.</p>
+        <div class="cc-grid-3">
+          <article class="cc-card">
+            <h3>Color-Tracked Profiles</h3>
+            <p>Every batch on our 30kg Loring is Agtron-verified so your morning espresso recipe stays locked in across seasons.</p>
+          </article>
+          <article class="cc-card">
+            <h3>On-Site Tech Support</h3>
+            <p>Preventive gasket swaps, water filtration checks, and loaner grinders keep busy weekend brunch bars pouring.</p>
+          </article>
+          <article class="cc-card">
+            <h3>Barista Calibration Labs</h3>
+            <p>Complimentary quarterly cupping and milk-texturing workshops in our Astoria lab or directly behind your counter.</p>
+          </article>
+          <article class="cc-card">
+            <h3>Zero-Waste Return Bins</h3>
+            <p>Local courier accounts receive reusable food-grade 10lb totes, eliminating hundreds of foil bags each quarter.</p>
+          </article>
+          <article class="cc-card">
+            <h3>Transparent Farm Gate</h3>
+            <p>Annual harvest reports publish exact FOB prices paid to partner mills in Colombia, Ethiopia, and Guatemala.</p>
+          </article>
+          <article class="cc-card">
+            <h3>Next-Day Regional Freight</h3>
+            <p>Orders placed by Sunday midnight roast Monday morning and arrive across Oregon and Washington by Tuesday noon.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="onboarding" class="cc-sec">
+      <div class="cc-wrap">
+        <h2 class="cc-h2">From tasting flight to opening morning</h2>
+        <p class="cc-sub">Our wholesale onboarding takes two weeks from first sample box to calibrated espresso bar.</p>
+        <div class="cc-grid-3">
+          <article class="cc-card">
+            <strong style="font-size: 0.78rem; color: var(--cc-sienna); text-transform: uppercase;">Week 01 · Cupping</strong>
+            <h3 style="margin-top: 6px;">Blend &amp; Menu Matching</h3>
+            <p>Taste three espresso roasts alongside your house milk and dairy alternatives to pick a clean flavor balance.</p>
+            <ul style="margin: 12px 0 0; padding-left: 18px; font-size: 0.84rem; color: var(--cc-muted);">
+              <li>Complimentary 750g flight</li>
+              <li>Recipe cards &amp; extraction targets</li>
+            </ul>
+          </article>
+          <article class="cc-card">
+            <strong style="font-size: 0.78rem; color: var(--cc-sienna); text-transform: uppercase;">Week 02 · Bar Audit</strong>
+            <h3 style="margin-top: 6px;">Water &amp; Equipment Calibration</h3>
+            <p>Our technician tests total alkalinity, checks burr alignment, and configures boiler temperatures for your brew load.</p>
+            <ul style="margin: 12px 0 0; padding-left: 18px; font-size: 0.84rem; color: var(--cc-muted);">
+              <li>Inline filtration sizing</li>
+              <li>Grinder zeroing &amp; dosing setup</li>
+            </ul>
+          </article>
+          <article class="cc-card">
+            <strong style="font-size: 0.78rem; color: var(--cc-sienna); text-transform: uppercase;">Ongoing · Route</strong>
+            <h3 style="margin-top: 6px;">Standing Roast Schedule</h3>
+            <p>Receive automated weekly tote refills with seasonal single-origin swap-ins and quarterly barista refresher clinics.</p>
+            <ul style="margin: 12px 0 0; padding-left: 18px; font-size: 0.84rem; color: var(--cc-muted);">
+              <li>Zero-waste 10lb exchange bins</li>
+              <li>Emergency weekend tech dispatch</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="tiers" class="cc-sec cc-sec--white">
+      <div class="cc-wrap">
+        <h2 class="cc-h2">Wholesale volume pricing</h2>
+        <p class="cc-sub">No long-term lock-in contracts; volume rebates adjust automatically each month.</p>
+        <div class="cc-grid-3">
+          <div class="cc-plan">
+            <h3 style="margin: 0;">Bakery &amp; Office</h3>
+            <p class="cc-plan__price">$13.80<span style="font-size: 0.9rem; font-weight: 400; color: var(--cc-muted);">/lb</span></p>
+            <p style="margin: 0; font-size: 0.88rem; color: var(--cc-muted);">15 to 45 lbs per week · whole bean or batch-brew ground.</p>
+            <ul>
+              <li>Breakwater house blend + 1 rotating filter</li>
+              <li>Automated weekly standing order</li>
+              <li>Quarterly water quality test strips</li>
+            </ul>
+            <a href="#faq" class="cc-btn cc-btn--line">Request Bakery sheet</a>
+          </div>
+          <div class="cc-plan cc-plan--hot">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <h3 style="margin: 0;">Full Cafe Partner</h3>
+              <span style="background: var(--cc-sienna); color: #ffffff; padding: 3px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 800;">MOST POPULAR</span>
+            </div>
+            <p class="cc-plan__price">$11.90<span style="font-size: 0.9rem; font-weight: 400; color: #e2cfc4;">/lb</span></p>
+            <p style="margin: 0; font-size: 0.88rem; color: #e8ddd3;">45 to 140 lbs per week with full equipment care.</p>
+            <ul>
+              <li>Full single-origin menu + retail bags</li>
+              <li>Preventive espresso &amp; grinder maintenance</li>
+              <li>Unlimited new-hire barista training</li>
+            </ul>
+            <a href="#faq" class="cc-btn cc-btn--sienna">Apply as Cafe Partner</a>
+          </div>
+          <div class="cc-plan">
+            <h3 style="margin: 0;">Multi-Site Hospitality</h3>
+            <p class="cc-plan__price">$10.40<span style="font-size: 0.9rem; font-weight: 400; color: var(--cc-muted);">/lb</span></p>
+            <p style="margin: 0; font-size: 0.88rem; color: var(--cc-muted);">140+ lbs weekly across restaurants, hotels, and multi-bar groups.</p>
+            <ul>
+              <li>Custom signature blend development</li>
+              <li>Dedicated route driver &amp; emergency tech</li>
+              <li>Co-branded compostable retail boxes</li>
+            </ul>
+            <a href="#faq" class="cc-btn cc-btn--line">Talk to Roastery Sales</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="cafes" class="cc-sec">
+      <div class="cc-wrap">
+        <h2 class="cc-h2">Trusted by neighborhood staples</h2>
+        <div class="cc-quotes">
+          <blockquote class="cc-quote">
+            <p>“Breakwater cuts through oat milk cleanly without losing chocolate sweetness. Our morning regulars noticed the switch on day one.”</p>
+            <footer>Jules Alvarez · Owner, Alder Street Bakery</footer>
+          </blockquote>
+          <blockquote class="cc-quote">
+            <p>“When our steam boiler valve leaked on a Saturday morning, their tech arrived in ninety minutes with the replacement part.”</p>
+            <footer>Owen McAllister · GM, Timberline Hotel Lobby Bar</footer>
+          </blockquote>
+          <blockquote class="cc-quote">
+            <p>“Switching to reusable 10lb totes saved us trash space and cut our monthly bean invoice by twelve percent.”</p>
+            <footer>Mina Park · Head Barista, Dockside Books &amp; Coffee</footer>
+          </blockquote>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="cc-sec cc-sec--white">
+      <div class="cc-wrap">
+        <h2 class="cc-h2">Wholesale FAQ</h2>
+        <div class="cc-faq">
+          <details open>
+            <summary>How quickly can we receive a complimentary tasting kit?</summary>
+            <p>We roast sample flights every Tuesday and ship three 250g bags via two-day courier to qualified cafes and hospitality buyers.</p>
+          </details>
+          <details>
+            <summary>Do you lease espresso machines or grinders?</summary>
+            <p>Yes. Full Cafe Partners can bundle La Marzocco Linea PB machines and Mazzer grinders into a predictable monthly equipment program.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="cc-footer">
+    <div class="cc-wrap">
+      <div class="cc-footer__grid">
+        <div>
+          <h4>Cinder &amp; Coast Coffee Roasters</h4>
+          <p style="margin: 0;">Small-batch direct-trade wholesale roasting on Pier 11 in Astoria, Oregon.</p>
+        </div>
+        <div>
+          <h4>Wholesale</h4>
+          <ul>
+            <li><a href="#program">Roast Philosophy</a></li>
+            <li><a href="#tiers">Volume Tiers</a></li>
+            <li><a href="#faq">Equipment Leasing</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Roastery Desk</h4>
+          <p style="margin: 0;">wholesale@cindercoast.example</p>
+          <p style="margin: 6px 0 0; font-size: 0.78rem; color: #a7968a;">© 2026 Cinder &amp; Coast Coffee LLC</p>
+        </div>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

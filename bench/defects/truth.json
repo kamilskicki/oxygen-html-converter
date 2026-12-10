@@ -1,0 +1,1791 @@
+{
+  "version": 1,
+  "seed": 20261210,
+  "generated_at": "2026-12-10T06:59:38.766Z",
+  "summary": {
+    "total_defects": 30,
+    "verified_live": 30,
+    "neutralised_count": 0,
+    "blockers": 10,
+    "visual": 20,
+    "unseedable_kinds": []
+  },
+  "neutralised_defects": [],
+  "defects": [
+    {
+      "id": "def-01-tw-fintech-01",
+      "page_id": "01-tw-fintech",
+      "kind": "text_altered",
+      "severity": "blocker",
+      "scope": "all",
+      "subtle": false,
+      "description": "Altered the highlighted Multi-Entity Pro plan price from $3,200/mo to $9,200/mo.",
+      "reference_locator": {
+        "css": "#pricing > div:nth-of-type(2) > div:nth-of-type(2) p:nth-of-type(2)",
+        "text_snippet": "$3,200",
+        "tag": "p"
+      },
+      "property": "textContent",
+      "properties": [
+        "textContent"
+      ],
+      "before": "$3,200",
+      "after": "$9,200",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-01-tw-fintech-02",
+      "page_id": "01-tw-fintech",
+      "kind": "breakpoint_hidden",
+      "severity": "blocker",
+      "scope": "mobile-only",
+      "subtle": false,
+      "description": "Hid the Subsidiary Liquidity Matrix data table at mobile widths (<=767px).",
+      "reference_locator": {
+        "css": "#liquidity table",
+        "text_snippet": "Meridian North America Inc.",
+        "tag": "table"
+      },
+      "property": "display",
+      "properties": [
+        "display"
+      ],
+      "before": "table",
+      "after": "none",
+      "widths": [
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "cleanVis=true defVis=false"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "cleanVis=true defVis=false"
+          },
+          "900": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanVis=true defVis=true"
+          },
+          "1100": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanVis=true defVis=true"
+          },
+          "1440": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanVis=true defVis=true"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-01-tw-fintech-03",
+      "page_id": "01-tw-fintech",
+      "kind": "spacing_change",
+      "severity": "visual",
+      "scope": "desktop-only",
+      "subtle": false,
+      "description": "Increased top and bottom padding by +22px on the \"13-Week Variance Rolling\" feature card at desktop width (1440px) only.",
+      "reference_locator": {
+        "css": "#capabilities article:nth-of-type(2)",
+        "text_snippet": "13-Week Variance Rolling",
+        "tag": "article"
+      },
+      "property": "padding-top",
+      "properties": [
+        "padding-top",
+        "padding-bottom"
+      ],
+      "before": "24px",
+      "after": "46px",
+      "widths": [
+        1440
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": false,
+            "differs": false,
+            "detail": "padding-top: 24px -> 24px"
+          },
+          "600": {
+            "expected": false,
+            "differs": false,
+            "detail": "padding-top: 24px -> 24px"
+          },
+          "900": {
+            "expected": false,
+            "differs": false,
+            "detail": "padding-top: 24px -> 24px"
+          },
+          "1100": {
+            "expected": false,
+            "differs": false,
+            "detail": "padding-top: 24px -> 24px"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "padding-top: 24px -> 46px"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-01-tw-fintech-04",
+      "page_id": "01-tw-fintech",
+      "kind": "color_change",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": true,
+      "description": "Subtle color shift (moderate delta-E) on the header primary CTA button background from teal (#0f766e) to slate-cyan (#29697a).",
+      "reference_locator": {
+        "css": "header > div > div > a[href=\"#pricing\"]",
+        "text_snippet": "Book a treasury walk-through",
+        "tag": "a"
+      },
+      "property": "background-color",
+      "properties": [
+        "background-color"
+      ],
+      "before": "rgb(15, 118, 110)",
+      "after": "rgb(41, 105, 122)",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(15, 118, 110) -> rgb(41, 105, 122)"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(15, 118, 110) -> rgb(41, 105, 122)"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(15, 118, 110) -> rgb(41, 105, 122)"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(15, 118, 110) -> rgb(41, 105, 122)"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(15, 118, 110) -> rgb(41, 105, 122)"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-01-tw-fintech-05",
+      "page_id": "01-tw-fintech",
+      "kind": "typography_change",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Reduced the Core Architecture H2 heading from 30px/800 to 19px/400.",
+      "reference_locator": {
+        "css": "#capabilities h2",
+        "text_snippet": "Built for finance teams that outgrew fragile CSV macros.",
+        "tag": "h2"
+      },
+      "property": "font-size",
+      "properties": [
+        "font-size",
+        "font-weight"
+      ],
+      "before": "30px",
+      "after": "19px",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=24->19 fw=800->400"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=24->19 fw=800->400"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=30->19 fw=800->400"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=30->19 fw=800->400"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=30->19 fw=800->400"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-01-tw-fintech-06",
+      "page_id": "01-tw-fintech",
+      "kind": "decoration_removed",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Removed border-radius (16px -> 0px) and box-shadow on the Growth Treasury pricing card.",
+      "reference_locator": {
+        "css": "#pricing > div:nth-of-type(2) > div:nth-of-type(1)",
+        "text_snippet": "Growth Treasury",
+        "tag": "div"
+      },
+      "property": "border-radius",
+      "properties": [
+        "border-radius",
+        "box-shadow"
+      ],
+      "before": "16px",
+      "after": "0px",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "rad=16->0 sh=set->none"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "rad=16->0 sh=set->none"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "rad=16->0 sh=set->none"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "rad=16->0 sh=set->none"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "rad=16->0 sh=set->none"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-02-tw-dark-devtools-01",
+      "page_id": "02-tw-dark-devtools",
+      "kind": "mobile_overflow",
+      "severity": "blocker",
+      "scope": "mobile-only",
+      "subtle": false,
+      "description": "Forced fixed 560px width on the second testimonial card at <=479px, causing horizontal overflow at 390px.",
+      "reference_locator": {
+        "css": "#proof blockquote:nth-of-type(2)",
+        "text_snippet": "Devon Okafor",
+        "tag": "blockquote"
+      },
+      "property": "width",
+      "properties": [
+        "width",
+        "overflow-x"
+      ],
+      "before": "358px",
+      "after": "560px",
+      "widths": [
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "cleanOv=0px defOv=186px"
+          },
+          "600": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanOv=0px defOv=0px"
+          },
+          "900": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanOv=0px defOv=0px"
+          },
+          "1100": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanOv=0px defOv=0px"
+          },
+          "1440": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanOv=0px defOv=0px"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-02-tw-dark-devtools-02",
+      "page_id": "02-tw-dark-devtools",
+      "kind": "broken_link",
+      "severity": "blocker",
+      "scope": "all",
+      "subtle": false,
+      "description": "Changed hero secondary CTA link href from \"#features\" to a broken 404 URL.",
+      "reference_locator": {
+        "css": "#hero section a[href=\"#features\"]",
+        "text_snippet": "Read storage whitepaper",
+        "tag": "a"
+      },
+      "property": "href",
+      "properties": [
+        "href"
+      ],
+      "before": "#features",
+      "after": "https://broken-target.example/missing-whitepaper-404",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=\"#features\" def=\"https://broken-target.example/missing-whitepaper-404\""
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=\"#features\" def=\"https://broken-target.example/missing-whitepaper-404\""
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=\"#features\" def=\"https://broken-target.example/missing-whitepaper-404\""
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=\"#features\" def=\"https://broken-target.example/missing-whitepaper-404\""
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=\"#features\" def=\"https://broken-target.example/missing-whitepaper-404\""
+          }
+        }
+      }
+    },
+    {
+      "id": "def-02-tw-dark-devtools-03",
+      "page_id": "02-tw-dark-devtools",
+      "kind": "layout_breakpoint",
+      "severity": "visual",
+      "scope": "desktop-only",
+      "subtle": false,
+      "description": "Collapsed the 3-column engine feature grid into a single column at desktop width (1440px) only.",
+      "reference_locator": {
+        "css": "#features > div",
+        "text_snippet": "eBPF Zero-Code Probes",
+        "tag": "div"
+      },
+      "property": "grid-template-columns",
+      "properties": [
+        "grid-template-columns"
+      ],
+      "before": "346.656px 346.672px 346.656px",
+      "after": "1fr",
+      "widths": [
+        1440
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=1->1"
+          },
+          "600": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=1->1"
+          },
+          "900": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=2->2"
+          },
+          "1100": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=3->3"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "cols=3->1"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-02-tw-dark-devtools-04",
+      "page_id": "02-tw-dark-devtools",
+      "kind": "color_change",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Changed the Scale Fleet highlighted pricing card background from dark navy (#102235) to crimson (#9f1239).",
+      "reference_locator": {
+        "css": "#plans > div > div:nth-of-type(2)",
+        "text_snippet": "Scale Fleet",
+        "tag": "div"
+      },
+      "property": "background-color",
+      "properties": [
+        "background-color"
+      ],
+      "before": "rgb(16, 34, 53)",
+      "after": "rgb(159, 18, 57)",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(16, 34, 53) -> rgb(159, 18, 57)"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(16, 34, 53) -> rgb(159, 18, 57)"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(16, 34, 53) -> rgb(159, 18, 57)"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(16, 34, 53) -> rgb(159, 18, 57)"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(16, 34, 53) -> rgb(159, 18, 57)"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-02-tw-dark-devtools-05",
+      "page_id": "02-tw-dark-devtools",
+      "kind": "missing_media",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Removed the Kestrel logo image from the site header brand link.",
+      "reference_locator": {
+        "css": "header a[href=\"#hero\"] img",
+        "text_snippet": "Kestrel Trace",
+        "alt": "Kestrel logo",
+        "tag": "img"
+      },
+      "property": "img",
+      "properties": [
+        "img",
+        "src"
+      ],
+      "before": "<img alt=\"Kestrel logo\">",
+      "after": "(removed)",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-02-tw-dark-devtools-06",
+      "page_id": "02-tw-dark-devtools",
+      "kind": "alignment_change",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Changed alignment of the customer testimonials H2 heading from left/start to right-aligned.",
+      "reference_locator": {
+        "css": "#proof h2",
+        "text_snippet": "Trusted by infrastructure teams running 24/7 systems",
+        "tag": "h2"
+      },
+      "property": "text-align",
+      "properties": [
+        "text-align"
+      ],
+      "before": "start",
+      "after": "right",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "text-align: start -> right"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "text-align: start -> right"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "text-align: start -> right"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "text-align: start -> right"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "text-align: start -> right"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-05-tw-edtech-01",
+      "page_id": "05-tw-edtech",
+      "kind": "text_altered",
+      "severity": "blocker",
+      "scope": "all",
+      "subtle": false,
+      "description": "Altered the Live Mentor Cohort tuition price from $1,950 to $5,950.",
+      "reference_locator": {
+        "css": "#tuition > div > div:nth-of-type(2) > p:nth-of-type(1)",
+        "text_snippet": "$1,950",
+        "tag": "p"
+      },
+      "property": "textContent",
+      "properties": [
+        "textContent"
+      ],
+      "before": "$1,950",
+      "after": "$5,950",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-05-tw-edtech-02",
+      "page_id": "05-tw-edtech",
+      "kind": "element_removed",
+      "severity": "blocker",
+      "scope": "all",
+      "subtle": false,
+      "description": "Removed the third alumni testimonial card (Tessa Lindstrom) completely.",
+      "reference_locator": {
+        "css": "#alumni blockquote:nth-of-type(3)",
+        "text_snippet": "Tessa Lindstrom",
+        "tag": "blockquote"
+      },
+      "property": "element",
+      "properties": [
+        "element"
+      ],
+      "before": "<blockquote> \"“My employer covered tuition via our L&D stipend and the whole team adopted the \"",
+      "after": "(removed)",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-05-tw-edtech-03",
+      "page_id": "05-tw-edtech",
+      "kind": "layout_breakpoint",
+      "severity": "visual",
+      "scope": "mobile-only",
+      "subtle": false,
+      "description": "Forced the curriculum tracks grid to stay 3 columns wide at mobile widths (<=767px) instead of stacking.",
+      "reference_locator": {
+        "css": "#tracks > div:nth-of-type(2)",
+        "text_snippet": "Storage Engines from Scratch",
+        "tag": "div"
+      },
+      "property": "grid-template-columns",
+      "properties": [
+        "grid-template-columns"
+      ],
+      "before": "568px",
+      "after": "repeat(3, minmax(0, 1fr))",
+      "widths": [
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "cols=1->3"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "cols=1->3"
+          },
+          "900": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=2->2"
+          },
+          "1100": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=3->3"
+          },
+          "1440": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=3->3"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-05-tw-edtech-04",
+      "page_id": "05-tw-edtech",
+      "kind": "typography_change",
+      "severity": "visual",
+      "scope": "desktop-only",
+      "subtle": false,
+      "description": "Shrank the hero H1 display heading from 48px to 28px at desktop width (1440px) only.",
+      "reference_locator": {
+        "css": "#top > section:first-of-type h1",
+        "text_snippet": "Ship real distributed systems with staff engineers reviewing every pull request.",
+        "tag": "h1"
+      },
+      "property": "font-size",
+      "properties": [
+        "font-size"
+      ],
+      "before": "48px",
+      "after": "28px",
+      "widths": [
+        1440
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": false,
+            "differs": false,
+            "detail": "fs=30->30 fw=800->800"
+          },
+          "600": {
+            "expected": false,
+            "differs": false,
+            "detail": "fs=30->30 fw=800->800"
+          },
+          "900": {
+            "expected": false,
+            "differs": false,
+            "detail": "fs=48->48 fw=800->800"
+          },
+          "1100": {
+            "expected": false,
+            "differs": false,
+            "detail": "fs=48->48 fw=800->800"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=48->28 fw=800->800"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-05-tw-edtech-05",
+      "page_id": "05-tw-edtech",
+      "kind": "color_change",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Changed the hero \"Reserve cohort seat\" CTA button background from marigold (#d97706) to royal blue (#2563eb).",
+      "reference_locator": {
+        "css": "#top > section:first-of-type a[href=\"#tuition\"]",
+        "text_snippet": "Reserve cohort seat",
+        "tag": "a"
+      },
+      "property": "background-color",
+      "properties": [
+        "background-color"
+      ],
+      "before": "rgb(217, 119, 6)",
+      "after": "rgb(37, 99, 235)",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(217, 119, 6) -> rgb(37, 99, 235)"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(217, 119, 6) -> rgb(37, 99, 235)"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(217, 119, 6) -> rgb(37, 99, 235)"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(217, 119, 6) -> rgb(37, 99, 235)"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(217, 119, 6) -> rgb(37, 99, 235)"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-05-tw-edtech-06",
+      "page_id": "05-tw-edtech",
+      "kind": "spacing_change",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Added +16px extra top margin to the second Admissions FAQ disclosure item.",
+      "reference_locator": {
+        "css": "#faq details:nth-of-type(2)",
+        "text_snippet": "Do you provide itemized receipts for company L&D budgets?",
+        "tag": "details"
+      },
+      "property": "margin-top",
+      "properties": [
+        "margin-top"
+      ],
+      "before": "12px",
+      "after": "28px",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "margin-top: 12px -> 28px"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "margin-top: 12px -> 28px"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "margin-top: 12px -> 28px"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "margin-top: 12px -> 28px"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "margin-top: 12px -> 28px"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-07-css-architecture-01",
+      "page_id": "07-css-architecture",
+      "kind": "breakpoint_hidden",
+      "severity": "blocker",
+      "scope": "mobile-only",
+      "subtle": false,
+      "description": "Hid the second client quote (Prof. Malcolm Reid) at mobile widths (<=767px).",
+      "reference_locator": {
+        "css": "#voices blockquote:nth-of-type(2)",
+        "text_snippet": "Prof. Malcolm Reid",
+        "tag": "blockquote"
+      },
+      "property": "display",
+      "properties": [
+        "display"
+      ],
+      "before": "block",
+      "after": "none",
+      "widths": [
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "cleanVis=true defVis=false"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "cleanVis=true defVis=false"
+          },
+          "900": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanVis=true defVis=true"
+          },
+          "1100": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanVis=true defVis=true"
+          },
+          "1440": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanVis=true defVis=true"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-07-css-architecture-02",
+      "page_id": "07-css-architecture",
+      "kind": "broken_link",
+      "severity": "blocker",
+      "scope": "all",
+      "subtle": false,
+      "description": "Changed hero \"Explore practice areas\" link href from \"#disciplines\" to a broken 404 URL.",
+      "reference_locator": {
+        "css": "#top > section:first-of-type a[href=\"#disciplines\"]",
+        "text_snippet": "Explore practice areas",
+        "tag": "a"
+      },
+      "property": "href",
+      "properties": [
+        "href"
+      ],
+      "before": "#disciplines",
+      "after": "https://broken-target.example/missing-practice-404",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=\"#disciplines\" def=\"https://broken-target.example/missing-practice-404\""
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=\"#disciplines\" def=\"https://broken-target.example/missing-practice-404\""
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=\"#disciplines\" def=\"https://broken-target.example/missing-practice-404\""
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=\"#disciplines\" def=\"https://broken-target.example/missing-practice-404\""
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=\"#disciplines\" def=\"https://broken-target.example/missing-practice-404\""
+          }
+        }
+      }
+    },
+    {
+      "id": "def-07-css-architecture-03",
+      "page_id": "07-css-architecture",
+      "kind": "spacing_change",
+      "severity": "visual",
+      "scope": "desktop-only",
+      "subtle": false,
+      "description": "Increased top and bottom padding by +24px on the \"Warehouse Overbuilds\" discipline card at desktop width (1440px) only.",
+      "reference_locator": {
+        "css": "#commission article:nth-of-type(2)",
+        "text_snippet": "Warehouse Overbuilds",
+        "tag": "article"
+      },
+      "property": "padding-top",
+      "properties": [
+        "padding-top",
+        "padding-bottom"
+      ],
+      "before": "26px",
+      "after": "50px",
+      "widths": [
+        1440
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": false,
+            "differs": false,
+            "detail": "padding-top: 26px -> 26px"
+          },
+          "600": {
+            "expected": false,
+            "differs": false,
+            "detail": "padding-top: 26px -> 26px"
+          },
+          "900": {
+            "expected": false,
+            "differs": false,
+            "detail": "padding-top: 26px -> 26px"
+          },
+          "1100": {
+            "expected": false,
+            "differs": false,
+            "detail": "padding-top: 26px -> 26px"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "padding-top: 26px -> 50px"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-07-css-architecture-04",
+      "page_id": "07-css-architecture",
+      "kind": "text_altered",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Altered the hero primary CTA label from \"Submit project brief\" to \"Download studio brochure\".",
+      "reference_locator": {
+        "css": "#top > section:first-of-type a[href=\"#studio-brief\"]",
+        "text_snippet": "Submit project brief",
+        "tag": "a"
+      },
+      "property": "textContent",
+      "properties": [
+        "textContent"
+      ],
+      "before": "Submit project brief",
+      "after": "Download studio brochure",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean(from=true,to=false) def(from=false,to=true)"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-07-css-architecture-05",
+      "page_id": "07-css-architecture",
+      "kind": "decoration_removed",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Removed border-radius (12px -> 0px) and box-shadow on the \"Kockums Hall Overbuild\" card.",
+      "reference_locator": {
+        "css": "#selected-works article:nth-of-type(3)",
+        "text_snippet": "Kockums Hall Overbuild",
+        "tag": "article"
+      },
+      "property": "border-radius",
+      "properties": [
+        "border-radius",
+        "box-shadow"
+      ],
+      "before": "12px",
+      "after": "0px",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "rad=12->0 sh=set->none"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "rad=12->0 sh=set->none"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "rad=12->0 sh=set->none"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "rad=12->0 sh=set->none"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "rad=12->0 sh=set->none"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-07-css-architecture-06",
+      "page_id": "07-css-architecture",
+      "kind": "missing_media",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Removed the Veld & Lind brand emblem image from the sticky header.",
+      "reference_locator": {
+        "css": "header a.vl-brand img",
+        "text_snippet": "Veld & Lind",
+        "alt": "Veld and Lind mark",
+        "tag": "img"
+      },
+      "property": "img",
+      "properties": [
+        "img",
+        "src"
+      ],
+      "before": "<img alt=\"Veld and Lind mark\">",
+      "after": "(removed)",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-08-css-energy-01",
+      "page_id": "08-css-energy",
+      "kind": "mobile_overflow",
+      "severity": "blocker",
+      "scope": "mobile-only",
+      "subtle": false,
+      "description": "Forced fixed 560px width on the second Deployment FAQ card at <=479px, causing horizontal overflow at 390px.",
+      "reference_locator": {
+        "css": "#faq details:nth-of-type(2)",
+        "text_snippet": "What happens if our plant internet link goes offline?",
+        "tag": "details"
+      },
+      "property": "width",
+      "properties": [
+        "width",
+        "overflow-x"
+      ],
+      "before": "346px",
+      "after": "560px",
+      "widths": [
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "cleanOv=0px defOv=192px"
+          },
+          "600": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanOv=0px defOv=0px"
+          },
+          "900": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanOv=0px defOv=0px"
+          },
+          "1100": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanOv=0px defOv=0px"
+          },
+          "1440": {
+            "expected": false,
+            "differs": false,
+            "detail": "cleanOv=0px defOv=0px"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-08-css-energy-02",
+      "page_id": "08-css-energy",
+      "kind": "element_removed",
+      "severity": "blocker",
+      "scope": "all",
+      "subtle": false,
+      "description": "Removed the \"Utility & IPP\" pricing tier card completely.",
+      "reference_locator": {
+        "css": "#pricing .sg-pricing > div:nth-of-type(3)",
+        "text_snippet": "Utility & IPP",
+        "tag": "div"
+      },
+      "property": "element",
+      "properties": [
+        "element"
+      ],
+      "before": "<div> \"Utility & IPP $7,800/mo Unlimited sites, custom DNP3/IEC 61850 adapters, and ded\"",
+      "after": "(removed)",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "clean=true def=false"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-08-css-energy-03",
+      "page_id": "08-css-energy",
+      "kind": "layout_breakpoint",
+      "severity": "visual",
+      "scope": "desktop-only",
+      "subtle": false,
+      "description": "Collapsed the 3-column energy features grid into 1 column at desktop width (1440px) only.",
+      "reference_locator": {
+        "css": "#platform .sg-features",
+        "text_snippet": "Satellite Cloud Nowcasting",
+        "tag": "div"
+      },
+      "property": "grid-template-columns",
+      "properties": [
+        "grid-template-columns"
+      ],
+      "before": "358.656px 358.672px 358.656px",
+      "after": "1fr",
+      "widths": [
+        1440
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=1->1"
+          },
+          "600": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=1->1"
+          },
+          "900": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=2->2"
+          },
+          "1100": {
+            "expected": false,
+            "differs": false,
+            "detail": "cols=3->3"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "cols=3->1"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-08-css-energy-04",
+      "page_id": "08-css-energy",
+      "kind": "color_change",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Changed the hero \"Start 60-day site trial\" button background from solar gold (#e09f1f) to purple (#9333ea).",
+      "reference_locator": {
+        "css": "#top > section:first-of-type a[href=\"#pricing\"]",
+        "text_snippet": "Start 60-day site trial",
+        "tag": "a"
+      },
+      "property": "background-color",
+      "properties": [
+        "background-color"
+      ],
+      "before": "rgb(224, 159, 31)",
+      "after": "rgb(147, 51, 234)",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(224, 159, 31) -> rgb(147, 51, 234)"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(224, 159, 31) -> rgb(147, 51, 234)"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(224, 159, 31) -> rgb(147, 51, 234)"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(224, 159, 31) -> rgb(147, 51, 234)"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "background-color: rgb(224, 159, 31) -> rgb(147, 51, 234)"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-08-css-energy-05",
+      "page_id": "08-css-energy",
+      "kind": "typography_change",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Reduced the microgrid benchmarks H2 heading from ~35px/700 to 20px/400.",
+      "reference_locator": {
+        "css": "#sites h2",
+        "text_snippet": "Verified commercial microgrid benchmarks",
+        "tag": "h2"
+      },
+      "property": "font-size",
+      "properties": [
+        "font-size",
+        "font-weight"
+      ],
+      "before": "35.2px",
+      "after": "20px",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=24.8->20 fw=700->400"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=24.8->20 fw=700->400"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=25.2->20 fw=700->400"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=30.8->20 fw=700->400"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "fs=35.2->20 fw=700->400"
+          }
+        }
+      }
+    },
+    {
+      "id": "def-08-css-energy-06",
+      "page_id": "08-css-energy",
+      "kind": "alignment_change",
+      "severity": "visual",
+      "scope": "all",
+      "subtle": false,
+      "description": "Changed alignment of the pricing section H2 heading from left/start to right-aligned.",
+      "reference_locator": {
+        "css": "#pricing h2",
+        "text_snippet": "Site-based dispatch licensing",
+        "tag": "h2"
+      },
+      "property": "text-align",
+      "properties": [
+        "text-align"
+      ],
+      "before": "start",
+      "after": "right",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "verified_live": true,
+      "live_verification": {
+        "verified": true,
+        "allExpectedVisible": true,
+        "allUnexpectedClean": true,
+        "perWidth": {
+          "390": {
+            "expected": true,
+            "differs": true,
+            "detail": "text-align: start -> right"
+          },
+          "600": {
+            "expected": true,
+            "differs": true,
+            "detail": "text-align: start -> right"
+          },
+          "900": {
+            "expected": true,
+            "differs": true,
+            "detail": "text-align: start -> right"
+          },
+          "1100": {
+            "expected": true,
+            "differs": true,
+            "detail": "text-align: start -> right"
+          },
+          "1440": {
+            "expected": true,
+            "differs": true,
+            "detail": "text-align: start -> right"
+          }
+        }
+      }
+    }
+  ]
+}

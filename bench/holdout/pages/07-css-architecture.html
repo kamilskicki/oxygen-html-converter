@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Veld &amp; Lind Architecture — Mass Timber &amp; Civic Studios</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --vl-bg: #f4f1ea;
+      --vl-surface: #ffffff;
+      --vl-pine: #1d362c;
+      --vl-pine-deep: #13251e;
+      --vl-bronze: #9c6b3b;
+      --vl-ink: #1e2421;
+      --vl-muted: #5a635e;
+      --vl-border: #dcd6c9;
+      --vl-radius: 12px;
+      --vl-container: 1140px;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--vl-bg);
+      color: var(--vl-ink);
+      font-family: "Inter", system-ui, -apple-system, sans-serif;
+      line-height: 1.6;
+    }
+    a { color: inherit; text-decoration: none; }
+    .vl-wrap {
+      width: 100%;
+      max-width: var(--vl-container);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+    .vl-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(244, 241, 234, 0.94);
+      border-bottom: 1px solid var(--vl-border);
+      backdrop-filter: blur(8px);
+    }
+    .vl-header__inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 0;
+      gap: 20px;
+    }
+    .vl-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-family: "Cormorant Garamond", Georgia, serif;
+      font-size: 1.45rem;
+      font-weight: 700;
+      color: var(--vl-pine);
+    }
+    .vl-nav {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      color: var(--vl-muted);
+    }
+    .vl-nav a:hover, .vl-nav a:focus-visible {
+      color: var(--vl-pine);
+      outline: none;
+    }
+    .vl-header__actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .vl-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 11px 20px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .vl-btn--primary {
+      background: var(--vl-pine);
+      color: #ffffff;
+    }
+    .vl-btn--primary:hover, .vl-btn--primary:focus-visible {
+      background: var(--vl-pine-deep);
+      outline: 2px solid var(--vl-bronze);
+      outline-offset: 2px;
+    }
+    .vl-btn--ghost {
+      border-color: rgba(255, 255, 255, 0.35);
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.08);
+    }
+    .vl-btn--ghost:hover {
+      background: rgba(255, 255, 255, 0.18);
+    }
+    .vl-menu-btn {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      border-radius: 8px;
+      border: 1px solid var(--vl-border);
+      background: var(--vl-surface);
+      color: var(--vl-pine);
+    }
+    .vl-hero {
+      background: linear-gradient(135deg, #13251e 0%, #1d362c 55%, #374f3f 100%);
+      color: #f6f4ef;
+      padding: clamp(56px, 8vw, 108px) 0;
+    }
+    .vl-hero__grid {
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 48px;
+      align-items: center;
+    }
+    .vl-eyebrow {
+      font-size: 0.75rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #d6b48c;
+      font-weight: 600;
+      margin: 0 0 14px;
+    }
+    .vl-hero__title {
+      font-family: "Cormorant Garamond", Georgia, serif;
+      font-size: clamp(2.2rem, 4.6vw, 3.6rem);
+      line-height: 1.08;
+      margin: 0;
+      font-weight: 700;
+    }
+    .vl-hero__lead {
+      margin: 20px 0 0;
+      color: #dce4de;
+      max-width: 540px;
+      font-size: 1.02rem;
+    }
+    .vl-hero__cta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      margin-top: 28px;
+    }
+    .vl-hero__card {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: var(--vl-radius);
+      padding: 28px;
+    }
+    .vl-hero__card h2 {
+      font-family: "Cormorant Garamond", Georgia, serif;
+      font-size: 1.45rem;
+      margin: 0 0 16px;
+    }
+    .vl-spec-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 12px;
+    }
+    .vl-spec-list li {
+      display: flex;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+      padding-bottom: 10px;
+      font-size: 0.9rem;
+    }
+    .vl-section {
+      padding: clamp(52px, 6vw, 84px) 0;
+    }
+    .vl-section--white {
+      background: var(--vl-surface);
+      border-top: 1px solid var(--vl-border);
+      border-bottom: 1px solid var(--vl-border);
+    }
+    .vl-section__head {
+      max-width: 620px;
+      margin-bottom: 36px;
+    }
+    .vl-section__title {
+      font-family: "Cormorant Garamond", Georgia, serif;
+      font-size: clamp(1.75rem, 3.2vw, 2.5rem);
+      margin: 0;
+      color: var(--vl-pine);
+      line-height: 1.15;
+    }
+    .vl-section__sub {
+      margin: 10px 0 0;
+      color: var(--vl-muted);
+      font-size: 0.96rem;
+    }
+    .vl-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 24px;
+    }
+    .vl-card {
+      background: var(--vl-surface);
+      border: 1px solid var(--vl-border);
+      border-radius: var(--vl-radius);
+      padding: 26px;
+      box-shadow: 0 4px 14px rgba(19, 37, 30, 0.04);
+    }
+    .vl-card__tag {
+      display: inline-block;
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.09em;
+      color: var(--vl-bronze);
+      font-weight: 600;
+    }
+    .vl-card__title {
+      margin: 8px 0 10px;
+      font-size: 1.12rem;
+      color: var(--vl-pine);
+    }
+    .vl-card__body {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--vl-muted);
+    }
+    .vl-quote-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px;
+    }
+    .vl-quote {
+      margin: 0;
+      padding: 26px;
+      border-radius: var(--vl-radius);
+      background: var(--vl-bg);
+      border: 1px solid var(--vl-border);
+    }
+    .vl-quote p {
+      margin: 0;
+      font-size: 0.96rem;
+      color: var(--vl-ink);
+    }
+    .vl-quote footer {
+      margin-top: 16px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--vl-pine);
+    }
+    .vl-contact {
+      display: grid;
+      grid-template-columns: 0.9fr 1.1fr;
+      gap: 40px;
+      align-items: start;
+    }
+    .vl-form {
+      background: var(--vl-surface);
+      border: 1px solid var(--vl-border);
+      border-radius: var(--vl-radius);
+      padding: 28px;
+      display: grid;
+      gap: 16px;
+    }
+    .vl-form__row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .vl-field label {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--vl-muted);
+      margin-bottom: 6px;
+    }
+    .vl-field input, .vl-field textarea, .vl-field select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #c9c1b2;
+      border-radius: 8px;
+      font: inherit;
+      font-size: 0.92rem;
+      background: #ffffff;
+      color: var(--vl-ink);
+    }
+    .vl-field input:focus, .vl-field textarea:focus, .vl-field select:focus {
+      outline: 2px solid var(--vl-pine);
+      border-color: var(--vl-pine);
+    }
+    .vl-footer {
+      background: var(--vl-pine-deep);
+      color: #cdd8d1;
+      padding: 48px 0 28px;
+      font-size: 0.88rem;
+    }
+    .vl-footer__grid {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr 1fr 1fr;
+      gap: 32px;
+      padding-bottom: 32px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .vl-footer h4 {
+      margin: 0 0 12px;
+      color: #ffffff;
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+    .vl-footer ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 8px;
+    }
+    .vl-footer a:hover { color: #ffffff; }
+    .vl-footer__copy {
+      margin: 20px 0 0;
+      font-size: 0.78rem;
+      color: #9cb0a5;
+    }
+    @media (max-width: 1200px) {
+      .vl-wrap { max-width: 980px; }
+    }
+    @media (max-width: 992px) {
+      .vl-hero__grid, .vl-contact { grid-template-columns: 1fr; }
+      .vl-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .vl-footer__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 640px) {
+      .vl-nav, .vl-header__cta { display: none; }
+      .vl-menu-btn { display: inline-flex; }
+      .vl-grid-3, .vl-quote-grid, .vl-form__row, .vl-footer__grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="vl-header">
+    <div class="vl-wrap vl-header__inner">
+      <a href="#top" class="vl-brand">
+        <img alt="Veld and Lind mark" width="28" height="28" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='4' fill='%231d362c'/%3E%3Cpath d='M7 20V8h5v12M16 20V11h5v9' fill='none' stroke='%23d6b48c' stroke-width='2'/%3E%3C/svg%3E" />
+        <span>Veld &amp; Lind</span>
+      </a>
+      <nav aria-label="Primary" class="vl-nav">
+        <a href="#disciplines">Practice</a>
+        <a href="#commission">Commissioned Work</a>
+        <a href="#voices">Collaborators</a>
+        <a href="#studio-brief">Start a Brief</a>
+      </nav>
+      <div class="vl-header__actions">
+        <a href="#studio-brief" class="vl-btn vl-btn--primary vl-header__cta">Schedule studio review</a>
+        <button type="button" aria-label="Toggle menu" class="vl-menu-btn">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="vl-hero">
+      <div class="vl-wrap vl-hero__grid">
+        <div>
+          <p class="vl-eyebrow">Copenhagen · Vancouver · Mass Timber Studio</p>
+          <h1 class="vl-hero__title">Civic buildings shaped in cross-laminated timber and daylight.</h1>
+          <p class="vl-hero__lead">
+            Veld &amp; Lind partners with municipalities, universities, and cultural trusts to deliver low-carbon libraries, transit halls, and coastal housing that age gracefully across decades.
+          </p>
+          <div class="vl-hero__cta">
+            <a href="#studio-brief" class="vl-btn vl-btn--primary">Submit project brief</a>
+            <a href="#disciplines" class="vl-btn vl-btn--ghost">Explore practice areas</a>
+          </div>
+        </div>
+        <aside class="vl-hero__card">
+          <h2>2025–2026 Embodied Carbon Ledger</h2>
+          <ul class="vl-spec-list">
+            <li><span>Active Timber Commissions</span><strong>14 buildings</strong></li>
+            <li><span>Mean Upfront Carbon (A1–A3)</span><strong>182 kg CO₂e/m²</strong></li>
+            <li><span>FSC Certified Spruce Supply</span><strong>100% regional</strong></li>
+            <li><span>Passive House Verified Projects</span><strong>9 completed</strong></li>
+          </ul>
+        </aside>
+      </div>
+    </section>
+
+    <section id="disciplines" class="vl-section">
+      <div class="vl-wrap">
+        <div class="vl-section__head">
+          <p class="vl-eyebrow" style="color: var(--vl-bronze);">Six Core Competencies</p>
+          <h2 class="vl-section__title">From structural feasibility through millwork detailing</h2>
+          <p class="vl-section__sub">Every studio project integrates timber engineering, daylight simulation, and municipal zoning negotiation from schematic day one.</p>
+        </div>
+        <div id="commission" class="vl-grid-3">
+          <article class="vl-card">
+            <span class="vl-card__tag">Civic &amp; Cultural</span>
+            <h3 class="vl-card__title">Public Libraries &amp; Galleries</h3>
+            <p class="vl-card__body">Acoustic glulam spans and north-facing clerestories tuned for quiet reading rooms and museum-grade humidity stability.</p>
+          </article>
+          <article class="vl-card">
+            <span class="vl-card__tag">Adaptive Reuse</span>
+            <h3 class="vl-card__title">Warehouse Overbuilds</h3>
+            <p class="vl-card__body">Lightweight CLT rooftop additions double usable floor plates on historic brick structures without excavating new foundations.</p>
+          </article>
+          <article class="vl-card">
+            <span class="vl-card__tag">Residential</span>
+            <h3 class="vl-card__title">Cooperative Timber Housing</h3>
+            <p class="vl-card__body">Modular acoustic party walls and shared courtyard gardens engineered to speed on-site crane erection by 35%.</p>
+          </article>
+          <article class="vl-card">
+            <span class="vl-card__tag">Climate Envelopes</span>
+            <h3 class="vl-card__title">Passive Thermal Skins</h3>
+            <p class="vl-card__body">Triple-glazed operable facades paired with wood-fiber insulation keep peak heating loads below 15 kWh/m²/year.</p>
+          </article>
+          <article class="vl-card">
+            <span class="vl-card__tag">Masterplanning</span>
+            <h3 class="vl-card__title">Waterfront District Plans</h3>
+            <p class="vl-card__body">Permeable stone promenades, bioswale flood parks, and mixed-use timber blocks resilient to 100-year storm surges.</p>
+          </article>
+          <article class="vl-card">
+            <span class="vl-card__tag">Interiors</span>
+            <h3 class="vl-card__title">Custom Acoustic Joinery</h3>
+            <p class="vl-card__body">Locally milled Douglas fir and white oak furnishings designed for modular disassembly and long-term repairability.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="selected-works" class="vl-section">
+      <div class="vl-wrap">
+        <div class="vl-section__head">
+          <p class="vl-eyebrow" style="color: var(--vl-bronze);">Built Archive</p>
+          <h2 class="vl-section__title">Selected completed commissions</h2>
+          <p class="vl-section__sub">Verified post-occupancy energy and structural metrics from recent civic handovers.</p>
+        </div>
+        <div class="vl-grid-3">
+          <article class="vl-card">
+            <span class="vl-card__tag">Aarhus · 2024</span>
+            <h3 class="vl-card__title">Dokk Nord Reading Pavilion</h3>
+            <p class="vl-card__body">3,400 m² coastal library framed in Danish Douglas fir glulam with passive solar chimneys.</p>
+            <dl style="margin: 14px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.8rem; border-top: 1px solid var(--vl-border); padding-top: 12px;">
+              <div><dt style="color: var(--vl-muted);">Heating Load</dt><dd style="margin: 2px 0 0; font-weight: 600;">12 kWh/m²</dd></div>
+              <div><dt style="color: var(--vl-muted);">Timber Share</dt><dd style="margin: 2px 0 0; font-weight: 600;">84% mass</dd></div>
+            </dl>
+          </article>
+          <article class="vl-card">
+            <span class="vl-card__tag">Vancouver · 2025</span>
+            <h3 class="vl-card__title">False Creek Timber Co-op</h3>
+            <p class="vl-card__body">Six-story cooperative apartment block with shared greenhouse roof terrace and rainwater cisterns.</p>
+            <dl style="margin: 14px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.8rem; border-top: 1px solid var(--vl-border); padding-top: 12px;">
+              <div><dt style="color: var(--vl-muted);">Homes</dt><dd style="margin: 2px 0 0; font-weight: 600;">68 units</dd></div>
+              <div><dt style="color: var(--vl-muted);">Erection Time</dt><dd style="margin: 2px 0 0; font-weight: 600;">11 weeks</dd></div>
+            </dl>
+          </article>
+          <article class="vl-card">
+            <span class="vl-card__tag">Malmö · 2025</span>
+            <h3 class="vl-card__title">Kockums Hall Overbuild</h3>
+            <p class="vl-card__body">Three-story CLT studio expansion resting atop a 1928 brick shipyard machine hall.</p>
+            <dl style="margin: 14px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.8rem; border-top: 1px solid var(--vl-border); padding-top: 12px;">
+              <div><dt style="color: var(--vl-muted);">Carbon Saved</dt><dd style="margin: 2px 0 0; font-weight: 600;">640 t CO₂e</dd></div>
+              <div><dt style="color: var(--vl-muted);">Daylight Factor</dt><dd style="margin: 2px 0 0; font-weight: 600;">4.6% avg</dd></div>
+            </dl>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="voices" class="vl-section vl-section--white">
+      <div class="vl-wrap">
+        <div class="vl-section__head">
+          <h2 class="vl-section__title">Client &amp; engineering partners</h2>
+        </div>
+        <div class="vl-quote-grid">
+          <blockquote class="vl-quote">
+            <p>“Veld &amp; Lind brought our waterfront branch library in six weeks early by resolving every CLT connector detail with the fabricator before site mobilization.”</p>
+            <footer>Ingrid Solberg · Capital Projects Director, Aarhus Municipality</footer>
+          </blockquote>
+          <blockquote class="vl-quote">
+            <p>“Their daylighting model eliminated 40% of our mechanical cooling demand while giving faculty studios warm, glare-free natural light all winter.”</p>
+            <footer>Prof. Malcolm Reid · Dean of Architecture, Pacific Rim Polytechnic</footer>
+          </blockquote>
+        </div>
+      </div>
+    </section>
+
+    <section id="studio-brief" class="vl-section">
+      <div class="vl-wrap vl-contact">
+        <div>
+          <p class="vl-eyebrow" style="color: var(--vl-bronze);">Commission Inquiries</p>
+          <h2 class="vl-section__title">Discuss a site or competition brief</h2>
+          <p class="vl-section__sub">We take on four major civic or cooperative commissions each year across Northern Europe and the Pacific Northwest.</p>
+          <p style="margin-top: 20px; font-size: 0.9rem; color: var(--vl-muted);">
+            Bredgade 45, 1260 København K<br />
+            studio@veldlind.example
+          </p>
+        </div>
+        <form class="vl-form" action="#studio-brief" method="post">
+          <div class="vl-form__row">
+            <div class="vl-field">
+              <label for="vl-name">Your Name</label>
+              <input id="vl-name" name="name" type="text" placeholder="Astrid Holm" />
+            </div>
+            <div class="vl-field">
+              <label for="vl-org">Organization</label>
+              <input id="vl-org" name="org" type="text" placeholder="City Housing Trust" />
+            </div>
+          </div>
+          <div class="vl-field">
+            <label for="vl-type">Project Typology</label>
+            <select id="vl-type" name="type">
+              <option>Civic / Cultural Facility</option>
+              <option>Mass Timber Housing</option>
+              <option>Adaptive Reuse Overbuild</option>
+              <option>Masterplan Feasibility</option>
+            </select>
+          </div>
+          <div class="vl-field">
+            <label for="vl-brief">Site &amp; Timeline Summary</label>
+            <textarea id="vl-brief" name="brief" rows="3" placeholder="4,200 m² corner lot, schematic target Q3 2026."></textarea>
+          </div>
+          <button type="submit" class="vl-btn vl-btn--primary">Send studio inquiry</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="vl-footer">
+    <div class="vl-wrap">
+      <div class="vl-footer__grid">
+        <div>
+          <h4>Veld &amp; Lind Architecture</h4>
+          <p style="margin: 0;">Low-carbon civic architecture and timber urbanism in Copenhagen and Vancouver.</p>
+        </div>
+        <div>
+          <h4>Practice</h4>
+          <ul>
+            <li><a href="#disciplines">Mass Timber</a></li>
+            <li><a href="#disciplines">Adaptive Reuse</a></li>
+            <li><a href="#voices">Collaborators</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Studios</h4>
+          <ul>
+            <li>Copenhagen · Bredgade 45</li>
+            <li>Vancouver · 210 Powell St</li>
+          </ul>
+        </div>
+        <div>
+          <h4>Credentials</h4>
+          <ul>
+            <li>MAA Registered Practice</li>
+            <li>AIBC Certified Firm</li>
+          </ul>
+        </div>
+      </div>
+      <p class="vl-footer__copy">© 2026 Veld &amp; Lind Arkitekter ApS. All rights reserved.</p>
+    </div>
+  </footer>
+</body>
+</html>
