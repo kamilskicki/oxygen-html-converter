@@ -4,7 +4,16 @@
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const { chromium } = require('playwright');
+const {
+  SKILL_MARKER_PREFIX_ATTR,
+  SKILL_MARKER_COLLECTION_ATTR,
+  loadPlaywright,
+  resolveChromiumPath,
+  createCssAndSecurityHelpers,
+  simplifyCalc,
+  fixGridAuto,
+  convertRemToPx,
+} = require('./shared.cjs');
 
 // Documented Oxygen 6.2 built-in breakpoints fallback when --breakpoints is omitted.
 const DEFAULT_BREAKPOINTS = [
@@ -15,37 +24,20 @@ const DEFAULT_BREAKPOINTS = [
   { id: 'breakpoint_phone_portrait', label: 'Phone Portrait', minWidth: null, maxWidth: 479, mediaQuery: '@media (max-width: 479px)', isBuiltin: true },
 ];
 
-const DEFAULT_OPSZ_OVERRIDES = {
-  newsreader: 16,
-};
-
-function resolveChromiumPath() {
-  if (process.env.OXY_CHROMIUM) return process.env.OXY_CHROMIUM;
-  try {
-    const pwDefault = chromium.executablePath();
-    if (pwDefault && fs.existsSync(pwDefault)) return undefined;
-  } catch {
-    // Fall through.
-  }
-  if (fs.existsSync('/usr/bin/chromium')) return '/usr/bin/chromium';
-  return undefined;
-}
-
 function usage() {
   return [
     'Usage:',
     '  node convert.cjs <reference.html | url> --prefix <pfx> --out <dir> [options]',
     '',
     'Options:',
-    '  --prefix <pfx>            Required unique class & variable prefix (e.g. pg1- or sd-01-)',
-    '  --out <dir | file.html>   Output directory (writes fragment.html, payload.json, report.json) or .html path',
+    '  --prefix <pfx>            Required unique class & variable prefix (e.g. hero-v1-)',
+    '  --out <dir | file.html>   Output directory (writes fragment.html, report.json) or .html path',
     '  --breakpoints <json>      Path to oxygen/get-breakpoints JSON output (default: Oxygen 6.2 built-ins)',
     '  --mode <auto|preserve|merged>  Conversion strategy (default: auto)',
-    '  --collection <name>       Selector collection name for payload.json',
-    '  --variables-collection <name>  Variables collection name for payload.json',
-    '  --post-id <id>            Optional post_id to include in payload.json',
+    '  --collection <name>       Selector collection name recorded in report.json (default: prefix without trailing "-")',
+    '  --variables-collection <name>  Variables collection name recorded in report.json (default: --collection)',
     '  --root-px <n>             Target site root font-size in px for rem conversion (default: 16)',
-    '  --opsz <Family=N>         Repeatable optical-size pin for variable Google Fonts (default: Newsreader=16)',
+    '  --opsz <Family=N>         Optional repeatable optical-size pin for variable Google Fonts (none by default)',
     '  --offline                 Block remote network requests while rendering local reference HTML',
     '  --insecure                Ignore TLS errors when converting an https:// reference URL',
     '  -h, --help                Show this help message',
@@ -76,9 +68,8 @@ function parseArgs(argv) {
     mode: 'auto',
     collection: null,
     variablesCollection: null,
-    postId: null,
     rootPx: 16,
-    opsz: { ...DEFAULT_OPSZ_OVERRIDES },
+    opsz: {},
     offline: false,
     insecure: false,
     help: false,
@@ -116,10 +107,6 @@ function parseArgs(argv) {
     }
 
     switch (key) {
-      case '--in':
-      case '--input':
-        opts.input = val;
-        break;
       case '--prefix':
         opts.prefix = val;
         break;
@@ -141,12 +128,6 @@ function parseArgs(argv) {
       case '--variables-collection':
         opts.variablesCollection = val;
         break;
-      case '--post-id': {
-        const n = Number.parseInt(val, 10);
-        if (!Number.isFinite(n) || n < 1) throw new Error(`Invalid --post-id "${val}"`);
-        opts.postId = n;
-        break;
-      }
       case '--root-px': {
         const n = Number.parseFloat(val);
         if (!Number.isFinite(n) || n <= 0) throw new Error(`Invalid --root-px "${val}"`);
@@ -230,35 +211,6 @@ function loadBreakpoints(filePath) {
   }
 
   return { bands, source };
-}
-
-// Pure CSS transform helpers (exported for unit tests and mirrored into browser evaluation).
-function simplifyCalc(cssText) {
-  let prev = String(cssText || '');
-  for (let pass = 0; pass < 4; pass += 1) {
-    let next = prev
-      .replace(/calc\(\s*(-?[\d.]+(?:px|em|rem|%|vh|vw|vmin|vmax|ch|ex|svh|dvh|lvh|fr|deg|rad|turn|s|ms)?)\s*\)/gi, '$1')
-      .replace(/calc\(\s*(-?[\d.]+)(px|em|rem|%)\s*\*\s*(-?[\d.]+)\s*\)/gi, (_, a, u, b) => `${Number((parseFloat(a) * parseFloat(b)).toFixed(4))}${u}`)
-      .replace(/calc\(\s*(-?[\d.]+)\s*\*\s*(-?[\d.]+)(px|em|rem|%)\s*\)/gi, (_, a, b, u) => `${Number((parseFloat(a) * parseFloat(b)).toFixed(4))}${u}`);
-    if (next === prev) break;
-    prev = next;
-  }
-  return prev;
-}
-
-function fixGridAuto(cssText) {
-  return String(cssText || '').replace(
-    /\b(grid-(?:column|row|area))\s*:\s*auto\s*(?=(!important)?\s*(?:;|$))/gi,
-    '$1: auto / auto'
-  );
-}
-
-function convertRemToPx(cssText, htmlPx) {
-  if (!Number.isFinite(htmlPx) || Math.abs(htmlPx - 16) < 0.001) return String(cssText || '');
-  return String(cssText || '').replace(/(-?(?:\d*\.)?\d+)rem\b/g, (_, num) => {
-    const px = Number((parseFloat(num) * htmlPx).toFixed(3));
-    return `${px}px`;
-  });
 }
 
 function createFontHelpers() {
@@ -411,7 +363,8 @@ function isUrl(target) {
 
 async function waitForReferenceReady(page, offline) {
   await page.waitForLoadState('networkidle', { timeout: offline ? 1000 : 12000 }).catch(() => {});
-  // If Tailwind Play CDN is loaded, wait briefly for its generated <style> to appear.
+  // If Tailwind Play CDN is loaded, wait briefly for its generated <style> to appear
+  // (match by injected --tw- rules rather than a magic rule-count threshold so small Tailwind pages don't stall).
   const hasTwScript = await page
     .evaluate(() => Boolean(document.querySelector('script[src*="tailwindcss"]')))
     .catch(() => false);
@@ -421,7 +374,9 @@ async function waitForReferenceReady(page, offline) {
         () =>
           [...document.styleSheets].some((s) => {
             try {
-              return !s.href && s.cssRules && s.cssRules.length > 30;
+              if (s.href) return false;
+              const txt = s.ownerNode && s.ownerNode.textContent ? s.ownerNode.textContent : '';
+              return /--tw-|tailwindcss/.test(txt) && s.cssRules && s.cssRules.length > 0;
             } catch {
               return false;
             }
@@ -439,18 +394,26 @@ async function waitForReferenceReady(page, offline) {
   await page.waitForTimeout(150);
 }
 
+function stripUrlHash(u) {
+  return String(u || '').split('#')[0];
+}
+
 async function convertHtmlToOxygen(opts) {
   if (!opts.input) throw new Error('Missing reference HTML file path or URL.');
   const prefix = normalizePrefix(opts.prefix);
+  const collection = opts.collection || prefix.replace(/-+$/, '');
+  const variablesCollection = opts.variablesCollection || collection;
   const { bands, source: bpSource } = loadBreakpoints(opts.breakpointsFile);
-  const targetUrl = isUrl(opts.input) ? opts.input : pathToFileURL(path.resolve(opts.input)).href;
+  const inputIsUrl = isUrl(opts.input);
+  const targetUrl = inputIsUrl ? opts.input : pathToFileURL(path.resolve(opts.input)).href;
 
-  if (!isUrl(opts.input) && !fs.existsSync(path.resolve(opts.input))) {
+  if (!inputIsUrl && !fs.existsSync(path.resolve(opts.input))) {
     throw new Error(`Reference HTML file not found: ${path.resolve(opts.input)}`);
   }
 
-  const executablePath = resolveChromiumPath();
-  const browser = await chromium.launch({
+  const pw = loadPlaywright();
+  const executablePath = resolveChromiumPath(pw);
+  const browser = await pw.chromium.launch({
     ...(executablePath ? { executablePath } : {}),
     headless: true,
     args: ['--no-sandbox'],
@@ -475,9 +438,36 @@ async function convertHtmlToOxygen(opts) {
     }
 
     const page = await context.newPage();
-    await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    let response = null;
+    try {
+      response = await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    } catch (err) {
+      throw new Error(`Refused: failed to load reference "${opts.input}": ${err.message}`);
+    }
+    if (inputIsUrl && response && response.status() >= 400) {
+      throw new Error(`Refused: reference URL returned HTTP ${response.status()} (${targetUrl}).`);
+    }
+    const postGotoUrl = response ? response.url() : page.url();
     await page.waitForLoadState('load', { timeout: opts.offline ? 2000 : 15000 }).catch(() => {});
     await waitForReferenceReady(page, Boolean(opts.offline));
+
+    // Guard against browser error pages and client-side / meta-refresh redirects
+    const finalUrl = page.url();
+    if (/^chrome-error:\/\//i.test(finalUrl) || (finalUrl === 'about:blank' && targetUrl !== 'about:blank')) {
+      throw new Error(
+        `Refused: reference landed on a browser error page (${finalUrl}); check for <meta http-equiv="refresh"> or script redirects.`
+      );
+    }
+    if (!inputIsUrl && stripUrlHash(finalUrl) !== stripUrlHash(targetUrl)) {
+      throw new Error(
+        `Refused: local reference redirected from ${targetUrl} to ${finalUrl} (meta refresh or script redirect).`
+      );
+    }
+    if (inputIsUrl && postGotoUrl && stripUrlHash(finalUrl) !== stripUrlHash(postGotoUrl)) {
+      throw new Error(
+        `Refused: reference redirected after initial load from ${postGotoUrl} to ${finalUrl} (meta refresh or script redirect).`
+      );
+    }
 
     // Mirror cross-origin <link rel="stylesheet"> rules that throw SecurityError on sheet.cssRules
     // (e.g. Google Fonts Material Symbols Outlined or external component stylesheets) into a readable <style>.
@@ -560,7 +550,21 @@ async function convertHtmlToOxygen(opts) {
     // Run full conversion inside the rendered reference DOM so real CSSOM,
     // computed styles, fonts, Tailwind CDN sheets, and layout dimensions are available.
     const result = await page.evaluate(
-      ({ prefix: P, bands: BANDS, mode: REQUESTED_MODE, rootPxTarget, rootPxByBand: ROOT_PX_BY_BAND, opszMap, isOffline: IS_OFFLINE, fontHelpersSrc }) => {
+      ({
+        prefix: P,
+        collection: COLLECTION,
+        markerPrefixAttr: MARKER_PREFIX_ATTR,
+        markerCollectionAttr: MARKER_COLLECTION_ATTR,
+        bands: BANDS,
+        mode: REQUESTED_MODE,
+        rootPxTarget,
+        rootPxByBand: ROOT_PX_BY_BAND,
+        opszMap,
+        isOffline: IS_OFFLINE,
+        isLocalInput: IS_LOCAL_INPUT,
+        fontHelpersSrc,
+        cssHelpersSrc,
+      }) => {
         const fontHelpers = new Function(`return (${fontHelpersSrc})()`)();
         const {
           SAFE_GENERIC_FONTS,
@@ -568,6 +572,15 @@ async function convertHtmlToOxygen(opts) {
           unquoteFont,
           normalizeFontFamily: normalizeFontFamilyShared,
         } = fontHelpers;
+        const cssHelpers = new Function(`return (${cssHelpersSrc})()`)();
+        const {
+          checkUrlSafety,
+          isLocalRelativeAssetUrl,
+          simplifyCalc: simplifyCalcShared,
+          fixGridAuto: fixGridAutoShared,
+          convertRemToPx: convertRemToPxShared,
+          inspectCssValueUrls,
+        } = cssHelpers;
 
         const quirks = {
           calc_simplified: 0,
@@ -580,7 +593,7 @@ async function convertHtmlToOxygen(opts) {
           cascade_fixes_added: 0,
           rem_converted_rules: 0,
           svg_sizes_synthesized: 0,
-          font_optical_sizing_added: 1,
+          font_optical_sizing_added: 0,
           opsz_variation_pinned: 0,
           background_none_expanded: 0,
           font_inherit_expanded: 0,
@@ -591,6 +604,20 @@ async function convertHtmlToOxygen(opts) {
         const droppedMedia = [];
         const droppedAtRules = [];
         const rawCustomCssProps = new Set();
+        const removedActiveContent = [];
+        const localAssetsMap = new Map();
+
+        const recordRemovedActive = (entry) => {
+          removedActiveContent.push(entry);
+        };
+        const recordLocalAsset = (kind, url, context) => {
+          const clean = String(url || '').trim();
+          if (!clean) return;
+          const key = `${kind}|${clean}`;
+          if (!localAssetsMap.has(key)) {
+            localAssetsMap.set(key, { kind, url: clean, context: context || kind });
+          }
+        };
 
         const RAW_CUSTOM_PROPS = new Set([
           'backdrop-filter', '-webkit-backdrop-filter', 'font-optical-sizing', 'font-variation-settings',
@@ -712,18 +739,30 @@ async function convertHtmlToOxygen(opts) {
             .join(' ');
 
         // Detect loaded webfonts using document.fonts / document.fonts.check(),
-        // plus declared Google Fonts links/@imports when running --offline.
-        const parseGoogleFontsHref = (href, outSet) => {
+        // plus declared Google Fonts links/@imports (tracking whether each requests an opsz axis).
+        const declaredGoogleFonts = new Set();
+        const staticGoogleFonts = new Set();
+        const variableOpszGoogleFonts = new Set();
+
+        const parseGoogleFontsHref = (href) => {
           if (!href || !href.includes('fonts.googleapis.com')) return;
-          for (const m of href.matchAll(/family=([^&:]+)/gi)) {
-            const fam = decodeURIComponent(m[1]).replace(/\+/g, ' ').split(':')[0].trim();
-            if (fam) outSet.add(fam.toLowerCase());
+          for (const m of href.matchAll(/family=([^&#]+)/gi)) {
+            const spec = decodeURIComponent(m[1]);
+            const parts = spec.split(':');
+            const fam = (parts[0] || '').replace(/\+/g, ' ').trim().toLowerCase();
+            if (!fam) continue;
+            declaredGoogleFonts.add(fam);
+            const axisSpec = parts.slice(1).join(':');
+            if (/\bopsz\b/i.test(axisSpec)) {
+              variableOpszGoogleFonts.add(fam);
+            } else {
+              staticGoogleFonts.add(fam);
+            }
           }
         };
 
-        const declaredGoogleFonts = new Set();
         for (const link of document.querySelectorAll('link[rel="stylesheet"][href*="fonts.googleapis.com"]')) {
-          parseGoogleFontsHref(link.getAttribute('href') || '', declaredGoogleFonts);
+          parseGoogleFontsHref(link.getAttribute('href') || '');
         }
         for (const sheet of document.styleSheets) {
           let rlist;
@@ -735,7 +774,7 @@ async function convertHtmlToOxygen(opts) {
           if (!rlist) continue;
           for (const r of rlist) {
             if (r instanceof CSSImportRule && r.href) {
-              parseGoogleFontsHref(r.href, declaredGoogleFonts);
+              parseGoogleFontsHref(r.href);
             }
           }
         }
@@ -832,28 +871,19 @@ async function convertHtmlToOxygen(opts) {
         };
 
         const simplifyCalcStr = (s) => {
-          let prev = s;
-          for (let pass = 0; pass < 4; pass += 1) {
-            const next = prev
-              .replace(/calc\(\s*(-?[\d.]+(?:px|em|rem|%|vh|vw|vmin|vmax|ch|ex|svh|dvh|lvh|fr|deg|rad|turn|s|ms)?)\s*\)/gi, '$1')
-              .replace(/calc\(\s*(-?[\d.]+)(px|em|rem|%)\s*\*\s*(-?[\d.]+)\s*\)/gi, (_, a, u, b) => `${Number((parseFloat(a) * parseFloat(b)).toFixed(4))}${u}`)
-              .replace(/calc\(\s*(-?[\d.]+)\s*\*\s*(-?[\d.]+)(px|em|rem|%)\s*\)/gi, (_, a, b, u) => `${Number((parseFloat(a) * parseFloat(b)).toFixed(4))}${u}`);
-            if (next === prev) break;
-            prev = next;
-          }
-          if (prev !== s) quirks.calc_simplified += 1;
-          return prev;
+          const next = simplifyCalcShared(s);
+          if (next !== s) quirks.calc_simplified += 1;
+          return next;
         };
 
         const fixGridAutoStr = (s) => {
-          const next = s.replace(/\b(grid-(?:column|row|area))\s*:\s*auto\s*(?=(!important)?\s*(?:;|$))/gi, '$1: auto / auto');
+          const next = fixGridAutoShared(s);
           if (next !== s) quirks.grid_auto_expanded += 1;
           return next;
         };
 
         const convertRemStr = (s, htmlPx) => {
-          if (Math.abs(htmlPx - rootPxTarget) < 0.001) return s;
-          const next = s.replace(/(-?(?:\d*\.)?\d+)rem\b/g, (_, n) => `${Number((parseFloat(n) * htmlPx).toFixed(3))}px`);
+          const next = convertRemToPxShared(s, htmlPx, rootPxTarget);
           if (next !== s) quirks.rem_converted_rules += 1;
           return next;
         };
@@ -884,6 +914,7 @@ async function convertHtmlToOxygen(opts) {
           return 'none';
         };
 
+        const DANGEROUS_CSS_PROPS = new Set(['behavior', '-moz-binding']);
         const rootVarValues = new Map();
         const normalizeDeclarations = (cssText, el, htmlPx, varRenameFn) => {
           let txt = cssText;
@@ -901,6 +932,26 @@ async function convertHtmlToOxygen(opts) {
           const hasProp = (p) => decls.some((d) => d.prop === p);
 
           for (const d of decls) {
+            const propLower = d.prop.toLowerCase();
+            if (DANGEROUS_CSS_PROPS.has(propLower)) {
+              recordRemovedActive({ kind: 'dangerous_css_prop', action: 'removed', attr: propLower, detail: `${propLower}: ${d.val.slice(0, 80)}` });
+              continue;
+            }
+            const urlCheck = inspectCssValueUrls(d.val);
+            if (!urlCheck.safe) {
+              recordRemovedActive({
+                kind: 'dangerous_css_url',
+                action: 'removed',
+                attr: propLower,
+                detail: urlCheck.reasons.join(', '),
+              });
+              continue;
+            }
+            for (const u of urlCheck.urls) {
+              if (isLocalRelativeAssetUrl(u, IS_LOCAL_INPUT)) {
+                recordLocalAsset('css_url', u, propLower);
+              }
+            }
             if (d.prop === 'font' && d.val.toLowerCase() === 'inherit') {
               quirks.font_inherit_expanded += 1;
               for (const fp of ['font-family', 'font-size', 'font-weight', 'font-style', 'line-height']) {
@@ -924,8 +975,23 @@ async function convertHtmlToOxygen(opts) {
               expanded.push({ prop: 'font-family', val: nf, imp: d.imp });
               let checkVal = nf;
               const varM = nf.match(/^var\(\s*(--[\w-]+)/);
-              if (varM && rootVarValues.has(varM[1])) checkVal = rootVarValues.get(varM[1]);
+              if (varM && rootVarValues.has(varM[1])) {
+                checkVal = normalizeFontFamilyShared(rootVarValues.get(varM[1]), loadedWebFonts) || rootVarValues.get(varM[1]);
+              }
               const firstFam = unquoteFont(splitTop(checkVal, ',')[0] || '').toLowerCase();
+              // General optical-size rule: only disable auto optical sizing when the reference
+              // requested a Google Font statically (without an opsz axis), because Oxygen auto-loads
+              // the variable font. Leave variable-opsz Google Fonts and non-Google fonts untouched.
+              if (
+                firstFam &&
+                staticGoogleFonts.has(firstFam) &&
+                !variableOpszGoogleFonts.has(firstFam) &&
+                !hasProp('font-optical-sizing') &&
+                !expanded.some((x) => x.prop === 'font-optical-sizing')
+              ) {
+                quirks.font_optical_sizing_added += 1;
+                expanded.push({ prop: 'font-optical-sizing', val: 'none', imp: '' });
+              }
               if (opszMap && Object.prototype.hasOwnProperty.call(opszMap, firstFam) && !hasProp('font-variation-settings')) {
                 quirks.opsz_variation_pinned += 1;
                 expanded.push({ prop: 'font-variation-settings', val: `'opsz' ${opszMap[firstFam]}`, imp: '' });
@@ -1040,11 +1106,260 @@ async function convertHtmlToOxygen(opts) {
               : 'preserve'
             : REQUESTED_MODE;
 
-        // Collect static limitations / non-native audit before DOM mutation
+        // Collect static limitations & sanitize hostile/active content across the entire document
         const body = document.body;
         const htmlEl = document.documentElement;
-        const scriptCount = document.querySelectorAll('script').length;
-        const noscriptCount = body.querySelectorAll('noscript').length;
+        const ACTIVE_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'base', 'template']);
+        const URL_ATTRS = new Set([
+          'href', 'src', 'action', 'formaction', 'xlink:href', 'poster', 'data', 'srcset', 'ping', 'background',
+        ]);
+        const IMAGE_URL_TAGS = new Set(['img', 'source', 'video']);
+
+        let scriptCount = 0;
+        let noscriptCount = 0;
+        let strippedEventHandlers = 0;
+
+        // Parse srcset candidates safely (handling commas inside data: URIs)
+        const parseSrcsetCandidates = (raw) => {
+          const s = String(raw || '').trim();
+          const out = [];
+          let i = 0;
+          while (i < s.length) {
+            while (i < s.length && /[\s,]/.test(s[i])) i += 1;
+            if (i >= s.length) break;
+            const start = i;
+            if (s.slice(i, i + 5).toLowerCase() === 'data:') {
+              // Data URI contains a comma; read until whitespace (or end)
+              while (i < s.length && !/\s/.test(s[i])) i += 1;
+            } else {
+              while (i < s.length && !/[\s,]/.test(s[i])) i += 1;
+            }
+            const url = s.slice(start, i);
+            while (i < s.length && /\s/.test(s[i])) i += 1;
+            const descStart = i;
+            let inParen = 0;
+            while (i < s.length && (s[i] !== ',' || inParen > 0)) {
+              if (s[i] === '(') inParen += 1;
+              else if (s[i] === ')') inParen = Math.max(0, inParen - 1);
+              i += 1;
+            }
+            const desc = s.slice(descStart, i).trim();
+            if (url) out.push({ url, desc });
+          }
+          return out;
+        };
+
+        const auditAndSanitizeNode = (rootNode, { mutate, location }) => {
+          const toRemove = [];
+          const walkDom = (node) => {
+            if (!node || !node.childNodes) return;
+            for (const child of [...node.childNodes]) {
+              if (child.nodeType !== 1) continue;
+              const tag = (child.localName || child.tagName || '').toLowerCase();
+
+              if (tag === 'script') {
+                scriptCount += 1;
+                recordRemovedActive({
+                  kind: 'script',
+                  action: 'removed',
+                  element: 'script',
+                  detail: location === 'template' ? '<script> inside <template>' : `<script> in <${location}>`,
+                });
+                if (mutate) toRemove.push(child);
+                continue;
+              }
+              if (tag === 'noscript') {
+                noscriptCount += 1;
+                if (mutate) toRemove.push(child);
+                continue;
+              }
+              if (tag === 'iframe' || tag === 'object' || tag === 'embed' || tag === 'base') {
+                const detailAttr = child.getAttribute('src') || child.getAttribute('data') || child.getAttribute('href') || '';
+                recordRemovedActive({
+                  kind: tag,
+                  action: 'removed',
+                  element: tag,
+                  detail: detailAttr ? `<${tag}> (${detailAttr.slice(0, 80)})` : `<${tag}>`,
+                });
+                if (mutate) toRemove.push(child);
+                continue;
+              }
+              if (tag === 'meta' && child.hasAttribute('http-equiv')) {
+                const eqVal = (child.getAttribute('http-equiv') || '').trim();
+                const contentVal = (child.getAttribute('content') || '').trim();
+                recordRemovedActive({
+                  kind: 'meta_http_equiv',
+                  action: 'removed',
+                  element: 'meta',
+                  attr: 'http-equiv',
+                  detail: `${eqVal}${contentVal ? `: ${contentVal.slice(0, 60)}` : ''}`,
+                });
+                if (mutate) toRemove.push(child);
+                continue;
+              }
+              if (tag === 'template') {
+                if (child.content) {
+                  auditAndSanitizeNode(child.content, { mutate: false, location: 'template' });
+                }
+                recordRemovedActive({
+                  kind: 'template',
+                  action: 'removed',
+                  element: 'template',
+                  detail: '<template> removed',
+                });
+                if (mutate) toRemove.push(child);
+                continue;
+              }
+              if (tag === 'style' && location === 'body') {
+                if (mutate) toRemove.push(child);
+                continue;
+              }
+
+              // Sanitize attributes on EVERY element (including inside <svg> and <math>)
+              for (const attr of [...child.attributes]) {
+                const attrLower = attr.name.toLowerCase();
+                if (/^on[a-z]+$/i.test(attrLower)) {
+                  strippedEventHandlers += 1;
+                  recordRemovedActive({
+                    kind: 'event_handler',
+                    action: 'removed',
+                    element: tag,
+                    attr: attrLower,
+                    detail: `${tag}[${attrLower}]`,
+                  });
+                  if (mutate) child.removeAttribute(attr.name);
+                  continue;
+                }
+                const localLower = (attr.localName || attrLower).toLowerCase();
+                const isUrlAttr = URL_ATTRS.has(attrLower) || (attrLower.endsWith(':href') && localLower === 'href');
+                if (!isUrlAttr) continue;
+
+                const rawVal = (attr.value || '').trim();
+                if (!rawVal) continue;
+
+                if (attrLower === 'srcset') {
+                  const cands = parseSrcsetCandidates(rawVal);
+                  const kept = [];
+                  let changed = false;
+                  for (const c of cands) {
+                    const chk = checkUrlSafety(c.url, 'image');
+                    if (chk.dangerous) {
+                      changed = true;
+                      recordRemovedActive({
+                        kind: 'dangerous_url_attr',
+                        action: 'removed',
+                        element: tag,
+                        attr: 'srcset',
+                        detail: `${tag}[srcset]: ${chk.reason}`,
+                      });
+                    } else {
+                      kept.push(c.desc ? `${c.url} ${c.desc}` : c.url);
+                      if (mutate && isLocalRelativeAssetUrl(c.url, IS_LOCAL_INPUT)) {
+                        recordLocalAsset('srcset', c.url, `${tag}[srcset]`);
+                      }
+                    }
+                  }
+                  if (mutate && changed) {
+                    if (kept.length > 0) child.setAttribute('srcset', kept.join(', '));
+                    else child.removeAttribute('srcset');
+                  }
+                  continue;
+                }
+
+                if (attrLower === 'ping') {
+                  const toks = rawVal.split(/\s+/).filter(Boolean);
+                  const kept = [];
+                  let changed = false;
+                  for (const tok of toks) {
+                    const chk = checkUrlSafety(tok, 'link');
+                    if (chk.dangerous) {
+                      changed = true;
+                      recordRemovedActive({
+                        kind: 'dangerous_url_attr',
+                        action: 'removed',
+                        element: tag,
+                        attr: 'ping',
+                        detail: `${tag}[ping]: ${chk.reason}`,
+                      });
+                    } else {
+                      kept.push(tok);
+                    }
+                  }
+                  if (mutate && changed) {
+                    if (kept.length > 0) child.setAttribute('ping', kept.join(' '));
+                    else child.removeAttribute('ping');
+                  }
+                  continue;
+                }
+
+                const ctx =
+                  (attrLower === 'src' && IMAGE_URL_TAGS.has(tag)) ||
+                  (attrLower === 'poster' && tag === 'video')
+                    ? 'image'
+                    : 'link';
+                const chk = checkUrlSafety(rawVal, ctx);
+                if (chk.dangerous) {
+                  recordRemovedActive({
+                    kind: 'dangerous_url_attr',
+                    action: 'removed',
+                    element: tag,
+                    attr: attrLower,
+                    detail: `${tag}[${attrLower}]: ${chk.reason}`,
+                  });
+                  if (mutate) {
+                    if (attr.namespaceURI) child.removeAttributeNS(attr.namespaceURI, attr.localName);
+                    child.removeAttribute(attr.name);
+                  }
+                  continue;
+                }
+
+                // Flag external form action / formaction explicitly (not silently ignored, not falsely claimed stripped)
+                if ((attrLower === 'action' && tag === 'form') || attrLower === 'formaction') {
+                  if (/^(?:https?:)?\/\//i.test(rawVal)) {
+                    recordRemovedActive({
+                      kind: 'external_form_action',
+                      action: 'flagged',
+                      element: tag,
+                      attr: attrLower,
+                      detail: rawVal.slice(0, 120),
+                    });
+                  }
+                }
+
+                // Warn on local relative image/poster assets
+                if (mutate && ctx === 'image' && isLocalRelativeAssetUrl(rawVal, IS_LOCAL_INPUT)) {
+                  recordLocalAsset(attrLower === 'poster' ? 'poster' : 'img_src', rawVal, `${tag}[${attrLower}]`);
+                }
+              }
+
+              walkDom(child);
+            }
+          };
+          walkDom(rootNode);
+          for (const rem of toRemove) rem.remove();
+        };
+
+        // Audit <head> active elements (base, meta http-equiv, script, iframe/object/embed/template)
+        if (document.head) {
+          auditAndSanitizeNode(document.head, { mutate: false, location: 'head' });
+        }
+        // Sanitize <body> attributes (on*, background) and remove/neutralise active content inside <body>
+        for (const attr of [...body.attributes]) {
+          const al = attr.name.toLowerCase();
+          if (/^on[a-z]+$/i.test(al)) {
+            strippedEventHandlers += 1;
+            recordRemovedActive({ kind: 'event_handler', action: 'removed', element: 'body', attr: al, detail: `body[${al}]` });
+            body.removeAttribute(attr.name);
+          } else if (al === 'background') {
+            const chk = checkUrlSafety(attr.value, 'image');
+            if (chk.dangerous) {
+              recordRemovedActive({ kind: 'dangerous_url_attr', action: 'removed', element: 'body', attr: al, detail: `body[${al}]: ${chk.reason}` });
+              body.removeAttribute(attr.name);
+            }
+          }
+        }
+        auditAndSanitizeNode(body, { mutate: true, location: 'body' });
+
         const buttonCount = body.querySelectorAll('button').length;
         const formCount = body.querySelectorAll('form').length;
         const formControlCount = body.querySelectorAll('input, select, textarea').length;
@@ -1059,17 +1374,11 @@ async function convertHtmlToOxygen(opts) {
             emptySrcImgs.push(img.getAttribute('alt') || img.className || '<img>');
           }
         }
-        let strippedEventHandlers = 0;
-        for (const el of [body, ...body.querySelectorAll('*')]) {
-          for (const attr of [...el.attributes]) {
-            if (/^on[a-z]+$/i.test(attr.name)) strippedEventHandlers += 1;
-          }
-        }
 
         // Shared UA default computation (derives un-authored UA defaults from reference computed styles
         // so Oxygen's Modern Normalize zeroing of margin/padding/form-control typography doesn't break parity).
         const UA_TAGS_SEL =
-          'h1,h2,h3,h4,h5,h6,p,pre,dl,dd,ul,ol,menu,blockquote,figure,hr,strong,b,small,td,th,details,summary,fieldset,legend,button,input,select,textarea';
+          'h1,h2,h3,h4,h5,h6,p,pre,code,kbd,samp,dl,dd,ul,ol,menu,blockquote,figure,hr,strong,b,small,td,th,details,summary,fieldset,legend,button,input,select,textarea';
         const UA_EM_DEFAULTS = {
           h1: { 'margin-top': '0.67em', 'margin-bottom': '0.67em', 'font-size': '2em', 'font-weight': 'bold' },
           h2: { 'margin-top': '0.83em', 'margin-bottom': '0.83em', 'font-size': '1.5em', 'font-weight': 'bold' },
@@ -1176,6 +1485,11 @@ async function convertHtmlToOxygen(opts) {
             const nf = normalizeFontStack(cs.fontFamily);
             if (nf) out.push(['font-family', nf]);
           }
+          // Modern Normalize forces monospace on pre/code/kbd/samp; if the reference inherited the parent font
+          // (e.g. via a universal reset), restate inherit so Oxygen does not force monospace.
+          if ((tag === 'pre' || tag === 'code' || tag === 'kbd' || tag === 'samp') && !aprops.has('font-family') && cs.fontFamily === pcs.fontFamily) {
+            out.push(['font-family', 'inherit']);
+          }
 
           // 6. Controls, table cells, fieldset, legend, summary/details: padding derived from computed styles
           if (UA_PADDING_TAGS.has(tag)) {
@@ -1249,6 +1563,30 @@ async function convertHtmlToOxygen(opts) {
           }
 
           return out;
+        };
+
+        // Oxygen maps container tags like <li> to <li class="oxy-container"> and wraps direct
+        // text nodes in a block <div class="oxy-text">. When such an element has a static inline
+        // ::before/::after pseudo-element (e.g. li::before { content: "→ "; }), the block <div>
+        // forces an unintended line break after ::before. Wrapping direct text in <span> makes
+        // Oxygen emit an inline <span class="oxy-text"> instead, preserving inline flow.
+        const INLINE_PSEUDO_CONTAINER_TAGS = new Set(['li', 'dt', 'dd', 'figcaption', 'td', 'th', 'blockquote', 'summary']);
+        const needsInlineTextWrapForPseudo = (el) => {
+          const tag = el && el.tagName ? el.tagName.toLowerCase() : '';
+          if (!INLINE_PSEUDO_CONTAINER_TAGS.has(tag)) return false;
+          const hasDirectText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+          if (!hasDirectText) return false;
+          const cs = getComputedStyle(el);
+          if (!['list-item', 'block', 'table-cell'].includes(cs.display)) return false;
+          for (const pseudo of ['::before', '::after']) {
+            const ps = getComputedStyle(el, pseudo);
+            const c = (ps.content || '').trim();
+            if (!c || c === 'none' || c === 'normal' || c === '""' || c === "''") continue;
+            if (ps.position === 'static' && (ps.display === 'inline' || ps.display === 'inline-block')) {
+              return true;
+            }
+          }
+          return false;
         };
 
         // Helper: strip layout props sitting next to display:none and move to showing breakpoint(s)
@@ -1636,14 +1974,13 @@ async function convertHtmlToOxygen(opts) {
             scratch.removeAttribute('style');
             let any = false;
 
-            if (el === body && state === '') {
-              scratch.style.setProperty('font-optical-sizing', 'none');
-              any = true;
-            }
-
             for (const r of rules) {
               for (const d of r.decls) {
                 if (d.prop.startsWith('--')) continue;
+                if (DANGEROUS_CSS_PROPS.has(d.prop.toLowerCase())) {
+                  recordRemovedActive({ kind: 'dangerous_css_prop', action: 'removed', attr: d.prop.toLowerCase(), detail: `${d.prop}: ${d.val.slice(0, 80)}` });
+                  continue;
+                }
                 if (r.star) {
                   if (d.prop === 'box-sizing') continue;
                   if (/^border/.test(d.prop) && !(hasBorderUtil || BORDER_TAGS.has(tag))) continue;
@@ -1657,6 +1994,16 @@ async function convertHtmlToOxygen(opts) {
                   if (cv) v = cv.trim();
                 }
                 if (el === body && r.spec >= 0 && r.spec < 100 && d.val === 'inherit') continue;
+                const urlCheck = inspectCssValueUrls(v);
+                if (!urlCheck.safe) {
+                  recordRemovedActive({ kind: 'dangerous_css_url', action: 'removed', attr: d.prop.toLowerCase(), detail: urlCheck.reasons.join(', ') });
+                  continue;
+                }
+                for (const u of urlCheck.urls) {
+                  if (isLocalRelativeAssetUrl(u, IS_LOCAL_INPUT)) {
+                    recordLocalAsset('css_url', u, d.prop.toLowerCase());
+                  }
+                }
                 if (d.prop === 'font-family') v = normalizeFontStack(v);
                 v = convertRemStr(simplifyCalcStr(v), htmlPx);
                 scratch.style.setProperty(d.prop, v, d.imp);
@@ -1748,7 +2095,7 @@ async function convertHtmlToOxygen(opts) {
 
           const elems = [body, ...body.querySelectorAll('*')]
             .filter((el) => !el.closest('svg') || el.tagName.toLowerCase() === 'svg')
-            .filter((el) => !['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName));
+            .filter((el) => !['SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'BASE', 'TEMPLATE'].includes(el.tagName));
 
           const classOf = new Map();
           const styleKeys = new Map();
@@ -1838,13 +2185,17 @@ async function convertHtmlToOxygen(opts) {
 
           const serialize = (el) => {
             const tag = el.tagName.toLowerCase();
+            if (ACTIVE_TAGS.has(tag) || tag === 'style' || tag === 'noscript') return '';
+            if (tag === 'meta' && el.hasAttribute('http-equiv')) return '';
             if (tag === 'svg') {
               const c = el.cloneNode(true);
               c.removeAttribute('class');
               c.removeAttribute('style');
               c.querySelectorAll('[class]').forEach((x) => x.removeAttribute('class'));
-              for (const a of [...c.attributes]) {
-                if (/^on[a-z]+$/i.test(a.name)) c.removeAttribute(a.name);
+              for (const node of [c, ...c.querySelectorAll('*')]) {
+                for (const a of [...node.attributes]) {
+                  if (/^on[a-z]+$/i.test(a.name)) node.removeAttribute(a.name);
+                }
               }
               if (classOf.has(el)) c.setAttribute('class', classOf.get(el));
               return c.outerHTML;
@@ -1857,21 +2208,26 @@ async function convertHtmlToOxygen(opts) {
             const cls = classOf.get(el);
             let s = `<${tag}${cls ? ` class="${cls}"` : ''}${attrs.join('')}>`;
             if (VOID.has(tag)) return s;
+            const wrapDirectText = needsInlineTextWrapForPseudo(el);
             for (const n of el.childNodes) {
-              if (n.nodeType === 3) s += escText(n.textContent);
-              else if (n.nodeType === 1 && !['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(n.tagName)) s += serialize(n);
+              if (n.nodeType === 3) {
+                s += wrapDirectText && n.textContent.trim() ? `<span>${escText(n.textContent)}</span>` : escText(n.textContent);
+              } else if (n.nodeType === 1 && !['SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'BASE', 'TEMPLATE'].includes(n.tagName)) s += serialize(n);
             }
             return `${s}</${tag}>`;
           };
 
           let inner = '';
           for (const n of body.childNodes) {
-            if (n.nodeType === 1 && !['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(n.tagName)) inner += serialize(n);
+            if (n.nodeType === 1 && !['SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'BASE', 'TEMPLATE'].includes(n.tagName)) inner += serialize(n);
             else if (n.nodeType === 3 && n.textContent.trim()) inner += escText(n.textContent);
           }
 
           const wrapAttrs =
-            (wrapDir ? ` dir="${escAttr(wrapDir)}"` : '') + (wrapLang ? ` lang="${escAttr(wrapLang)}"` : '');
+            ` ${MARKER_PREFIX_ATTR}="${escAttr(P)}"` +
+            ` ${MARKER_COLLECTION_ATTR}="${escAttr(COLLECTION)}"` +
+            (wrapDir ? ` dir="${escAttr(wrapDir)}"` : '') +
+            (wrapLang ? ` lang="${escAttr(wrapLang)}"` : '');
           const wrapCls = classOf.get(body) || WRAP;
           const htmlFrag = `<div class="${wrapCls}"${wrapAttrs}>${inner}</div>`;
           const cssOut = cssChunks.join('\n');
@@ -1892,6 +2248,8 @@ async function convertHtmlToOxygen(opts) {
             font_stack_rewrites: [...fontStackRewritesMap.entries()].map(([from, to]) => ({ from, to })),
             breakpoint_remaps: [...breakpointRemapsMap.values()],
             raw_custom_css_props: [...rawCustomCssProps].sort(),
+            removed_active_content: removedActiveContent,
+            local_assets: [...localAssetsMap.values()],
             warnings,
             dropped_media: [...new Set(droppedMedia)],
             dropped_at_rules: [...new Set(droppedAtRules)],
@@ -1993,8 +2351,6 @@ async function convertHtmlToOxygen(opts) {
           rules.get(k).decls.push(text.trim());
         };
 
-        // Always disable automatic optical sizing on root wrapper for Oxygen variable Google Fonts
-        addRule('.' + WRAP, 0, 'font-optical-sizing: none;', true);
         if (Math.abs((ROOT_PX_BY_BAND[0] || 16) - rootPxTarget) >= 0.001) {
           addRule('.' + WRAP, 0, `font-size: ${ROOT_PX_BY_BAND[0]}px;`, true);
         }
@@ -2044,6 +2400,21 @@ async function convertHtmlToOxygen(opts) {
                 const v = rule.style.getPropertyValue(p);
                 const imp = rule.style.getPropertyPriority(p) ? ' !important' : '';
                 if (p.startsWith('--')) {
+                  const varUrlCheck = inspectCssValueUrls(v);
+                  if (!varUrlCheck.safe) {
+                    recordRemovedActive({
+                      kind: 'dangerous_css_url',
+                      action: 'removed',
+                      attr: p,
+                      detail: varUrlCheck.reasons.join(', '),
+                    });
+                    continue;
+                  }
+                  for (const u of varUrlCheck.urls) {
+                    if (isLocalRelativeAssetUrl(u, IS_LOCAL_INPUT)) {
+                      recordLocalAsset('css_url', u, p);
+                    }
+                  }
                   // Normalize font-family stacks stored in :root variables too
                   const isFontVar =
                     fontVarNames.has(p) ||
@@ -2160,7 +2531,7 @@ async function convertHtmlToOxygen(opts) {
             let matched = false;
             for (const rawPart of splitTop(rule.selectorText, ',')) {
               const p = rawPart.trim();
-              if (!p || PSEUDO_SKIP_RE.test(p)) continue;
+              if (!p || p === '*' || PSEUDO_SKIP_RE.test(p)) continue;
               try {
                 if (el.matches(p.replace(/^body\b/, '[data-oxy-skill-wrap]'))) {
                   matched = true;
@@ -2233,6 +2604,11 @@ async function convertHtmlToOxygen(opts) {
           el.removeAttribute('style');
         }
 
+        // Detect container elements with inline ::before/::after before class rewriting
+        const inlinePseudoWrapEls = [...wrapper.querySelectorAll('li, dt, dd, figcaption, td, th, blockquote, summary')].filter(
+          (el) => !el.closest('svg') && needsInlineTextWrapForPseudo(el)
+        );
+
         // Rewrite DOM classes with prefix, then apply synthesized classes
         for (const el of wrapper.querySelectorAll('[class]')) {
           if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') continue;
@@ -2242,6 +2618,15 @@ async function convertHtmlToOxygen(opts) {
         for (const [el, c] of pendingClasses) {
           if (el === wrapper) continue;
           el.classList.add(c);
+        }
+        for (const el of inlinePseudoWrapEls) {
+          for (const n of [...el.childNodes]) {
+            if (n.nodeType === 3 && n.textContent.trim().length > 0) {
+              const sp = document.createElement('span');
+              sp.textContent = n.textContent;
+              el.replaceChild(sp, n);
+            }
+          }
         }
 
         // Strip scripts, styles, noscripts, and inline on* event handlers
@@ -2433,7 +2818,10 @@ async function convertHtmlToOxygen(opts) {
 
         const escAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
         const wrapAttrs =
-          (wrapDir ? ` dir="${escAttr(wrapDir)}"` : '') + (wrapLang ? ` lang="${escAttr(wrapLang)}"` : '');
+          ` ${MARKER_PREFIX_ATTR}="${escAttr(P)}"` +
+          ` ${MARKER_COLLECTION_ATTR}="${escAttr(COLLECTION)}"` +
+          (wrapDir ? ` dir="${escAttr(wrapDir)}"` : '') +
+          (wrapLang ? ` lang="${escAttr(wrapLang)}"` : '');
         const htmlFrag = `<div class="${WRAP}"${wrapAttrs}>${wrapper.innerHTML}</div>`.replace(/\n\s*\n/g, '\n');
         const cssText = cssOut.join('\n');
 
@@ -2453,6 +2841,8 @@ async function convertHtmlToOxygen(opts) {
           font_stack_rewrites: [...fontStackRewritesMap.entries()].map(([from, to]) => ({ from, to })),
           breakpoint_remaps: [...breakpointRemapsMap.values()],
           raw_custom_css_props: [...rawCustomCssProps].sort(),
+          removed_active_content: removedActiveContent,
+          local_assets: [...localAssetsMap.values()],
           warnings,
           dropped_media: [...new Set(droppedMedia)],
           dropped_at_rules: [...new Set(droppedAtRules)],
@@ -2471,20 +2861,26 @@ async function convertHtmlToOxygen(opts) {
       },
       {
         prefix,
+        collection,
+        markerPrefixAttr: SKILL_MARKER_PREFIX_ATTR,
+        markerCollectionAttr: SKILL_MARKER_COLLECTION_ATTR,
         bands,
         rootPxTarget: opts.rootPx ?? 16,
         rootPxByBand,
-        opszMap: opts.opsz || DEFAULT_OPSZ_OVERRIDES,
+        opszMap: opts.opsz || {},
         mode: opts.mode || 'auto',
         isOffline: Boolean(opts.offline),
+        isLocalInput: !inputIsUrl,
         fontHelpersSrc: createFontHelpers.toString(),
+        cssHelpersSrc: createCssAndSecurityHelpers.toString(),
       }
     );
 
-    const collection = opts.collection || prefix.replace(/-+$/, '');
-    const variablesCollection = opts.variablesCollection || collection;
-
+    const removedActive = Array.isArray(result.removed_active_content) ? result.removed_active_content : [];
+    const localAssets = Array.isArray(result.local_assets) ? result.local_assets : [];
+    const reportWarnings = Array.isArray(result.warnings) ? [...result.warnings] : [];
     const nonNativeNotes = [];
+
     if (result.limitations.buttons_converted_to_textlink > 0) {
       nonNativeNotes.push(
         `${result.limitations.buttons_converted_to_textlink} <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler.`
@@ -2495,10 +2891,28 @@ async function convertHtmlToOxygen(opts) {
         `${result.limitations.forms_plain_inputs_only} <form> / ${result.limitations.form_controls} input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions).`
       );
     }
-    if (result.limitations.scripts_stripped > 0 || result.limitations.event_handlers_stripped > 0) {
+
+    const actuallyRemoved = removedActive.filter((x) => x.action === 'removed');
+    const flaggedExternalForms = removedActive.filter((x) => x.kind === 'external_form_action');
+    if (actuallyRemoved.length > 0) {
+      const byKind = new Map();
+      for (const item of actuallyRemoved) {
+        byKind.set(item.kind, (byKind.get(item.kind) || 0) + 1);
+      }
+      const breakdown = [...byKind.entries()].map(([k, n]) => `${n} ${k}`).join(', ');
       nonNativeNotes.push(
-        `Stripped ${result.limitations.scripts_stripped} <script> tag(s) and ${result.limitations.event_handlers_stripped} inline on* handler(s): client-side JS interactions will not run unless rebuilt with oxygen/set-element-interactions.`
+        `Removed ${actuallyRemoved.length} active-content item(s) (${breakdown}); see report.json removed_active_content for details.`
       );
+    }
+    for (const extForm of flaggedExternalForms) {
+      const msg = `External form target preserved (not stripped): <${extForm.element} ${extForm.attr}="${extForm.detail}"> — verify or replace before publishing.`;
+      reportWarnings.push(msg);
+      nonNativeNotes.push(msg);
+    }
+    for (const asset of localAssets) {
+      const msg = `Local relative asset "${asset.url}" (${asset.context}) will not load on WordPress: host it at an absolute https:// URL or inline small SVG/PNG assets as a data URI.`;
+      reportWarnings.push(msg);
+      nonNativeNotes.push(msg);
     }
     if (result.limitations.empty_src_imgs.length > 0) {
       nonNativeNotes.push(
@@ -2514,6 +2928,8 @@ async function convertHtmlToOxygen(opts) {
     const report = {
       source: opts.input,
       prefix,
+      collection,
+      variables_collection: variablesCollection,
       mode: result.mode,
       breakpoints_source: bpSource,
       breakpoints: bands.map((b) => ({ id: b.id, maxWidth: b.maxWidth, mediaQuery: b.mediaQuery, probeWidth: b.probeWidth })),
@@ -2526,18 +2942,13 @@ async function convertHtmlToOxygen(opts) {
       font_stack_rewrites: result.font_stack_rewrites || [],
       breakpoint_remaps: result.breakpoint_remaps || [],
       raw_custom_css_props: result.raw_custom_css_props,
+      removed_active_content: removedActive,
+      local_assets: localAssets,
       non_native_notes: nonNativeNotes,
       limitations: result.limitations,
       dropped_media: result.dropped_media,
       dropped_at_rules: result.dropped_at_rules,
-      warnings: result.warnings,
-    };
-
-    const payload = {
-      ...(opts.postId ? { post_id: opts.postId } : {}),
-      html: result.fragment,
-      collection,
-      variables_collection: variablesCollection,
+      warnings: reportWarnings,
     };
 
     let outputFiles = null;
@@ -2545,25 +2956,21 @@ async function convertHtmlToOxygen(opts) {
       const outAbs = path.resolve(opts.out);
       if (/\.html?$/i.test(outAbs)) {
         fs.mkdirSync(path.dirname(outAbs), { recursive: true });
-        const payloadPath = outAbs.replace(/\.html?$/i, '.payload.json');
         const reportPath = outAbs.replace(/\.html?$/i, '.report.json');
         fs.writeFileSync(outAbs, result.fragment, 'utf8');
-        fs.writeFileSync(payloadPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
         fs.writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
-        outputFiles = { fragment: outAbs, payload: payloadPath, report: reportPath };
+        outputFiles = { fragment: outAbs, report: reportPath };
       } else {
         fs.mkdirSync(outAbs, { recursive: true });
         const fragPath = path.join(outAbs, 'fragment.html');
-        const payloadPath = path.join(outAbs, 'payload.json');
         const reportPath = path.join(outAbs, 'report.json');
         fs.writeFileSync(fragPath, result.fragment, 'utf8');
-        fs.writeFileSync(payloadPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
         fs.writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
-        outputFiles = { fragment: fragPath, payload: payloadPath, report: reportPath };
+        outputFiles = { fragment: fragPath, report: reportPath };
       }
     }
 
-    return { fragment: result.fragment, css: result.css, html: result.html, payload, report, outputFiles };
+    return { fragment: result.fragment, css: result.css, html: result.html, report, outputFiles };
   } finally {
     await browser.close();
   }
@@ -2589,8 +2996,12 @@ async function main(argv = process.argv.slice(2)) {
   for (const r of res.report.breakpoint_remaps || []) {
     console.error(formatBreakpointRemapWarning(r));
   }
+  for (const asset of res.report.local_assets || []) {
+    console.error(`Warning: local relative asset "${asset.url}" (${asset.context}) will not load on WordPress; use an absolute URL or data URI.`);
+  }
   const summary = {
     prefix: res.report.prefix,
+    collection: res.report.collection,
     mode: res.report.mode,
     stats: res.report.stats,
     quirks_applied: res.report.quirks_applied,
@@ -2599,6 +3010,12 @@ async function main(argv = process.argv.slice(2)) {
       : {}),
     ...(res.report.breakpoint_remaps && res.report.breakpoint_remaps.length
       ? { breakpoint_remaps: res.report.breakpoint_remaps }
+      : {}),
+    ...(res.report.removed_active_content && res.report.removed_active_content.length
+      ? { removed_active_content: res.report.removed_active_content }
+      : {}),
+    ...(res.report.local_assets && res.report.local_assets.length
+      ? { local_assets: res.report.local_assets }
       : {}),
     non_native_notes: res.report.non_native_notes,
     output: res.outputFiles,
