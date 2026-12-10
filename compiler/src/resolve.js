@@ -89,8 +89,8 @@ function isZeroCssLength(val) {
 function addCssLengths(a, b) {
   if (!a || isZeroCssLength(a)) return b || '0px';
   if (!b || isZeroCssLength(b)) return a;
-  const ma = /^(-?\d*\.?\d+)(px|rem|em|%|vw|vh)$/i.exec(a.trim());
-  const mb = /^(-?\d*\.?\d+)(px|rem|em|%|vw|vh)$/i.exec(b.trim());
+  const ma = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|rem|em|%|vw|vh)$/i.exec(a.trim());
+  const mb = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|rem|em|%|vw|vh)$/i.exec(b.trim());
   if (ma && mb && ma[2].toLowerCase() === mb[2].toLowerCase()) {
     const sum = parseFloat((parseFloat(ma[1]) + parseFloat(mb[1])).toFixed(4));
     return sum + ma[2].toLowerCase();

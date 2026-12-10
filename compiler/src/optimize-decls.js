@@ -316,8 +316,8 @@ function zeroForCssUnit(unit) {
 
 function simplifyCalcExprBody(rawBody) {
   let s = rawBody.replace(/\s+/g, ' ').trim();
-  const NUM = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))';
-  const DIM = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))(px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)';
+  const NUM = '([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))';
+  const DIM = '([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))(px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)';
 
   for (let pass = 0; pass < 8; pass++) {
     const prev = s;
@@ -336,7 +336,7 @@ function simplifyCalcExprBody(rawBody) {
     });
 
     // 2. Single-token parens: (2rem) -> 2rem, (1) -> 1
-    s = s.replace(/\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[a-z%]+)?)\s*\)/gi, '$1');
+    s = s.replace(/\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[a-z%]+)?)\s*\)/gi, '$1');
 
     // 3. Dimension * 0 or 0 * Dimension (only when isolated from other * or /)
     s = s.replace(new RegExp('(^|[\\s(+-])' + DIM + '\\s*\\*\\s*0(?:\\.0+)?(?=$|[\\s)+-])', 'gi'), (_, pre, _n, unit) => {
@@ -410,7 +410,7 @@ function simplifyCalcInValue(val) {
       const end = skipBalanced(flat, i + 4, '(', ')');
       const inner = flat.slice(i + 5, end - 1);
       const simp = simplifyCalcExprBody(inner);
-      if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)?$/i.test(simp)) {
+      if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)?$/i.test(simp)) {
         out += simp;
       } else {
         out += 'calc(' + simp + ')';
@@ -976,8 +976,8 @@ function isSafeToElideInheritedProp(prop, val, parentVal, canonicalize) {
   if (RELATIVE_INH_VALUE_RE.test(val) || RELATIVE_INH_VALUE_RE.test(parentVal)) return false;
 
   if (prop === 'line-height') {
-    const uNum = /^\d*\.?\d+$/;
-    const pxNum = /^\d*\.?\d+px$/i;
+    const uNum = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+    const pxNum = /^(?:\d+(?:\.\d+)?|\.\d+)px$/i;
     if (val === 'normal' && parentVal === 'normal') return true;
     if (uNum.test(val) && uNum.test(parentVal)) {
       return Math.abs(parseFloat(val) - parseFloat(parentVal)) < 0.0001;

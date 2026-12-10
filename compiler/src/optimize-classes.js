@@ -531,7 +531,7 @@ const RADIUS_TOKEN_PROPS = new Set([
 ]);
 
 const CONCRETE_COLOR_RE = /^(?:#[0-9a-f]{3,8}|rgba?\([^()]+\)|hsla?\([^()]+\)|oklch\([^()]+\)|oklab\([^()]+\))$/i;
-const CONCRETE_LEN_RE = /^\d*\.?\d+(?:px|rem)$/i;
+const CONCRETE_LEN_RE = /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem)$/i;
 
 function isTrivialTokenColor(val) {
   const s = val.replace(/\s+/g, '').toLowerCase();

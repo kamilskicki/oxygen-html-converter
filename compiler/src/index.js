@@ -25,6 +25,39 @@ function captureSvgBoxes() {
   return boxes;
 }
 
+function replaceHostFunctionalPseudo(sel, hostAttrSel) {
+  const lower = sel.toLowerCase();
+  if (lower.indexOf(':host(') === -1) return sel;
+  const len = sel.length;
+  let out = '';
+  let i = 0;
+  while (i < len) {
+    const idx = lower.indexOf(':host(', i);
+    if (idx === -1) {
+      out += sel.slice(i);
+      break;
+    }
+    const closeIdx = sel.indexOf(')', idx + 6);
+    if (closeIdx === -1) {
+      // No ')' anywhere in the remainder: no further :host(...) can match.
+      out += sel.slice(i);
+      break;
+    }
+    if (closeIdx === idx + 6) {
+      // Empty :host() does not match :host(<compound-selector>)
+      out += sel.slice(i, idx + 6);
+      i = idx + 6;
+      continue;
+    }
+    // Strip leading whitespace inside (...), preserving at least 1 char (matching greedy \s*([^)]+))
+    let innerStart = idx + 6;
+    while (innerStart < closeIdx - 1 && /\s/.test(sel[innerStart])) innerStart++;
+    out += sel.slice(i, idx) + hostAttrSel + sel.slice(innerStart, closeIdx);
+    i = closeIdx + 1;
+  }
+  return out;
+}
+
 function scopeShadowCssText(cssText, hostAttrSel) {
   if (!cssText || !cssText.trim()) return '';
   const clean = stripCssComments(cssText);
@@ -64,7 +97,7 @@ function scopeShadowCssText(cssText, hostAttrSel) {
           const s = sel.trim();
           if (!s) return s;
           if (/:host\b/i.test(s)) {
-            return s.replace(/:host\(\s*([^)]+)\s*\)/gi, hostAttrSel + '$1').replace(/:host\b/gi, hostAttrSel);
+            return replaceHostFunctionalPseudo(s, hostAttrSel).replace(/:host\b/gi, hostAttrSel);
           }
           return hostAttrSel + ' ' + s;
         }).filter(Boolean);

@@ -1423,6 +1423,45 @@
         } catch (e) {}
     }
 
+    function forEachQuotedString(text, cb) {
+        var len = text.length;
+        var i = 0;
+        while (i < len) {
+            var ch = text.charAt(i);
+            if (ch === '"' || ch === "'") {
+                var q = ch;
+                var start = i + 1;
+                i++;
+                var closed = false;
+                while (i < len) {
+                    var c = text.charAt(i);
+                    if (c === '\\') {
+                        if (i + 1 < len && text.charAt(i + 1) !== '\n' && text.charAt(i + 1) !== '\r') {
+                            i += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    if (c === q) {
+                        closed = true;
+                        break;
+                    }
+                    i++;
+                }
+                if (closed) {
+                    if (i > start) {
+                        cb(text.slice(start, i));
+                    }
+                    i++;
+                } else if (i < len) {
+                    i++;
+                }
+                continue;
+            }
+            i++;
+        }
+    }
+
     function parseImageSetArgs(cssText, urlsSet, hostsSet, relativeSet) {
         var re = /(?:^|[^a-zA-Z0-9_-])(?:-webkit-image-set|image-set|image|cross-fade|element)\s*\(/gi;
         var m;
@@ -1446,43 +1485,157 @@
                 else if (ch === ')') depth--;
                 pos++;
             }
-            var body = cssText.slice(start, Math.max(start, pos - 1));
+            var body = cssText.slice(start, Math.max(start, pos - (depth === 0 ? 1 : 0)));
             // Extract bare quoted strings (e.g. image-set("//cdn.example/a.png" 1x, "img/b.png" 2x))
             // Skip type("...") arguments
             var cleanBody = body.replace(/\btype\s*\(\s*(?:"[^"]*"|'[^']*')\s*\)/gi, ' ');
-            var strRe = /"((?:\\.|[^"\\])+)"|'((?:\\.|[^'\\])+)'/g;
-            var sm;
-            while ((sm = strRe.exec(cleanBody)) !== null) {
-                classifyUrlCandidate(sm[1] || sm[2] || '', urlsSet, hostsSet, relativeSet);
-            }
+            forEachQuotedString(cleanBody, function (candidate) {
+                classifyUrlCandidate(candidate, urlsSet, hostsSet, relativeSet);
+            });
+            // Advance past the matched call body so nested/unclosed calls stay O(n)
+            re.lastIndex = pos;
         }
+    }
+
+    function isCssPropIdentCode(code) {
+        return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) ||
+            (code >= 48 && code <= 57) || code === 95 || code === 45;
+    }
+
+    function isAsciiWordCode(code) {
+        return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) ||
+            (code >= 48 && code <= 57) || code === 95;
     }
 
     function collectCustomPropStringUrls(cssText, urlsSet, hostsSet) {
         // Report external http(s) / protocol-relative // URLs held in quoted custom property or @property initial-value strings.
-        var propRe = /(?:--[a-zA-Z0-9_-]+|\binitial-value)\s*:\s*([^;{}]+)/gi;
-        var pm;
-        while ((pm = propRe.exec(cssText)) !== null) {
-            var val = pm[1] || '';
-            var strRe = /"((?:\\.|[^"\\])+)"|'((?:\\.|[^'\\])+)'/g;
-            var sm;
-            while ((sm = strRe.exec(val)) !== null) {
-                var candidate = (sm[1] || sm[2] || '').trim();
-                if (/^(?:https?:\/\/|\/\/)/i.test(candidate)) {
-                    classifyUrlCandidate(candidate, urlsSet, hostsSet, null);
+        var text = String(cssText || '');
+        var len = text.length;
+        var i = 0;
+
+        while (i < len) {
+            var code = text.charCodeAt(i);
+            var matched = false;
+            var p = i;
+
+            if (code === 45 && i + 2 < len && text.charCodeAt(i + 1) === 45 && isCssPropIdentCode(text.charCodeAt(i + 2))) {
+                p = i + 3;
+                while (p < len && isCssPropIdentCode(text.charCodeAt(p))) p++;
+                matched = true;
+            } else if ((code === 105 || code === 73) && i + 13 <= len &&
+                (i === 0 || !isAsciiWordCode(text.charCodeAt(i - 1))) &&
+                text.slice(i, i + 13).toLowerCase() === 'initial-value') {
+                p = i + 13;
+                matched = true;
+            }
+
+            if (!matched) {
+                i++;
+                continue;
+            }
+
+            while (p < len && /\s/.test(text.charAt(p))) p++;
+            if (p < len && text.charCodeAt(p) === 58) { // ':'
+                p++;
+                while (p < len && /\s/.test(text.charAt(p))) p++;
+                var valStart = p;
+                while (p < len) {
+                    var vc = text.charCodeAt(p);
+                    if (vc === 59 || vc === 123 || vc === 125) break; // ';', '{', '}'
+                    p++;
+                }
+                if (p > valStart) {
+                    forEachQuotedString(text.slice(valStart, p), function (rawCand) {
+                        var candidate = rawCand.trim();
+                        if (/^(?:https?:\/\/|\/\/)/i.test(candidate)) {
+                            classifyUrlCandidate(candidate, urlsSet, hostsSet, null);
+                        }
+                    });
                 }
             }
+            i = p;
         }
     }
 
     function collectCssExternalUrls(cssText, urlsSet, hostsSet, relativeSet) {
         var text = String(cssText || '');
-        var re = /(?:url|src)\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s"']+))\s*\)|@import\s+(?:"([^"]+)"|'([^']+)')/gi;
-        var m;
-        while ((m = re.exec(text)) !== null) {
-            var candidate = m[1] || m[2] || m[3] || m[4] || m[5] || '';
-            classifyUrlCandidate(candidate, urlsSet, hostsSet, relativeSet);
+        var len = text.length;
+        var lower = text.toLowerCase();
+        var i = 0;
+        var noMoreDbl = false;
+        var noMoreSgl = false;
+        var unquotedFailUntil = -1;
+
+        while (i < len) {
+            var ch = lower.charCodeAt(i);
+            if ((ch === 117 && lower.startsWith('url(', i)) || (ch === 115 && lower.startsWith('src(', i))) {
+                var p = i + 4;
+                while (p < len && /\s/.test(text.charAt(p))) p++;
+                if (p < len) {
+                    var qc = text.charAt(p);
+                    if (qc === '"' || qc === "'") {
+                        if ((qc === '"' && !noMoreDbl) || (qc === "'" && !noMoreSgl)) {
+                            var qEnd = text.indexOf(qc, p + 1);
+                            if (qEnd === -1) {
+                                if (qc === '"') noMoreDbl = true;
+                                else noMoreSgl = true;
+                            } else if (qEnd > p + 1) {
+                                var afterWs = qEnd + 1;
+                                while (afterWs < len && /\s/.test(text.charAt(afterWs))) afterWs++;
+                                if (afterWs < len && text.charCodeAt(afterWs) === 41) { // ')'
+                                    classifyUrlCandidate(text.slice(p + 1, qEnd), urlsSet, hostsSet, relativeSet);
+                                    i = afterWs + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    } else if (p >= unquotedFailUntil) {
+                        var uEnd = p;
+                        while (uEnd < len) {
+                            var uc = text.charAt(uEnd);
+                            if (uc === ')' || uc === '"' || uc === "'" || /\s/.test(uc)) break;
+                            uEnd++;
+                        }
+                        if (uEnd > p) {
+                            var afterU = uEnd;
+                            while (afterU < len && /\s/.test(text.charAt(afterU))) afterU++;
+                            if (afterU < len && text.charCodeAt(afterU) === 41) { // ')'
+                                classifyUrlCandidate(text.slice(p, uEnd), urlsSet, hostsSet, relativeSet);
+                                i = afterU + 1;
+                                continue;
+                            }
+                        }
+                        if (uEnd > unquotedFailUntil) unquotedFailUntil = uEnd;
+                    }
+                }
+                i += 4;
+                continue;
+            }
+
+            if (ch === 64 && lower.startsWith('@import', i) && i + 7 < len && /\s/.test(text.charAt(i + 7))) {
+                var ip = i + 8;
+                while (ip < len && /\s/.test(text.charAt(ip))) ip++;
+                if (ip < len) {
+                    var iq = text.charAt(ip);
+                    if ((iq === '"' && !noMoreDbl) || (iq === "'" && !noMoreSgl)) {
+                        var iqEnd = text.indexOf(iq, ip + 1);
+                        if (iqEnd === -1) {
+                            if (iq === '"') noMoreDbl = true;
+                            else noMoreSgl = true;
+                        } else if (iqEnd > ip + 1) {
+                            classifyUrlCandidate(text.slice(ip + 1, iqEnd), urlsSet, hostsSet, relativeSet);
+                            i = iqEnd + 1;
+                            continue;
+                        }
+                    }
+                }
+                i += 7;
+                continue;
+            }
+
+            i++;
         }
+
         parseImageSetArgs(text, urlsSet, hostsSet, relativeSet);
         collectCustomPropStringUrls(text, urlsSet, hostsSet);
     }
@@ -1505,20 +1658,42 @@
     function collectHiddenCssClasses(cssText) {
         var hiddenClasses = Object.create(null);
         var text = String(cssText || '');
-        var ruleRe = /([^{}@]+)\{([^{}]+)\}/g;
-        var m;
-        while ((m = ruleRe.exec(text)) !== null) {
-            var sel = m[1];
-            var decls = m[2];
-            if (/(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(decls)) {
-                var clsRe = /^\s*\.([a-zA-Z0-9_-]+)\s*$/;
-                var parts = sel.split(',');
-                for (var i = 0; i < parts.length; i++) {
-                    var cm = clsRe.exec(parts[i]);
-                    if (cm) {
-                        hiddenClasses[cm[1]] = true;
+        var len = text.length;
+        var clsRe = /^\s*\.([a-zA-Z0-9_-]+)\s*$/;
+        var hideRe = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i;
+
+        // Single-pass O(n) scan equivalent to /([^{}@]+)\{([^{}]+)\}/g
+        var segStart = 0;
+        var inBlock = false;
+        var selStart = 0;
+        var selEnd = 0;
+        var blockStart = 0;
+
+        for (var i = 0; i < len; i++) {
+            var code = text.charCodeAt(i);
+            if (code === 64) { // '@'
+                segStart = i + 1;
+            } else if (code === 123) { // '{'
+                selStart = segStart;
+                selEnd = i;
+                blockStart = i + 1;
+                inBlock = true;
+                segStart = i + 1;
+            } else if (code === 125) { // '}'
+                if (inBlock && selEnd > selStart && i > blockStart) {
+                    var decls = text.slice(blockStart, i);
+                    if (hideRe.test(decls)) {
+                        var parts = text.slice(selStart, selEnd).split(',');
+                        for (var p = 0; p < parts.length; p++) {
+                            var cm = clsRe.exec(parts[p]);
+                            if (cm) {
+                                hiddenClasses[cm[1]] = true;
+                            }
+                        }
                     }
                 }
+                inBlock = false;
+                segStart = i + 1;
             }
         }
         return hiddenClasses;

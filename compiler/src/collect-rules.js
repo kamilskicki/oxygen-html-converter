@@ -86,7 +86,7 @@ function tryExpandVarBorderShorthand(prop, value, important) {
     const t = tokens[i];
     if (BORDER_STYLES.has(t.toLowerCase()) && style === null) {
       style = t;
-    } else if (/^(?:0|\d*\.?\d+(?:px|em|rem|%|pt|vw|vh)|thin|medium|thick)$/i.test(t) && width === null) {
+    } else if (/^(?:0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|pt|vw|vh)|thin|medium|thick)$/i.test(t) && width === null) {
       width = t;
     } else if (color === null) {
       color = t;
@@ -297,6 +297,40 @@ function resolveNestedSelector(parentSel, childSel) {
   return combined.join(', ');
 }
 
+function parseImportLayerPrefix(rest) {
+  if (!rest || rest.length < 5 || rest.slice(0, 5).toLowerCase() !== 'layer') {
+    return { layerName: null, rest: rest || '' };
+  }
+  if (rest.length === 5) {
+    return { layerName: '', rest: '' };
+  }
+  const afterKw = rest[5];
+  // CSS functional token `layer(<name>)` has no whitespace between `layer` and `(`.
+  if (afterKw === '(') {
+    const closeIdx = rest.indexOf(')', 6);
+    if (closeIdx === -1) {
+      return { layerName: null, rest };
+    }
+    const inner = rest.slice(6, closeIdx);
+    if (inner.indexOf('(') !== -1) {
+      return { layerName: null, rest };
+    }
+    return {
+      layerName: inner.trim(),
+      rest: rest.slice(closeIdx + 1).trim()
+    };
+  }
+  // Bare keyword `layer` must be followed by CSS whitespace (e.g. `layer print`, `layer (min-width: 600px)`).
+  // Identifiers like `layerx` or `layer-foo` are not the `layer` keyword.
+  if (afterKw === ' ' || afterKw === '\t' || afterKw === '\n' || afterKw === '\r' || afterKw === '\f') {
+    return {
+      layerName: '',
+      rest: rest.slice(6).trim()
+    };
+  }
+  return { layerName: null, rest };
+}
+
 function extractImportsFromCssText(cssText) {
   const imports = [];
   if (!cssText || (cssText.indexOf('@') === -1)) {
@@ -409,13 +443,9 @@ function extractImportsFromCssText(cssText) {
         }
 
         if (semiIdx !== -1) {
-          let rest = cssText.slice(tailStart, semiIdx).trim();
-          let layerName = null;
-          const layerMatch = /^layer(?:\(\s*([^)]*)\s*\))?\b/i.exec(rest);
-          if (layerMatch) {
-            layerName = layerMatch[1] !== undefined ? layerMatch[1].trim() : '';
-            rest = rest.slice(layerMatch[0].length).trim();
-          }
+          const parsedLayer = parseImportLayerPrefix(cssText.slice(tailStart, semiIdx).trim());
+          const layerName = parsedLayer.layerName;
+          const rest = parsedLayer.rest;
           if (url) imports.push({ url: url.trim(), layerName, media: rest });
           i = semiIdx + 1;
           continue;

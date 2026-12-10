@@ -180,7 +180,7 @@ function normalizeSrcsetAttr(rawSrcset, baseUrl, urlTracker) {
     let urlToken = s.slice(start, i);
     let desc = '';
     if (urlToken.endsWith(',')) {
-      urlToken = urlToken.replace(/,+$/, '');
+      urlToken = trimEndChar(urlToken, ',');
     } else {
       const descStart = i;
       let paren = 0;

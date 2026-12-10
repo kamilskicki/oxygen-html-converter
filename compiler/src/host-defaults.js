@@ -96,10 +96,27 @@ function rewriteRootTagsForShadow(cssText, outerRootFontSizePx) {
   // If outer page changed html font-size away from 16px, convert rem in hostResetCss
   // so shadow probe evaluates rem relative to a clean 16px iframe root.
   if (Number.isFinite(outerRootFontSizePx) && Math.abs(outerRootFontSizePx - 16) > 0.05 && /rem\b/i.test(src)) {
-    src = src.replace(/(?<![a-zA-Z0-9_.])([+-]?(?:\d+\.?\d*|\.\d+))rem(?![a-zA-Z0-9_-])/gi, (_, n) => {
-      const val = parseFloat(n);
-      return Number.isFinite(val) ? formatNum(val * 16) + 'px' : _ ;
-    });
+    let rewritten = '';
+    let pos = 0;
+    const sLen = src.length;
+    while (pos < sLen) {
+      const ch = src[pos];
+      if ((ch >= '0' && ch <= '9') || ch === '.' || ch === '+' || ch === '-') {
+        const prev = pos > 0 ? src[pos - 1] : '';
+        if (!/[a-zA-Z0-9_.]/.test(prev)) {
+          const m = matchCssRemAt(src, pos);
+          if (m) {
+            const val = parseFloat(m.numStr);
+            rewritten += Number.isFinite(val) ? (formatNum(val * 16) + 'px') : src.slice(pos, pos + m.totalLen);
+            pos += m.totalLen;
+            continue;
+          }
+        }
+      }
+      rewritten += ch;
+      pos++;
+    }
+    src = rewritten;
   }
 
   let out = '';
@@ -688,7 +705,7 @@ function createHostDefaultInspector(hostResetCss) {
     // Never elide a fixed px/rem length against an em-scaled host default (e.g. classic.css p{margin:1em} vs margin-top:16px on 14.4px p)
     if (hostCache.get(key).scalesWithEm.has(prop)) {
       const low = rawVal.trim().toLowerCase();
-      if (low !== 'initial' && low !== 'unset' && !/^-?\d*\.?\d+em$/.test(low)) {
+      if (low !== 'initial' && low !== 'unset' && !/^-?(?:\d+(?:\.\d+)?|\.\d+)em$/.test(low)) {
         return false;
       }
     }

@@ -53,7 +53,7 @@ function stripHoverHover(cond) {
   let s = cond;
   s = s.replace(/\(\s*(?:any-)?hover\s*:\s*hover\s*\)/gi, 'all');
   s = s.replace(/\ball\s+and\s+/gi, '');
-  s = s.replace(/\s+and\s+all\b/gi, '');
+  s = s.replace(/(?<!\s)\s+and\s+all\b/gi, '');
   return s.trim() || 'all';
 }
 
@@ -82,12 +82,96 @@ function isPureWidthMediaQuery(cond) {
 
 function extractWidthBreakpointsPx(cond) {
   const widths = [];
-  const re = /(\d*\.?\d+)\s*(px|em|rem|pt|cm|mm|in)\b/gi;
-  let m;
-  while ((m = re.exec(cond)) !== null) {
-    const val = parseFloat(m[1]);
+  const s = String(cond || '');
+  const len = s.length;
+  let i = 0;
+  // Track start of immediately preceding contiguous digit run so chained dots like `10.20.30px`
+  // match `20.30px` identically to /(\d*\.?\d+)\s*(px|...)\b/gi while keeping a single O(n) pass.
+  let prevDigitStart = -1;
+
+  while (i < len) {
+    const c = s.charCodeAt(i);
+    let numStart = -1;
+    let numEnd = -1;
+    let nextPrevDigitStart = -1;
+
+    if (c >= 48 && c <= 57) {
+      numStart = i;
+      i++;
+      while (i < len) {
+        const d = s.charCodeAt(i);
+        if (d >= 48 && d <= 57) i++;
+        else break;
+      }
+      if (i < len && s.charCodeAt(i) === 46 && i + 1 < len) {
+        const nextD = s.charCodeAt(i + 1);
+        if (nextD >= 48 && nextD <= 57) {
+          nextPrevDigitStart = i + 1;
+          i += 2;
+          while (i < len) {
+            const d = s.charCodeAt(i);
+            if (d >= 48 && d <= 57) i++;
+            else break;
+          }
+        }
+      }
+      numEnd = i;
+    } else if (c === 46 && i + 1 < len) {
+      const nextD = s.charCodeAt(i + 1);
+      if (nextD >= 48 && nextD <= 57) {
+        numStart = prevDigitStart !== -1 ? prevDigitStart : i;
+        nextPrevDigitStart = i + 1;
+        i += 2;
+        while (i < len) {
+          const d = s.charCodeAt(i);
+          if (d >= 48 && d <= 57) i++;
+          else break;
+        }
+        numEnd = i;
+      } else {
+        prevDigitStart = -1;
+        i++;
+        continue;
+      }
+    } else {
+      prevDigitStart = -1;
+      i++;
+      continue;
+    }
+
+    // Advance past optional whitespace (never revisited on non-match because whitespace cannot start a number)
+    const afterNum = i;
+    while (i < len && /\s/.test(s[i])) i++;
+    if (i >= len) break;
+
+    let unit = '';
+    let unitLen = 0;
+    if (i + 3 <= len && s.slice(i, i + 3).toLowerCase() === 'rem') {
+      unit = 'rem';
+      unitLen = 3;
+    } else if (i + 2 <= len) {
+      const u2 = s.slice(i, i + 2).toLowerCase();
+      if (u2 === 'px' || u2 === 'em' || u2 === 'pt' || u2 === 'cm' || u2 === 'mm' || u2 === 'in') {
+        unit = u2;
+        unitLen = 2;
+      }
+    }
+    if (!unitLen) {
+      prevDigitStart = i === afterNum ? nextPrevDigitStart : -1;
+      continue;
+    }
+
+    // Require word boundary \b after unit (next char must not be [A-Za-z0-9_])
+    const afterUnit = i + unitLen;
+    if (afterUnit < len && /[A-Za-z0-9_]/.test(s[afterUnit])) {
+      prevDigitStart = -1;
+      continue;
+    }
+
+    i = afterUnit;
+    prevDigitStart = -1;
+    const val = parseFloat(s.slice(numStart, numEnd));
     if (!Number.isFinite(val) || val <= 0) continue;
-    const unit = m[2].toLowerCase();
     let px = val;
     if (unit === 'em' || unit === 'rem') px = val * 16;
     else if (unit === 'pt') px = val * (96 / 72);
@@ -142,7 +226,7 @@ function assignBandProbes(bands, extraWidths, strict) {
 }
 
 function parseMediaLengthPx(raw) {
-  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))\s*(px|em|rem|pt|cm|mm|in|pc)?$/i.exec(String(raw || '').trim());
+  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(px|em|rem|pt|cm|mm|in|pc)?$/i.exec(String(raw || '').trim());
   if (!m) return null;
   const val = parseFloat(m[1]);
   if (!Number.isFinite(val)) return null;
