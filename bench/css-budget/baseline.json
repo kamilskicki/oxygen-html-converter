@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-10T18:23:15.483Z",
+  "baselineCommit": "1833679c715c2c59933464ae510fba5c88f98541",
+  "mode": "offline-deterministic",
+  "seed": 20261210,
+  "oxygenCssEngine": "oxygen-formatCss",
+  "checkpointN": 50,
+  "tolerances": {
+    "bytesPct": 2,
+    "countPct": 2,
+    "unusedPp": 1.5
+  },
+  "metrics": {
+    "selectorsCssBytes": 423838,
+    "selectorsCssGzipBytes": 57144,
+    "postCssMeanBytes": 460.7,
+    "totalCssPerViewMeanBytes": 424298.7,
+    "sourceCssMeanBytes": 10525.9,
+    "ratioToSourceCss": 40.31,
+    "totalGlobalSelectors": 1775,
+    "classSelectors": 1752,
+    "importedCssUnusedPctMean": 97.5,
+    "renderBlockingStylesheetsMean": 2.7
+  }
+}

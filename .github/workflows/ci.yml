@@ -117,3 +117,4 @@ jobs:
           npm run test:admin-ui
           npm run test:sanitizer
           npm run test:skill
+          npm run test:css-budget
