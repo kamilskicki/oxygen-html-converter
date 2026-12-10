@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OxyHtmlConverter\Tests\Unit\Import;
 
 use InvalidArgumentException;
+use OxyHtmlConverter\Import\CssTokenizer;
 use OxyHtmlConverter\Import\DialectPayload;
 use OxyHtmlConverter\Import\DialectSanitizer;
 use OxyHtmlConverter\Import\SanitizerFinding;
@@ -1218,8 +1219,9 @@ CSS;
         foreach ($cases as $css) {
             $checkedCount++;
             $accepted = true;
+            $res = null;
             try {
-                $this->sanitizer->sanitize(
+                $res = $this->sanitizer->sanitize(
                     new DialectPayload('<div class="ohc-a"><span class="ohc-b">x</span></div>', '', $css),
                     ['requiredPrefix' => $prefix]
                 );
@@ -1227,12 +1229,28 @@ CSS;
                 $accepted = false;
             }
 
-            if ($accepted) {
+            if ($accepted && $res !== null) {
                 $acceptedCount++;
+                $emitted = trim($res->css . "\n" . $res->leftoverCss);
+                $this->assertFalse(
+                    CssTokenizer::containsCommentDelimiterOutsideStrings($emitted),
+                    'Emitted CSS contained comment delimiter outside strings: ' . $emitted
+                );
                 $this->assertTrue(
                     self::independentReferenceCssIsScoped($css, $prefix),
-                    'Independent reference checker rejected a selector accepted by DialectSanitizer: ' . $css
+                    'Independent reference checker rejected input selector accepted by DialectSanitizer: ' . $css
                 );
+                $this->assertTrue(
+                    self::independentReferenceCssIsScoped($emitted, $prefix),
+                    'Independent reference checker rejected EMITTED selector from DialectSanitizer: ' . $emitted
+                );
+                // Round-trip stability check on emitted output.
+                $res2 = $this->sanitizer->sanitize(
+                    new DialectPayload('<div class="ohc-a"><span class="ohc-b">x</span></div>', $res->css, $res->leftoverCss),
+                    ['requiredPrefix' => $prefix]
+                );
+                $this->assertSame($res->css, $res2->css, 'Emitted dialect CSS must be stable across re-sanitisation.');
+                $this->assertSame($res->leftoverCss, $res2->leftoverCss, 'Emitted leftover CSS must be stable across re-sanitisation.');
             } else {
                 $rejectedCount++;
             }
@@ -1396,6 +1414,275 @@ CSS;
     }
 
     /**
+     * Regression for C9 HIGH-1:
+     * Comment-gluing selector scoping bypasses inside `[...]`, `:lang()`, `:nth-child()`,
+     * nested selectors, dialect CSS, unquoted `url()` comment-skip smuggling, and
+     * comment-split `#id` / `::before` tokens MUST be rejected.
+     */
+    #[DataProvider('c9High1CommentGluingBypassProvider')]
+    public function testC9High1RejectsCommentGluingSelectorScopingBypasses(string $css, string $leftoverCss = ''): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->sanitizer->sanitize(
+            new DialectPayload('<div class="ohc-a"><span class="ohc-b">x</span></div>', $css, $leftoverCss),
+            ['requiredPrefix' => 'ohc-']
+        );
+    }
+
+    /**
+     * @return array<string, array{0: string, 1?: string}>
+     */
+    public static function c9High1CommentGluingBypassProvider(): array
+    {
+        return [
+            'c9 report leftover [class//**/*] .ohc-a [x*/**//]' => [
+                '',
+                '[class//**/*] .ohc-a [x*/**//] { display: none !important; }',
+            ],
+            'c9 report dialect [class//**/*] .ohc-a [x*/**//]' => [
+                '[class//**/*] .ohc-a [x*/**//] { color: red; }',
+            ],
+            'c9 report *[x//**/*].ohc-a[y*/**//]' => [
+                '',
+                '*[x//**/*].ohc-a[y*/**//] { display: none !important; }',
+            ],
+            'c9 report nested [x//**/*] & [y*/**//]' => [
+                '',
+                '.ohc-a { [x//**/*] & [y*/**//] { color: red; } }',
+            ],
+            'c9 report :lang(en //**/*) .ohc-a :lang(*/**//)' => [
+                '',
+                'div:lang(en //**/*) .ohc-a :lang(*/**//) { display: none !important; }',
+            ],
+            'c9 report :nth-child(2 //**/*) .ohc-a :nth-child(1 */**//)' => [
+                '',
+                'div:nth-child(2 //**/*) .ohc-a :nth-child(1 */**//) { display: none !important; }',
+            ],
+            'url(/*); } body { ... } comment-skip escape' => [
+                '',
+                '.ohc-a { background: url(/*); } body { display: none !important; } .ohc-x { a: (*/https://example.com/a.png); }',
+            ],
+            'comment-split attr operator [data-x~/*c*/="1"]' => [
+                '',
+                '.ohc-a[data-x~/*c*/="1"] { color: red; }',
+            ],
+            'comment-split hash #/*c*/ohc-id' => [
+                '',
+                '.ohc-a #/*c*/ohc-id { color: red; }',
+            ],
+            'comment-split double colon :/*c*/:before' => [
+                '',
+                '.ohc-a:/*c*/:before { content: "x"; }',
+            ],
+            'comment-split namespace [xml/*c*/|lang="en"]' => [
+                '',
+                '.ohc-a[xml/*c*/|lang="en"] { color: red; }',
+            ],
+        ];
+    }
+
+    /**
+     * Regression for C9 HIGH-1(b):
+     * Attribute selectors `[...]` must satisfy real CSS Selectors Level 4 grammar.
+     */
+    public function testC9High1ValidatesAttributeSelectorGrammar(): void
+    {
+        $validLeftover = implode("\n", [
+            '.ohc-a[disabled] { opacity: 0.5; }',
+            '.ohc-a[data-x="1"] { color: red; }',
+            ".ohc-a[data-x='foo'] { color: blue; }",
+            '.ohc-a[data-x=foo] { color: green; }',
+            '.ohc-a[data-x~="ohc-a"] { color: black; }',
+            '.ohc-a[lang|="en"] { color: navy; }',
+            '.ohc-a[data-x^="https" i] { color: teal; }',
+            '.ohc-a[data-x$="pdf" S] { color: maroon; }',
+            '.ohc-a[data-x*="bar"i] { color: olive; }',
+            '.ohc-a[xml|lang="en" i] { color: purple; }',
+            '.ohc-a[xml|lang|="en"] { color: gray; }',
+            '.ohc-a[*|href] { color: brown; }',
+            '.ohc-a[|href] { color: silver; }',
+            '.ohc-a[data-x="a/*not-comment*/b"] { color: lime; }',
+            '.ohc-a:nth-child(2n+1 of .ohc-b) { color: gold; }',
+            '.ohc-a:lang(en, "fr-CA", *-CH) { color: coral; }',
+        ]);
+
+        $res = $this->sanitizer->sanitize(
+            new DialectPayload('<div class="ohc-a"><span class="ohc-b">x</span></div>', '', $validLeftover),
+            ['requiredPrefix' => 'ohc-']
+        );
+        $this->assertStringContainsString('[disabled]', $res->leftoverCss);
+        $this->assertStringContainsString('[xml|lang="en" i]', $res->leftoverCss);
+        $this->assertStringContainsString('[data-x="a/*not-comment*/b"]', $res->leftoverCss);
+        $this->assertFalse(CssTokenizer::containsCommentDelimiterOutsideStrings($res->leftoverCss));
+
+        foreach (
+            [
+                '.ohc-a[] { color: red; }',
+                '.ohc-a[a b] { color: red; }',
+                '.ohc-a[a==b] { color: red; }',
+                '.ohc-a[a="b" x] { color: red; }',
+                '.ohc-a[a="b" i s] { color: red; }',
+                '.ohc-a[a="b" "c"] { color: red; }',
+                '.ohc-a[a=123] { color: red; }',
+                '.ohc-a[a=] { color: red; }',
+                '.ohc-a[[a]] { color: red; }',
+                '.ohc-a[a/b] { color: red; }',
+                '.ohc-a[123] { color: red; }',
+            ] as $badSelectorCss
+        ) {
+            try {
+                $this->sanitizer->sanitize(
+                    new DialectPayload('<div class="ohc-a"></div>', '', $badSelectorCss),
+                    ['requiredPrefix' => 'ohc-']
+                );
+                $this->fail('Expected invalid attribute selector to be rejected: ' . $badSelectorCss);
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    /**
+     * Regression for C9 HIGH-1(a)/(c):
+     * Comment removal must NEVER fuse adjacent tokens into `/*`, `*\/`, `url(`, `var(`,
+     * `image-set(`, `expression(`, or `behavior:` in declaration values, custom properties,
+     * at-rule preludes, or SVG inline styles; escaped at-rule names and unterminated strings
+     * must be stripped; emitted CSS must never contain `/*` or `*\/` outside quoted strings.
+     */
+    public function testC9High1PreventsTokenFusionAndCommentDelimitersInValuesPreludesAndUrls(): void
+    {
+        // 1. Declaration value `//**/*` + subsequent rule containing `*/ } body { ... }` inside a string.
+        $declPayload = ".ohc-a { color: red //**/*; }\n"
+            . '.ohc-b { content: "*/ } body { display: none !important; } .ohc-c { a: \""; }';
+        $resDecl = $this->sanitizer->sanitize(
+            new DialectPayload('<div class="ohc-a ohc-b"></div>', '', $declPayload),
+            ['requiredPrefix' => 'ohc-']
+        );
+        $this->assertFalse(CssTokenizer::containsCommentDelimiterOutsideStrings($resDecl->leftoverCss));
+        $this->assertStringContainsString('color: red / *;', $resDecl->leftoverCss);
+        $this->assertStringNotContainsString('red /*', $resDecl->leftoverCss);
+
+        // 2. Comment-glued URL / custom-property URL / expression / behavior smuggling attempts.
+        $smuggleCss = implode("\n", [
+            '.ohc-a { background-image: u/**/rl(http://evil.test/a.png); }',
+            '.ohc-a { background-image: u/**/rl("javascript:alert(1)"); }',
+            '.ohc-a { background-image: \\75/*c*/rl("http://evil.test/hex1.png"); }',
+            '.ohc-a { background-image: \\75/*c*/ rl("http://evil.test/hex2.png"); }',
+            '.ohc-a { --u: "http://evil.test/var.png"; background-image: image-set(v/**/ar(--u) 1x); }',
+            '.ohc-a { --u2: "http://evil.test/var2.png"; background-image: image-set(var(/*c*/--u2) 1x); }',
+            '.ohc-a { background-image: i/**/mage-set("http://evil.test/is.png" 1x); }',
+            '.ohc-a { background-image: url(/*c*/"http://evil.test/u.png"); }',
+            '.ohc-a { behav/**/ior: url(https://example.com/x.htc); }',
+            '.ohc-a { width: ex/**/pression(alert(1)); }',
+            '.ohc-a { --x: */; --y: a\\/*; --z: a\\*/; --w: //**/*https://example.com/a.png; }',
+        ]);
+        $resSmuggle = $this->sanitizer->sanitize(
+            new DialectPayload('<div class="ohc-a"></div>', '', $smuggleCss),
+            ['requiredPrefix' => 'ohc-']
+        );
+        $out = $resSmuggle->leftoverCss;
+        $this->assertFalse(CssTokenizer::containsCommentDelimiterOutsideStrings($out), 'Emitted CSS had comment delimiter outside strings: ' . $out);
+        $this->assertStringNotContainsString('url(', strtolower($out));
+        $this->assertStringNotContainsString('var(--u)', strtolower($out));
+        $this->assertStringNotContainsString('var(--u2)', strtolower($out));
+        $this->assertStringNotContainsString('http://evil.test/var2.png', $out);
+        $this->assertStringNotContainsString('image-set("http://evil.test/is.png"', strtolower($out));
+        $this->assertStringContainsString('i mage-set(', $out);
+        $this->assertStringContainsString('v ar(--u)', $out);
+        $this->assertStringNotContainsString('expression(', strtolower($out));
+        $this->assertStringNotContainsString('behavior:', strtolower($out));
+        $this->assertStringNotContainsString('http://evil.test/var.png', $out);
+        $this->assertStringNotContainsString('http://evil.test/u.png', $out);
+        // Hex-escaped `\75` must not swallow the space and fuse with `rl(` on re-tokenisation.
+        foreach (CssTokenizer::tokenizeAll($out) as $tok) {
+            $this->assertNotSame(CssTokenizer::T_URL, $tok['type']);
+            if ($tok['type'] === CssTokenizer::T_FUNCTION) {
+                $this->assertNotContains(strtolower($tok['value']), ['url', 'var', 'expression']);
+            }
+        }
+
+        // 3. Escaped at-rule name injection (`@a\3b body\7b display\3a none\21 important\7d ;` and `@a\2f \2a ;`).
+        $atInject = "@a\\3b body\\7b display\\3a none\\21 important\\7d ;\n"
+            . "@a\\2f \\2a  bar;\n"
+            . "@media screen //**/* { .ohc-a { color: red; } }\n"
+            . "@layer a //**/* ;\n"
+            . '.ohc-a { color: green; }';
+        $resAt = $this->sanitizer->sanitize(
+            new DialectPayload('<div class="ohc-a"></div>', '', $atInject),
+            ['requiredPrefix' => 'ohc-']
+        );
+        $this->assertFalse(CssTokenizer::containsCommentDelimiterOutsideStrings($resAt->leftoverCss));
+        $this->assertStringNotContainsString('body{', $resAt->leftoverCss);
+        $this->assertStringNotContainsString('display:none', $resAt->leftoverCss);
+        $this->assertStringContainsString('.ohc-a { color: green; }', $resAt->leftoverCss);
+        $this->assertNotNull($this->findByType($resAt->findings, 'stripped_unsafe_css'));
+
+        // 4. Unterminated string at EOF must be stripped (never emitted unclosed).
+        $resUnterm = $this->sanitizer->sanitize(
+            new DialectPayload('<div class="ohc-a"></div>', '', '.ohc-a { content: "unterminated'),
+            ['requiredPrefix' => 'ohc-']
+        );
+        $this->assertSame('', $resUnterm->leftoverCss);
+        $this->assertNotNull($this->findByType($resUnterm->findings, 'stripped_unsafe_css'));
+
+        // 5. SVG inline style must also never fuse comment delimiters or `u/**/rl(`.
+        $resSvg = $this->sanitizer->sanitize(
+            new DialectPayload(
+                '<svg class="ohc-a"><rect style="fill: red //**/*; --u: u/**/rl(http://evil.test/s.png)"></rect></svg>',
+                '',
+                ''
+            ),
+            ['requiredPrefix' => 'ohc-']
+        );
+        $this->assertStringNotContainsString('/*', $resSvg->html);
+        $this->assertStringNotContainsString('url(', strtolower($resSvg->html));
+
+        // 6. Even with requiredPrefix=null, comment-gluing must still never emit `/*` or `*/` outside strings.
+        $resNoPrefix = $this->sanitizer->sanitize(
+            new DialectPayload('<div></div>', '', '[class//**/*] .x [y*/**//] { color: red //**/*; }'),
+            ['requiredPrefix' => null]
+        );
+        $this->assertFalse(CssTokenizer::containsCommentDelimiterOutsideStrings($resNoPrefix->leftoverCss));
+    }
+
+    /**
+     * Regression for C9 HIGH-1(c):
+     * Verify the defence-in-depth round-trip helper rejects rules that contain comment delimiters
+     * outside strings, fail re-scoping, or are unstable across re-sanitisation, while keeping
+     * valid neighbouring rules intact.
+     */
+    public function testC9High1RoundTripDefenceRejectsUnstableOrCommentContainingRules(): void
+    {
+        $method = new \ReflectionMethod(DialectSanitizer::class, 'verifyCssRoundTrip');
+        $prefixProp = new \ReflectionProperty(DialectSanitizer::class, 'runRequiredPrefix');
+        $findingsProp = new \ReflectionProperty(DialectSanitizer::class, 'findings');
+
+        $sanitizer = new DialectSanitizer();
+        $prefixProp->setValue($sanitizer, 'ohc-');
+        $findingsProp->setValue($sanitizer, []);
+
+        $goodRule = '.ohc-ok { color: green; }';
+        $badCommentRule = '[class/*] .ohc-a [x*/] { display: none !important; }';
+        $badUnscopedRule = 'body { display: none !important; }';
+        $unstableRule = '.ohc-u { color: red;   }';
+
+        [$dialectOut, $leftoverOut] = $method->invoke(
+            $sanitizer,
+            $goodRule,
+            $goodRule . "\n" . $badCommentRule . "\n" . $badUnscopedRule . "\n" . $unstableRule,
+            [$goodRule],
+            [$goodRule, $badCommentRule, $badUnscopedRule, $unstableRule]
+        );
+
+        $this->assertSame($goodRule, $dialectOut);
+        $this->assertSame($goodRule, $leftoverOut);
+
+        $findings = $findingsProp->getValue($sanitizer);
+        $this->assertArrayHasKey('stripped_unsafe_css', $findings);
+        $this->assertSame(3, $findings['stripped_unsafe_css']['count']);
+    }
+
+    /**
      * Independent slow reference checker for property-based testing of CSS selector scoping.
      * Parses nested rules from raw CSS without sharing any helper with DialectSanitizer,
      * expands CSS nesting (`&` and implicit descendant/combinator nesting) and distributes
@@ -1404,8 +1691,15 @@ CSS;
      */
     private static function independentReferenceCssIsScoped(string $css, string $prefix): bool
     {
-        // Strip CSS comments (preserving token separation where needed by replacing with space only when not adjacent to ident/class).
-        $noComments = (string) preg_replace('#/\*.*?\*/#s', '', $css);
+        // Strip CSS comments leaving a space when adjacent non-ws chars could glue into `/*` or `*/`.
+        $noComments = (string) preg_replace_callback(
+            '#/\*.*?\*/#s',
+            static fn (): string => '',
+            $css
+        );
+        if (CssTokenizer::containsCommentDelimiterOutsideStrings($noComments)) {
+            return false;
+        }
         $rules = self::refExtractLeafSelectors($noComments, null);
         if ($rules === null || $rules === []) {
             return false;
