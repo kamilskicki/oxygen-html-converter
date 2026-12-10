@@ -8,6 +8,7 @@ use DOMDocument;
 use DOMElement;
 use DOMText;
 use InvalidArgumentException;
+use OxyHtmlConverter\Css\LocalCssDelivery;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 use RuntimeException;
 use Throwable;
@@ -60,6 +61,21 @@ final class ImportService
     ) {
         $this->sanitizer = $sanitizer ?? new DialectSanitizer();
         $this->journal = $journal ?? new ImportJournal();
+    }
+
+    /**
+     * Invalidate the per-page local CSS split manifest and cached bundles so the
+     * next front-end view reflects updated selector ownership immediately.
+     */
+    private function invalidateLocalCssCache(): void
+    {
+        if (class_exists(LocalCssDelivery::class)) {
+            LocalCssDelivery::invalidateManifest();
+            return;
+        }
+        if (function_exists('delete_option')) {
+            delete_option('ohc_local_css_manifest');
+        }
     }
 
     /**
@@ -495,6 +511,7 @@ final class ImportService
                     }
 
                     $this->runtime->regenerateCss(0);
+                    $this->invalidateLocalCssCache();
                 } catch (Throwable $e) {
                     if ($savedSelectors) {
                         try {
@@ -677,6 +694,7 @@ final class ImportService
 
                     if ($savedSelectors || $savedVariables) {
                         $this->runtime->regenerateCss(0);
+                    $this->invalidateLocalCssCache();
                     }
                 } catch (Throwable $e) {
                     if ($savedSelectors) {
@@ -1172,6 +1190,7 @@ final class ImportService
                 'usedVariables' => $used['variables'],
                 'legacyPageStylesSnapshot' => $legacyPageStylesSnapshot,
             ], $diff));
+            $this->invalidateLocalCssCache();
 
             $succeededResult = ImportResult::succeeded(
                 $postId,
@@ -1325,6 +1344,7 @@ final class ImportService
 
         $this->runtime->regenerateCss($postId);
         $this->journal->delete($postId);
+        $this->invalidateLocalCssCache();
 
         return ImportResult::succeeded(
             $postId,

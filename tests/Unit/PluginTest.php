@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OxyHtmlConverter\Tests\Unit;
 
 use OxyHtmlConverter\Admin\ToolPage;
+use OxyHtmlConverter\Css\LocalCssDelivery;
 use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 use OxyHtmlConverter\Plugin;
@@ -169,6 +170,7 @@ final class PluginTest extends TestCase
         $this->assertSame(ToolPage::MENU_SLUG, $pluginRef->getConstant('TOOL_MENU_SLUG'));
         $this->assertSame(ToolPage::OXYGEN_SUBMENU_SLUG, $pluginRef->getConstant('TOOL_OXYGEN_SUBMENU_SLUG'));
         $this->assertSame(ToolPage::LEGACY_MENU_SLUG, $pluginRef->getConstant('TOOL_LEGACY_MENU_SLUG'));
+        $this->assertSame(LocalCssDelivery::OXYGEN_SELECTORS_OPTION_KEY, $pluginRef->getConstant('OXYGEN_SELECTORS_OPTION_KEY'));
     }
 
     public function testBeforeDeletePostHookCleansUpJournalThroughPlugin(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OxyHtmlConverter\Tests\Unit;
 
+use OxyHtmlConverter\Css\LocalCssPlacement;
 use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Import\ImportService;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
@@ -21,6 +22,7 @@ final class UninstallTest extends TestCase
         $this->assertContains(ImportJournal::SELECTOR_REGISTRY_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::VARIABLE_REGISTRY_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::CLEANUP_SNAPSHOT_OPTION_KEY, PluginStorage::OPTIONS);
+        $this->assertContains(LocalCssPlacement::MANIFEST_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::LEGACY_SNAPSHOT_OPTION_PREFIX, PluginStorage::OPTION_PREFIXES);
         $this->assertContains(ImportJournal::META_KEY, PluginStorage::POST_META_KEYS);
         $this->assertContains(LegacyStyleEmitter::DISMISSED_NOTICE_USER_META, PluginStorage::USER_META_KEYS);

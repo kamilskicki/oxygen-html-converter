@@ -7,6 +7,7 @@ namespace OxyHtmlConverter;
 use OxyHtmlConverter\Abilities\ImportAbilities;
 use OxyHtmlConverter\Admin\ToolPage;
 use OxyHtmlConverter\Ajax\ImportController;
+use OxyHtmlConverter\Css\LocalCssDelivery;
 use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Import\ImportService;
 use OxyHtmlConverter\Import\OxygenRuntime;
@@ -27,6 +28,7 @@ final class Plugin
     private const TOOL_MENU_SLUG = 'oxy-html-converter';
     private const TOOL_OXYGEN_SUBMENU_SLUG = 'oxy-html-converter-oxygen';
     private const TOOL_LEGACY_MENU_SLUG = 'oxy-html-converter-tool';
+    private const OXYGEN_SELECTORS_OPTION_KEY = 'oxygen_oxy_selectors_json_string';
 
     /** @var list<string> */
     private const LEGACY_NOTICE_SCREEN_IDS = [
@@ -46,6 +48,7 @@ final class Plugin
     private ?ToolPage $toolPage = null;
     private ?ImportAbilities $abilities = null;
     private ?LegacyStyleEmitter $legacyEmitter = null;
+    private ?LocalCssDelivery $localCssDelivery = null;
 
     public static function getInstance(): self
     {
@@ -81,6 +84,26 @@ final class Plugin
         // Static callable, as before: third parties can remove_action() it, and the class
         // is only autoloaded when a post is actually deleted.
         add_action('before_delete_post', [ImportJournal::class, 'handleBeforeDeletePost']);
+        add_action('before_delete_post', static function (mixed $postId): void {
+            if (is_numeric($postId) && (int) $postId > 0) {
+                LocalCssDelivery::invalidatePost((int) $postId);
+            }
+        });
+
+        // Per-page local CSS delivery (gracefully falls back to Oxygen's untouched selectors.css
+        // if deactivated or on any cache miss/error). Lazy-loaded only when Oxygen renders its
+        // selectors stylesheet tag or updates Oxygen trees/selectors.
+        add_filter('breakdance_oxy_selectors_css', function (mixed $linkTag): mixed {
+            if (!is_string($linkTag) || $linkTag === '') {
+                return $linkTag;
+            }
+            return $this->localCssDelivery()->filterSelectorsStylesheetTag($linkTag);
+        });
+        add_action('updated_post_meta', [LocalCssDelivery::class, 'handlePostMetaChange'], 10, 3);
+        add_action('added_post_meta', [LocalCssDelivery::class, 'handlePostMetaChange'], 10, 3);
+        add_action('deleted_post_meta', [LocalCssDelivery::class, 'handlePostMetaChange'], 10, 3);
+        add_action('update_option_' . self::OXYGEN_SELECTORS_OPTION_KEY, [LocalCssDelivery::class, 'handleSelectorsOptionChange']);
+        add_action('ohc_style_placement_transitions', [LocalCssDelivery::class, 'handlePlacementTransitions'], 10, 3);
 
         // Read-only 0.9.x legacy style emission & dismissible admin notice (loaded only when needed).
         if ($this->hasPotentialLegacyGlobalStyles()) {
@@ -262,6 +285,15 @@ final class Plugin
         }
 
         return $this->legacyEmitter;
+    }
+
+    private function localCssDelivery(): LocalCssDelivery
+    {
+        if ($this->localCssDelivery === null) {
+            $this->localCssDelivery = new LocalCssDelivery();
+        }
+
+        return $this->localCssDelivery;
     }
 
     private function ajaxController(): ImportController
