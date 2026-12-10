@@ -1,0 +1,38 @@
+{
+  "10": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xb-10/",
+    "post_id": 1353,
+    "minutes": 0.67,
+    "notes": "Matched full-page height at all five widths. The expandable FAQ and logo are editable native elements. The mobile menu control is visual only, as in the reference."
+  },
+  "11": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xb-11/",
+    "post_id": 1357,
+    "minutes": 0.5,
+    "notes": "Matched full-page height at all five widths. The table and expandable FAQ use native editable elements. The contact form has no submission integration."
+  },
+  "12": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xb-12/",
+    "post_id": 1363,
+    "minutes": 0.67,
+    "notes": "Matched full-page height at all five widths. The layout, pricing cards, form markup and logo are individually editable. The demo form has no submission integration."
+  },
+  "07": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xb-07/",
+    "post_id": 1304,
+    "minutes": 3.92,
+    "notes": "Matched full-page height at all five widths. Oxygen loads variable webfonts, leaving minor glyph-width differences. The contact form uses the reference markup and has no submission integration."
+  },
+  "08": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xb-08/",
+    "post_id": 1321,
+    "minutes": 0.37,
+    "notes": "Matched full-page height at all five widths. The table and expandable FAQ use native editable elements. The mobile menu control is visual only, as in the reference."
+  },
+  "09": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xb-09/",
+    "post_id": 1325,
+    "minutes": 2.43,
+    "notes": "Matched full-page height at all five widths after matching the Newsreader optical size and mobile header padding. Rem values were translated to equivalent pixels for the reference’s 18px root. The contact form has no submission integration."
+  }
+}

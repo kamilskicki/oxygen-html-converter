@@ -1,0 +1,38 @@
+{
+  "01": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-ca-01/",
+    "post_id": 1310,
+    "minutes": 3.5,
+    "notes": "Generated from the rendered Tailwind CSS (one class per unique element style, ca-01-*). Page heights and per-element boxes match at 1440/1100/900/600/390. Hover/focus states kept as :hover/:focus selectors. Mobile menu button is static (it has no JS, same as the reference). ::selection colours dropped."
+  },
+  "02": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-ca-02/",
+    "post_id": 1347,
+    "minutes": 1.6,
+    "notes": "Same converter. Heights and per-element boxes match at all 5 widths. ::selection colours dropped."
+  },
+  "03": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-ca-03/",
+    "post_id": 1351,
+    "minutes": 1.6,
+    "notes": "Same converter. Heights and boxes match at all 5 widths. html-to-page turned the <button> into a TextLink with no href. Form inputs are plain HTML input elements, not Oxygen Form Builder, so they do not submit. System font stack is shortened to 'system-ui' because Oxygen keeps only the first family."
+  },
+  "04": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-ca-04/",
+    "post_id": 1355,
+    "minutes": 1.6,
+    "notes": "Same converter. Heights and boxes match at all 5 widths. html-to-page turned the <button> into a TextLink with no href. Form inputs and select are plain HTML elements, not Oxygen Form Builder, so they do not submit. System font stack is shortened to 'system-ui'."
+  },
+  "05": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-ca-05/",
+    "post_id": 1358,
+    "minutes": 1.6,
+    "notes": "Same converter. Heights and boxes match at all 5 widths. System font stack is shortened to 'system-ui'."
+  },
+  "06": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-ca-06/",
+    "post_id": 1361,
+    "minutes": 1.6,
+    "notes": "Same converter. RTL is kept through dir=rtl/lang=ar on the page wrapper. Heights and boxes match at all 5 widths."
+  }
+}

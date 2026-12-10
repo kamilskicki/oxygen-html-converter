@@ -1,0 +1,580 @@
+{
+  "arm": "claude",
+  "scored_at": "2026-12-10T07:18:22.903Z",
+  "findings_file": "../../../../../../../home/skicu/parity-bench-arena/verify/findings-claude.json",
+  "page_level": {
+    "defective_pages_total": 5,
+    "defective_pages_flagged": 5,
+    "defective_pages_inconclusive": 0,
+    "defective_pages_missed": 0,
+    "clean_pages_total": 5,
+    "clean_pages_passed": 5,
+    "clean_pages_wrongly_failed": 0,
+    "clean_pages_inconclusive": 0
+  },
+  "defect_level": {
+    "total_defects": 30,
+    "matched_defects": 29,
+    "defect_recall": 0.9667,
+    "blockers_total": 10,
+    "blockers_matched": 10,
+    "blocker_recall": 1,
+    "visual_total": 20,
+    "visual_matched": 19,
+    "visual_recall": 0.95,
+    "localised_defects": 27,
+    "localisation_rate": 0.9,
+    "localisation_of_matched": 0.931,
+    "by_kind": {
+      "text_altered": {
+        "total": 3,
+        "matched": 3,
+        "localised": 3
+      },
+      "breakpoint_hidden": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      },
+      "spacing_change": {
+        "total": 3,
+        "matched": 3,
+        "localised": 3
+      },
+      "color_change": {
+        "total": 4,
+        "matched": 4,
+        "localised": 4
+      },
+      "typography_change": {
+        "total": 3,
+        "matched": 3,
+        "localised": 3
+      },
+      "decoration_removed": {
+        "total": 2,
+        "matched": 1,
+        "localised": 1
+      },
+      "mobile_overflow": {
+        "total": 2,
+        "matched": 2,
+        "localised": 0
+      },
+      "broken_link": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      },
+      "layout_breakpoint": {
+        "total": 3,
+        "matched": 3,
+        "localised": 3
+      },
+      "missing_media": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      },
+      "alignment_change": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      },
+      "element_removed": {
+        "total": 2,
+        "matched": 2,
+        "localised": 2
+      }
+    }
+  },
+  "clean_pages_noise": {
+    "total_false_findings": 0,
+    "false_findings_per_clean_page": 0,
+    "per_case": [
+      {
+        "case_id": "case-6a04",
+        "page_id": "05-tw-edtech",
+        "verdict": "pass",
+        "false_findings": 0
+      },
+      {
+        "case_id": "case-995a",
+        "page_id": "08-css-energy",
+        "verdict": "pass",
+        "false_findings": 0
+      },
+      {
+        "case_id": "case-4559",
+        "page_id": "01-tw-fintech",
+        "verdict": "pass",
+        "false_findings": 0
+      },
+      {
+        "case_id": "case-8ce0",
+        "page_id": "02-tw-dark-devtools",
+        "verdict": "pass",
+        "false_findings": 0
+      },
+      {
+        "case_id": "case-098e",
+        "page_id": "07-css-architecture",
+        "verdict": "pass",
+        "false_findings": 0
+      }
+    ]
+  },
+  "needs_human_review_count": 0,
+  "unmatched_on_defective_count": 0,
+  "pages": [
+    {
+      "case_id": "case-3e51",
+      "page_id": "07-css-architecture",
+      "truth_status": "defective",
+      "arm_verdict": "fail",
+      "findings_count": 5,
+      "matched_defects": 5,
+      "total_defects": 6,
+      "localised_defects": 5
+    },
+    {
+      "case_id": "case-c8e3",
+      "page_id": "02-tw-dark-devtools",
+      "truth_status": "defective",
+      "arm_verdict": "fail",
+      "findings_count": 6,
+      "matched_defects": 6,
+      "total_defects": 6,
+      "localised_defects": 5
+    },
+    {
+      "case_id": "case-6a04",
+      "page_id": "05-tw-edtech",
+      "truth_status": "clean",
+      "arm_verdict": "pass",
+      "findings_count": 0,
+      "matched_defects": 0,
+      "localised_defects": 0
+    },
+    {
+      "case_id": "case-995a",
+      "page_id": "08-css-energy",
+      "truth_status": "clean",
+      "arm_verdict": "pass",
+      "findings_count": 0,
+      "matched_defects": 0,
+      "localised_defects": 0
+    },
+    {
+      "case_id": "case-92ed",
+      "page_id": "01-tw-fintech",
+      "truth_status": "defective",
+      "arm_verdict": "fail",
+      "findings_count": 6,
+      "matched_defects": 6,
+      "total_defects": 6,
+      "localised_defects": 6
+    },
+    {
+      "case_id": "case-4559",
+      "page_id": "01-tw-fintech",
+      "truth_status": "clean",
+      "arm_verdict": "pass",
+      "findings_count": 0,
+      "matched_defects": 0,
+      "localised_defects": 0
+    },
+    {
+      "case_id": "case-8ce0",
+      "page_id": "02-tw-dark-devtools",
+      "truth_status": "clean",
+      "arm_verdict": "pass",
+      "findings_count": 0,
+      "matched_defects": 0,
+      "localised_defects": 0
+    },
+    {
+      "case_id": "case-8bd8",
+      "page_id": "08-css-energy",
+      "truth_status": "defective",
+      "arm_verdict": "fail",
+      "findings_count": 6,
+      "matched_defects": 6,
+      "total_defects": 6,
+      "localised_defects": 5
+    },
+    {
+      "case_id": "case-098e",
+      "page_id": "07-css-architecture",
+      "truth_status": "clean",
+      "arm_verdict": "pass",
+      "findings_count": 0,
+      "matched_defects": 0,
+      "localised_defects": 0
+    },
+    {
+      "case_id": "case-730a",
+      "page_id": "05-tw-edtech",
+      "truth_status": "defective",
+      "arm_verdict": "fail",
+      "findings_count": 6,
+      "matched_defects": 6,
+      "total_defects": 6,
+      "localised_defects": 6
+    }
+  ],
+  "defect_matches": {
+    "def-07-css-architecture-06": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-001",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": ".vl-header img[alt=\"Veld and Lind mark\"]",
+        "property": "img",
+        "width": "all"
+      }
+    ],
+    "def-07-css-architecture-04": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-002",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": ".vl-hero a.vl-btn--primary",
+        "property": "textContent",
+        "width": "all"
+      }
+    ],
+    "def-07-css-architecture-02": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-003",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": ".vl-hero a.vl-btn--ghost",
+        "property": "href",
+        "width": "all"
+      }
+    ],
+    "def-07-css-architecture-01": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-004",
+        "reason": "exact+exact_prop",
+        "localised": true,
+        "locator": "#voices .vl-quote:nth-of-type(2)",
+        "property": "display",
+        "width": [
+          390,
+          600
+        ]
+      }
+    ],
+    "def-07-css-architecture-03": [
+      {
+        "case_id": "case-3e51",
+        "finding_id": "f-005",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#disciplines article.vl-card:nth-of-type(2)",
+        "property": "padding-top",
+        "width": 1440
+      }
+    ],
+    "def-02-tw-dark-devtools-05": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-006",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "header img[alt=\"Kestrel logo\"]",
+        "property": "img",
+        "width": "all"
+      }
+    ],
+    "def-02-tw-dark-devtools-02": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-007",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "section:first-of-type a[href=\"#features\"]",
+        "property": "href",
+        "width": "all"
+      }
+    ],
+    "def-02-tw-dark-devtools-06": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-008",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#proof h2",
+        "property": "text-align",
+        "width": "all"
+      }
+    ],
+    "def-02-tw-dark-devtools-01": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-009",
+        "reason": "near_2+exact_prop",
+        "localised": false,
+        "locator": "#proof .md\\:grid-cols-3",
+        "property": "overflow-x",
+        "width": 390
+      }
+    ],
+    "def-02-tw-dark-devtools-03": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-010",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#features .lg\\:grid-cols-3",
+        "property": "grid-template-columns",
+        "width": 1440
+      }
+    ],
+    "def-02-tw-dark-devtools-04": [
+      {
+        "case_id": "case-c8e3",
+        "finding_id": "f-011",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#plans .border-cyanwire",
+        "property": "background-color",
+        "width": "all"
+      }
+    ],
+    "def-01-tw-fintech-04": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-012",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "header a[href=\"#pricing\"].bg-tealbrand",
+        "property": "background-color",
+        "width": [
+          600,
+          900,
+          1100,
+          1440
+        ]
+      }
+    ],
+    "def-01-tw-fintech-05": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-013",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#capabilities h2",
+        "property": "font-size",
+        "width": "all"
+      }
+    ],
+    "def-01-tw-fintech-03": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-014",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#capabilities article:nth-of-type(2)",
+        "property": "padding-top",
+        "width": 1440
+      }
+    ],
+    "def-01-tw-fintech-02": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-015",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#liquidity table",
+        "property": "display",
+        "width": [
+          390,
+          600
+        ]
+      }
+    ],
+    "def-01-tw-fintech-06": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-016",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#pricing .rounded-2xl:first-child",
+        "property": "border-radius",
+        "width": "all"
+      }
+    ],
+    "def-01-tw-fintech-01": [
+      {
+        "case_id": "case-92ed",
+        "finding_id": "f-017",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#pricing p.font-mono.text-3xl.text-white",
+        "property": "textContent",
+        "width": "all"
+      }
+    ],
+    "def-08-css-energy-04": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-018",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": ".sg-hero a.sg-btn--gold",
+        "property": "background-color",
+        "width": "all"
+      }
+    ],
+    "def-08-css-energy-03": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-019",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#platform .sg-features",
+        "property": "grid-template-columns",
+        "width": 1440
+      }
+    ],
+    "def-08-css-energy-05": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-020",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#sites h2.sg-h2",
+        "property": "font-size",
+        "width": "all"
+      }
+    ],
+    "def-08-css-energy-06": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-021",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#pricing h2.sg-h2",
+        "property": "text-align",
+        "width": "all"
+      }
+    ],
+    "def-08-css-energy-02": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-022",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#pricing .sg-plan:nth-of-type(3)",
+        "property": "element",
+        "width": "all"
+      }
+    ],
+    "def-08-css-energy-01": [
+      {
+        "case_id": "case-8bd8",
+        "finding_id": "f-023",
+        "reason": "near_2+exact_prop",
+        "localised": false,
+        "locator": "#faq .sg-faq",
+        "property": "overflow-x",
+        "width": 390
+      }
+    ],
+    "def-05-tw-edtech-04": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-024",
+        "reason": "exact+exact_prop",
+        "localised": true,
+        "locator": "section:first-of-type h1",
+        "property": "font-size",
+        "width": 1440
+      }
+    ],
+    "def-05-tw-edtech-05": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-025",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "section:first-of-type a[href=\"#tuition\"].bg-marigold",
+        "property": "background-color",
+        "width": "all"
+      }
+    ],
+    "def-05-tw-edtech-03": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-026",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#tracks .lg\\:grid-cols-3",
+        "property": "grid-template-columns",
+        "width": [
+          390,
+          600
+        ]
+      }
+    ],
+    "def-05-tw-edtech-02": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-027",
+        "reason": "exact+exact_prop",
+        "localised": true,
+        "locator": "#alumni blockquote:nth-of-type(3)",
+        "property": "element",
+        "width": "all"
+      }
+    ],
+    "def-05-tw-edtech-01": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-028",
+        "reason": "text_match+exact_prop",
+        "localised": true,
+        "locator": "#tuition p.text-3xl.text-white",
+        "property": "textContent",
+        "width": "all"
+      }
+    ],
+    "def-05-tw-edtech-06": [
+      {
+        "case_id": "case-730a",
+        "finding_id": "f-029",
+        "reason": "exact+exact_prop",
+        "localised": true,
+        "locator": "#faq details:nth-of-type(2)",
+        "property": "margin-top",
+        "width": "all"
+      }
+    ]
+  },
+  "missed_defects": [
+    {
+      "id": "def-07-css-architecture-05",
+      "page_id": "07-css-architecture",
+      "kind": "decoration_removed",
+      "severity": "visual",
+      "scope": "all",
+      "property": "border-radius",
+      "widths": [
+        1440,
+        1100,
+        900,
+        600,
+        390
+      ],
+      "description": "Removed border-radius (12px -> 0px) and box-shadow on the \"Kockums Hall Overbuild\" card."
+    }
+  ],
+  "unmatched_findings": []
+}

@@ -1,0 +1,38 @@
+{
+  "01": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xa-01/",
+    "post_id": 1306,
+    "minutes": 3.62,
+    "notes": "Native Oxygen elements and responsive selectors. Heights match at all five widths. Small pixel differences remain in chrome and decorations."
+  },
+  "02": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xa-02/",
+    "post_id": 1318,
+    "minutes": 0.35,
+    "notes": "Native Oxygen elements and responsive selectors preserve the dark layout and expandable FAQs. Heights match at all five widths. Small pixel differences remain in decorative details."
+  },
+  "03": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xa-03/",
+    "post_id": 1323,
+    "minutes": 1.03,
+    "notes": "Native Oxygen elements preserve the clinic layout, expandable FAQs, and editable form controls. The appointment form is a visual mockup without a booking integration. Heights match at all five widths with small decorative pixel differences."
+  },
+  "04": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xa-04/",
+    "post_id": 1333,
+    "minutes": 0.44,
+    "notes": "Native Oxygen elements preserve the freight table and editable quote form. The quote form is a visual mockup without a submission integration. Heights match at all five widths with small decorative pixel differences."
+  },
+  "05": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xa-05/",
+    "post_id": 1337,
+    "minutes": 0.47,
+    "notes": "Native Oxygen elements preserve the cohort layout, tuition cards, and expandable FAQs. Heights match at all five widths with small decorative pixel differences."
+  },
+  "06": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-agent-xa-06/",
+    "post_id": 1344,
+    "minutes": 0.52,
+    "notes": "Native Oxygen elements preserve Arabic right-to-left flow and table alignment. Heights match at all five widths with small decorative pixel differences."
+  }
+}
