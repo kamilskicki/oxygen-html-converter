@@ -119,3 +119,30 @@ if (!function_exists('remove_action')) {
         return remove_filter($tag, $callback, $priority);
     }
 }
+
+if (!function_exists('has_filter')) {
+    function has_filter(string $tag, mixed $callback = false): bool|int
+    {
+        if (empty($GLOBALS['__test_wp_filters'][$tag])) {
+            return false;
+        }
+        if ($callback === false) {
+            return true;
+        }
+        foreach ($GLOBALS['__test_wp_filters'][$tag] as $priority => $callbacks) {
+            foreach ($callbacks as $item) {
+                if ($item['callback'] === $callback) {
+                    return (int) $priority;
+                }
+            }
+        }
+        return false;
+    }
+}
+
+if (!function_exists('has_action')) {
+    function has_action(string $tag, mixed $callback = false): bool|int
+    {
+        return has_filter($tag, $callback);
+    }
+}

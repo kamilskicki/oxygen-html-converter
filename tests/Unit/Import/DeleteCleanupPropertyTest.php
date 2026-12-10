@@ -87,6 +87,7 @@ final class DeleteCleanupPropertyTest extends TestCase
 
     protected function tearDown(): void
     {
+        ImportJournal::resetDeleteQueue();
         Plugin::resetInstance();
         remove_all_filters();
         parent::tearDown();
@@ -104,6 +105,7 @@ final class DeleteCleanupPropertyTest extends TestCase
                 'trash',
                 'untrash',
                 'delete',
+                'batch_delete',
                 'human_add_selector',
                 'human_edit_plugin_selector',
             ] as $opName) {
@@ -191,6 +193,7 @@ final class DeleteCleanupPropertyTest extends TestCase
             'trash' => 0,
             'untrash' => 0,
             'delete' => 0,
+            'batch_delete' => 0,
             'human_add_selector' => 0,
             'human_edit_plugin_selector' => 0,
         ];
@@ -208,20 +211,23 @@ final class DeleteCleanupPropertyTest extends TestCase
 
             // Pick a weighted operation.
             $roll = $randInt(1, 100);
+            $allDeletable = array_merge($activePosts, $trashedPosts);
             if ($step < 4 || count($activePosts) < 2) {
                 $op = 'import';
-            } elseif ($roll <= 26) {
+            } elseif ($roll <= 28) {
                 $op = 'import';
             } elseif ($roll <= 44 && $activePosts !== []) {
                 $op = 'replace';
-            } elseif ($roll <= 56 && $activePosts !== []) {
+            } elseif ($roll <= 55 && $activePosts !== []) {
                 $op = 'undo';
-            } elseif ($roll <= 66 && $activePosts !== []) {
+            } elseif ($roll <= 65 && $activePosts !== []) {
                 $op = 'trash';
-            } elseif ($roll <= 74 && $trashedPosts !== []) {
+            } elseif ($roll <= 73 && $trashedPosts !== []) {
                 $op = 'untrash';
-            } elseif ($roll <= 88 && ($activePosts !== [] || $trashedPosts !== [])) {
+            } elseif ($roll <= 82 && $allDeletable !== []) {
                 $op = 'delete';
+            } elseif ($roll <= 88 && count($allDeletable) >= 2) {
+                $op = 'batch_delete';
             } elseif ($roll <= 94) {
                 $op = 'human_add_selector';
             } else {
@@ -277,12 +283,31 @@ final class DeleteCleanupPropertyTest extends TestCase
                 }
 
                 case 'delete': {
-                    $candidates = array_merge($activePosts, $trashedPosts);
-                    $pid = $candidates[$randInt(0, count($candidates) - 1)];
+                    $pid = $allDeletable[$randInt(0, count($allDeletable) - 1)];
                     do_action('before_delete_post', $pid);
                     wp_delete_post($pid, true);
                     unset($rt->trees[$pid], $survivingPosts[$pid]);
+                    do_action('shutdown');
                     $opCounts['delete']++;
+                    break;
+                }
+
+                case 'batch_delete': {
+                    $batchSize = min(count($allDeletable), $randInt(2, 3));
+                    $pool = $allDeletable;
+                    $locksBefore = $rt->lockAcquisitions;
+                    for ($bi = 0; $bi < $batchSize; $bi++) {
+                        $pickIdx = $randInt(0, count($pool) - 1);
+                        $pid = $pool[$pickIdx];
+                        array_splice($pool, $pickIdx, 1);
+                        do_action('before_delete_post', $pid);
+                        wp_delete_post($pid, true);
+                        unset($rt->trees[$pid], $survivingPosts[$pid]);
+                    }
+                    $this->assertSame($locksBefore, $rt->lockAcquisitions, sprintf('Seed %d step %d batch_delete locked before shutdown', $seed, $step));
+                    do_action('shutdown');
+                    $this->assertLessThanOrEqual($locksBefore + 1, $rt->lockAcquisitions, sprintf('Seed %d step %d batch_delete acquired lock more than once', $seed, $step));
+                    $opCounts['batch_delete']++;
                     break;
                 }
 
@@ -350,6 +375,7 @@ final class DeleteCleanupPropertyTest extends TestCase
                 do_action('before_delete_post', $pid);
                 wp_delete_post($pid, true);
                 unset($rt->trees[$pid], $survivingPosts[$pid]);
+                do_action('shutdown');
             } else {
                 $res = $service->undo($pid, ['force' => true]);
                 $this->assertTrue($res->success, sprintf('Seed %d drain undo failed for post %d: %s', $seed, $pid, (string) $res->error));
@@ -514,6 +540,7 @@ final class DeleteCleanupPropertyTest extends TestCase
     private function bootFreshEnv(int &$orderSeq, array &$selectorOrder): array
     {
         remove_all_filters();
+        ImportJournal::resetDeleteQueue();
         Plugin::resetInstance();
         $GLOBALS['__wp_current_user_can'] = true;
         $GLOBALS['__wp_posts'] = [];

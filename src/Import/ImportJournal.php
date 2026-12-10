@@ -33,6 +33,12 @@ final class ImportJournal
 
     public const STATUS_PENDING = 'pending';
     public const STATUS_COMPLETED = 'completed';
+    public const DELETE_QUEUE_FLUSH_THRESHOLD = 200;
+
+    /** @var array<int, array<string, mixed>> */
+    private static array $deleteQueue = [];
+
+    private static bool $shutdownRegistered = false;
 
     private int $maxJournalBytes;
 
@@ -56,12 +62,13 @@ final class ImportJournal
     }
 
     /**
-     * Clean up a permanently deleted post's import journal and any unreferenced,
-     * unmodified plugin-created selectors and variables.
+     * Capture a permanently deleted post's created design-store records while its meta
+     * still exists, and register a single `shutdown` pass to collect unreferenced,
+     * unmodified selectors and variables across all posts deleted in the request.
      *
      * Static callable so third parties can `remove_action()` it and so `ImportService`
-     * is only loaded when deleting a post that actually has a completed journal with
-     * created design-store records. Never throws into WordPress's delete path.
+     * is never loaded for non-imported posts or during `before_delete_post` itself.
+     * Never throws into WordPress's delete path.
      */
     public static function handleBeforeDeletePost(int $postId, mixed $post = null): void
     {
@@ -80,19 +87,50 @@ final class ImportJournal
                 return;
             }
 
-            if (($record['status'] ?? '') !== self::STATUS_COMPLETED) {
+            $diff = self::extractDeletableDesignDiff($postId, $record);
+            if ($diff === null) {
                 $journal->delete($postId);
                 return;
             }
 
-            $recordPostId = isset($record['postId']) && is_numeric($record['postId']) ? (int) $record['postId'] : 0;
-            if ($recordPostId > 0 && $recordPostId !== $postId) {
-                $journal->delete($postId);
-                return;
+            if (count(self::$deleteQueue) >= self::DELETE_QUEUE_FLUSH_THRESHOLD && !isset(self::$deleteQueue[$postId])) {
+                self::flushDeleteQueue();
+                $refreshed = $journal->read($postId);
+                $diff = ($refreshed !== null ? self::extractDeletableDesignDiff($postId, $refreshed) : null) ?? $diff;
             }
 
-            if (!self::hasCreatedDesignRecords($record)) {
-                $journal->delete($postId);
+            self::$deleteQueue[$postId] = $diff;
+            self::registerShutdownFlush();
+        } catch (Throwable) {
+            // Never throw into WordPress's post deletion path.
+        }
+    }
+
+    /**
+     * Flush queued delete-cleanup records in a single design-locked pass.
+     *
+     * Drops any queued post ID that still exists so aborted deletes never strip a
+     * surviving page. Never throws or emits output.
+     */
+    public static function flushDeleteQueue(): void
+    {
+        if (self::$deleteQueue === []) {
+            return;
+        }
+
+        $queued = self::$deleteQueue;
+        self::$deleteQueue = [];
+
+        try {
+            $confirmed = [];
+            foreach ($queued as $postId => $diff) {
+                if (function_exists('get_post') && get_post($postId) !== null) {
+                    continue;
+                }
+                $confirmed[$postId] = $diff;
+            }
+
+            if ($confirmed === []) {
                 return;
             }
 
@@ -100,17 +138,61 @@ final class ImportJournal
                 ? Plugin::activeImportService()
                 : null;
             if ($service === null) {
-                $service = new ImportService(new OxygenRuntime(), null, $journal);
+                $service = new ImportService(new OxygenRuntime(), null, new self());
             }
 
-            $service->cleanupDeletedPost($postId, $record, $post);
+            $service->cleanupDeletedPosts($confirmed);
         } catch (Throwable) {
-            try {
-                (new self())->delete($postId);
-            } catch (Throwable) {
-                // Never throw into WordPress's post deletion path.
-            }
+            // Never throw or emit output during shutdown; selectors remain for manual cleanup.
         }
+    }
+
+    public static function resetDeleteQueue(): void
+    {
+        self::$deleteQueue = [];
+        self::$shutdownRegistered = false;
+    }
+
+    /**
+     * Return created-only design-store fields for a completed journal owned by `$postId`,
+     * or null when pending, copied from another post, or empty.
+     *
+     * @param array<string, mixed> $record
+     * @return array<string, list<mixed>>|null
+     */
+    public static function extractDeletableDesignDiff(int $postId, array $record): ?array
+    {
+        if (($record['status'] ?? '') !== self::STATUS_COMPLETED) {
+            return null;
+        }
+
+        $recordPostId = isset($record['postId']) && is_numeric($record['postId']) ? (int) $record['postId'] : 0;
+        if (($recordPostId > 0 && $recordPostId !== $postId) || !self::hasCreatedDesignRecords($record)) {
+            return null;
+        }
+
+        return [
+            'createdSelectors' => is_array($record['createdSelectors'] ?? null) ? array_values($record['createdSelectors']) : [],
+            'createdSelectorCollections' => is_array($record['createdSelectorCollections'] ?? null) ? array_values($record['createdSelectorCollections']) : [],
+            'createdVariables' => is_array($record['createdVariables'] ?? null) ? array_values($record['createdVariables']) : [],
+            'createdVariableCollections' => is_array($record['createdVariableCollections'] ?? null) ? array_values($record['createdVariableCollections']) : [],
+        ];
+    }
+
+    private static function registerShutdownFlush(): void
+    {
+        if (!function_exists('add_action')) {
+            return;
+        }
+        $alreadyRegistered = function_exists('has_action')
+            ? has_action('shutdown', [self::class, 'flushDeleteQueue']) !== false
+            : self::$shutdownRegistered;
+        if ($alreadyRegistered) {
+            return;
+        }
+
+        add_action('shutdown', [self::class, 'flushDeleteQueue'], 10, 0);
+        self::$shutdownRegistered = true;
     }
 
     public static function isRevisionOrAutoDraft(int $postId, mixed $post = null): bool
