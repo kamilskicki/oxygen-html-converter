@@ -283,8 +283,12 @@ final class ImportController
             return;
         }
 
+        $dryRun = $this->toBool($body['dryRun'] ?? ($body['dry_run'] ?? false));
+
         try {
-            $result = $this->importService()->removeUnusedImportedSelectors(array_values($rawIds));
+            $result = $this->importService()->removeUnusedImportedSelectors(array_values($rawIds), [
+                'dryRun' => $dryRun,
+            ]);
         } catch (Throwable $e) {
             wp_send_json_error([
                 'success' => false,

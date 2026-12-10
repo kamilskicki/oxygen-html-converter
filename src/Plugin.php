@@ -75,8 +75,14 @@ final class Plugin
         $this->journal = $journal;
         $this->importService = $importService;
         $this->legacyEmitter = $legacyEmitter;
+        self::$instance = $this;
 
         $this->init();
+    }
+
+    public static function activeImportService(): ?ImportService
+    {
+        return self::$instance !== null ? self::$instance->importService() : null;
     }
 
     private function init(): void

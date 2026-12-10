@@ -196,6 +196,40 @@ final class PluginTest extends TestCase
         $this->assertArrayNotHasKey(ImportJournal::legacySnapshotOptionKey(99), $GLOBALS['__wp_options']);
     }
 
+    public function testBeforeDeletePostIsStaticCallableAndNoJournalPostDoesNotLoadImportService(): void
+    {
+        $result = $this->runIsolatedPluginScript(<<<'PHP'
+            $GLOBALS['__wp_is_admin'] = true;
+            $optionLookups = [];
+            $GLOBALS['__wp_on_get_option'] = static function (string $key) use (&$optionLookups): void {
+                $optionLookups[] = $key;
+            };
+
+            require $pluginRoot . '/oxygen-html-converter.php';
+            do_action('plugins_loaded');
+            do_action('init');
+
+            $hooks = $GLOBALS['__test_wp_filters']['before_delete_post'][10] ?? [];
+            $callback = $hooks[0]['callback'] ?? null;
+
+            $optionLookups = [];
+            do_action('before_delete_post', 404);
+
+            echo json_encode([
+                'isStaticCallable' => $callback === [\OxyHtmlConverter\Import\ImportJournal::class, 'handleBeforeDeletePost'],
+                'optionLookups' => $optionLookups,
+                'files' => $relativePluginFiles(),
+            ], JSON_UNESCAPED_SLASHES);
+        PHP);
+
+        $this->assertTrue($result['isStaticCallable']);
+        $this->assertSame([], $result['optionLookups'], 'Deleting a post without a journal must not read any wp_options.');
+        $this->assertContains('src/Import/ImportJournal.php', $result['files']);
+        $this->assertNotContains('src/Import/ImportService.php', $result['files']);
+        $this->assertNotContains('src/Import/OxygenRuntime.php', $result['files']);
+        $this->assertNotContains('src/Import/DialectSanitizer.php', $result['files']);
+    }
+
     public function testFrontendBootEnqueuesLegacyGlobalStylesWhenOptionIsNotAutoloaded(): void
     {
         // 0.9.x saved this option without an autoload flag; WordPress 6.6+ stores large
