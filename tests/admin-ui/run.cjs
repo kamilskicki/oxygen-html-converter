@@ -111,13 +111,20 @@ function startStaticServer() {
 
       if (urlPath.startsWith('/assets/') || urlPath.startsWith('/compiler/')) {
         const candidate = path.resolve(ROOT, '.' + urlPath);
-        if (candidate.startsWith(ROOT + path.sep) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-          if (urlPath.includes('host-modern.css') || urlPath.includes('host-normalize.css') || urlPath.includes('/host/')) {
-            tracker.bundledHostResetHits += 1;
+        if (candidate.startsWith(ROOT + path.sep)) {
+          try {
+            const content = fs.readFileSync(candidate);
+            if (urlPath.includes('host-modern.css') || urlPath.includes('host-normalize.css') || urlPath.includes('/host/')) {
+              tracker.bundledHostResetHits += 1;
+            }
+            res.writeHead(200, { 'Content-Type': mimeFor(candidate) });
+            res.end(content);
+            return;
+          } catch (err) {
+            if (!err || (err.code !== 'ENOENT' && err.code !== 'EISDIR' && err.code !== 'ENOTDIR')) {
+              throw err;
+            }
           }
-          res.writeHead(200, { 'Content-Type': mimeFor(candidate) });
-          res.end(fs.readFileSync(candidate));
-          return;
         }
       }
 

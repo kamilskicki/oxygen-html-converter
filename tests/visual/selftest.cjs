@@ -675,10 +675,45 @@ async function run() {
     assert.strictEqual(wrongKindFail.reason, 'wrong_element_kind');
     results.push('PASS [12/12] image integrity tainted cross-origin fallback & wrong_element_kind unit checks');
 
+    // 13. CodeQL #16/#19/#26-#29: dialect-lint URL schemes + single-pass entity decode + compare.cjs ephemeral temp dir
+    {
+      const { lintHtml } = require('./dialect-lint.cjs');
+      const schemeRes = lintHtml(
+        '<style>.ohc-a{color:#000}</style>' +
+          '<div class="ohc-a">' +
+          '<a href="vbscript:msgbox(1)">vb</a>' +
+          '<a href="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;">dh</a>' +
+          '<a href="data:image/svg+xml,&lt;svg/&gt;">ds</a>' +
+          '<a href="javascript&colon;alert(1)">js-ent</a>' +
+          '<a href="javascript&#38;colon;not-a-scheme">no-double-unescape</a>' +
+          '<img src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E" alt="ok">' +
+          '<img src="data:image/png;base64,AA==" alt="ok2">' +
+          '</div>',
+        'scheme-check.html'
+      );
+      const r2 = schemeRes.rules.find((r) => r.rule === 2);
+      assert.ok(r2, 'Expected Rule 2 entry');
+      assert.strictEqual(r2.count, 4, `Expected 4 unsafe URLs (vbscript, data:text/html, a[href=data:svg], js-ent), got ${r2.count}: ${JSON.stringify(r2.examples)}`);
+      assert.ok(!r2.examples.some((ex) => ex.includes('no-double-unescape')), 'Must not double-unescape &#38;colon;');
+      assert.ok(!r2.examples.some((ex) => ex.includes('data:image/png')), 'Allowed PNG data URI must pass');
+
+      const beforeTmp = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ohc-')));
+      const noOutRun = runNode(COMPARE_SCRIPT, [
+        '--pairs', pairsDir,
+        '--only', 'identical',
+        '--widths', '1440',
+        '--offline',
+      ]);
+      assert.strictEqual(noOutRun.status, 0, `compare.cjs without --out should exit 0:\n${noOutRun.stdout}\n${noOutRun.stderr}`);
+      const afterTmp = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ohc-') && !beforeTmp.has(n));
+      assert.deepStrictEqual(afterTmp, [], `compare.cjs must clean up its ephemeral ohc-* temp dir, left behind: ${JSON.stringify(afterTmp)}`);
+      results.push('PASS [13/13] dialect-lint URL schemes/entity decode & compare.cjs ephemeral temp dir cleanup');
+    }
+
     for (const line of results) {
       console.log(line);
     }
-    console.log('\nAll 12 self-test suites PASSED.');
+    console.log('\nAll 13 self-test suites PASSED.');
   } finally {
     if (server) {
       await new Promise((resolve) => server.close(resolve));

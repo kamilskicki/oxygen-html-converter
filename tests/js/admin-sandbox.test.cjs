@@ -68,21 +68,61 @@ module.exports = async function run() {
   const safeScript = sandbox.buildSafeTailwindConfigScript({ darkMode: 'class' });
   assert.ok(safeScript.includes('!(window.tailwind instanceof Element)'));
 
+  // Helper to parse CSP directives and URL source tokens without substring matching
+  function parseCspDirectives(csp) {
+    const map = Object.create(null);
+    for (const part of String(csp || '').split(';')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const tokens = trimmed.split(/\s+/);
+      map[tokens[0].toLowerCase()] = tokens.slice(1);
+    }
+    return map;
+  }
+
+  function parseCspUrls(tokens) {
+    const urls = [];
+    for (const tok of tokens || []) {
+      if (!/^https?:\/\//i.test(tok)) continue;
+      urls.push(new URL(tok));
+    }
+    return urls;
+  }
+
   // Stage 1 CSP never includes any compiler nonce or whole unpkg/jsdelivr hosts
   const s1Csp = sandbox.buildStage1Csp('tailwind', ['https://cdn.tailwindcss.com', 'https://unpkg.com/lucide@latest'], ['hash123'], true);
-  assert.ok(s1Csp.includes("form-action 'none'"));
-  assert.ok(s1Csp.includes('https://cdn.tailwindcss.com'));
-  assert.ok(s1Csp.includes('https://unpkg.com/lucide@latest'));
-  assert.ok(s1Csp.includes("'sha256-hash123'"));
-  assert.ok(!s1Csp.includes('nonce-'), 'Stage 1 must NEVER receive a nonce');
-  assert.ok(!s1Csp.includes('https://unpkg.com '), 'Stage 1 must not whitelist whole unpkg.com host');
-  assert.ok(!s1Csp.includes('https://cdn.jsdelivr.net '), 'Stage 1 must not whitelist whole jsdelivr host');
+  const s1Dirs = parseCspDirectives(s1Csp);
+  const s1ScriptTokens = s1Dirs['script-src'] || [];
+  const s1ScriptUrls = parseCspUrls(s1ScriptTokens);
+  assert.deepEqual(s1Dirs['form-action'], ["'none'"]);
+  assert.ok(
+    s1ScriptUrls.some((u) => u.protocol === 'https:' && u.hostname === 'cdn.tailwindcss.com' && u.pathname === '/'),
+    'Stage 1 script-src must allow exact https://cdn.tailwindcss.com origin'
+  );
+  assert.ok(
+    s1ScriptUrls.some((u) => u.protocol === 'https:' && u.hostname === 'unpkg.com' && u.pathname === '/lucide@latest'),
+    'Stage 1 script-src must allow exact unpkg lucide path'
+  );
+  assert.ok(s1ScriptTokens.includes("'sha256-hash123'"));
+  assert.ok(!s1ScriptTokens.some((tok) => tok.startsWith("'nonce-")), 'Stage 1 must NEVER receive a nonce');
+  assert.ok(
+    !s1ScriptUrls.some((u) => u.hostname === 'unpkg.com' && u.pathname === '/'),
+    'Stage 1 must not whitelist whole unpkg.com host'
+  );
+  assert.ok(
+    !s1ScriptUrls.some((u) => u.hostname === 'cdn.jsdelivr.net' && u.pathname === '/'),
+    'Stage 1 must not whitelist whole jsdelivr host'
+  );
 
   // Stage 2 CSP allows ONLY compiler nonce — zero CDN hosts, zero unsafe-inline in script-src
   const s2Csp = sandbox.buildStage2Csp('abc123');
-  assert.ok(s2Csp.includes("script-src 'nonce-abc123';"));
-  assert.ok(!s2Csp.includes('cdn.tailwindcss.com'));
-  assert.ok(!s2Csp.includes("script-src 'unsafe-inline'"));
+  const s2Dirs = parseCspDirectives(s2Csp);
+  assert.deepEqual(s2Dirs['script-src'], ["'nonce-abc123'"]);
+  for (const tokens of Object.values(s2Dirs)) {
+    const hosts = parseCspUrls(tokens).map((u) => u.hostname.toLowerCase());
+    assert.ok(!hosts.includes('cdn.tailwindcss.com'), 'Stage 2 CSP must never reference cdn.tailwindcss.com');
+  }
+  assert.ok(!s2Dirs['script-src'].includes("'unsafe-inline'"));
 
   const previewCsp = sandbox.buildPreviewCsp();
   assert.ok(previewCsp.includes("script-src 'none'"));

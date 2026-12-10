@@ -9,7 +9,7 @@ const MAX_EXAMPLES_PER_RULE = 10;
 
 const RULES = [
   { id: 1, key: 'inline-style', severity: 'error', title: 'Inline style attribute' },
-  { id: 2, key: 'unsafe-script', severity: 'error', title: 'Script tag, on* handler, or javascript: URL' },
+  { id: 2, key: 'unsafe-script', severity: 'error', title: 'Script tag, on* handler, or unsafe URL scheme' },
   { id: 3, key: 'external-stylesheet', severity: 'error', title: 'External stylesheet link or @import' },
   { id: 4, key: 'invalid-media', severity: 'error', title: 'Non-dialect or nested @media query' },
   { id: 5, key: 'forbidden-at-rule', severity: 'error', title: 'Forbidden @supports/@font-face/@layer/@container/@property' },
@@ -90,32 +90,76 @@ function truncate(str, maxLen = 100) {
   return clean.length > maxLen ? clean.slice(0, maxLen - 3) + '...' : clean;
 }
 
+const NAMED_HTML_ENTITIES = {
+  colon: ':',
+  tab: '\t',
+  newline: '\n',
+  quot: '"',
+  apos: "'",
+  lt: '<',
+  gt: '>',
+  amp: '&',
+};
+
+const ALLOWED_RASTER_DATA_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+]);
+
 function decodeHtmlEntities(str) {
-  return str
-    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
-      const code = Number.parseInt(hex, 16);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
-    })
-    .replace(/&#(\d+);?/g, (_, dec) => {
-      const code = Number.parseInt(dec, 10);
-      return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
-    })
-    .replace(/&colon;/gi, ':')
-    .replace(/&tab;/gi, '\t')
-    .replace(/&newline;/gi, '\n')
-    .replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"')
-    .replace(/&apos;/gi, "'")
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>');
+  // Single-pass entity decoder so numeric/named replacements (including &amp;) never double-unescape.
+  return String(str).replace(
+    /&(?:#x([0-9a-f]+);?|#(\d+);?|(colon|tab|newline|quot|apos|lt|gt|amp);)/gi,
+    (match, hex, dec, named) => {
+      if (hex !== undefined) {
+        const code = Number.parseInt(hex, 16);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+      }
+      if (dec !== undefined) {
+        const code = Number.parseInt(dec, 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+      }
+      const key = named.toLowerCase();
+      return Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, key) ? NAMED_HTML_ENTITIES[key] : match;
+    }
+  );
 }
 
-function isJavascriptUrl(rawVal) {
+function isAllowedDataUrl(compactLower, allowSvgImage) {
+  const commaIdx = compactLower.indexOf(',');
+  if (commaIdx === -1) return false;
+  const meta = compactLower.slice(5, commaIdx);
+  const semiIdx = meta.indexOf(';');
+  const mime = semiIdx === -1 ? meta : meta.slice(0, semiIdx);
+  if (ALLOWED_RASTER_DATA_MIMES.has(mime)) {
+    return true;
+  }
+  if (allowSvgImage && mime === 'image/svg+xml') {
+    return true;
+  }
+  return (
+    /^(?:font\/|application\/font-)[a-z0-9._-]+$/.test(mime) &&
+    !mime.includes('svg') &&
+    !mime.includes('xml') &&
+    !mime.includes('html')
+  );
+}
+
+function isUnsafeUrl(rawVal, opts) {
   if (!rawVal) return false;
   const decoded = decodeHtmlEntities(rawVal);
   // Strip ASCII control characters and whitespace (browsers ignore them inside URL schemes).
   const compact = decoded.replace(/[\x00-\x20]+/g, '').toLowerCase();
-  return compact.startsWith('javascript:');
+  const allowSvgImage = Boolean(opts && opts.allowSvgImage);
+  return (
+    compact.startsWith('javascript:') ||
+    compact.startsWith('vbscript:') ||
+    (compact.startsWith('data:') && !isAllowedDataUrl(compact, allowSvgImage))
+  );
 }
 
 /**
@@ -806,10 +850,16 @@ function lintHtml(html, filePath, breakpoints = DEFAULT_BREAKPOINTS) {
         recordViolation(byRule, 2, `<${tag.name} ${attr.name}="${attr.value}">`);
       }
 
-      // Rule 2: javascript: URL in href / src / action
+      // Rule 2: unsafe URL scheme (javascript:, vbscript:, disallowed data:) in URL attributes
       if (
-        (attr.name === 'href' || attr.name === 'src' || attr.name === 'action') &&
-        isJavascriptUrl(attr.value)
+        (attr.name === 'href' ||
+          attr.name === 'src' ||
+          attr.name === 'action' ||
+          attr.name === 'formaction' ||
+          attr.name === 'poster' ||
+          attr.name === 'data' ||
+          attr.name === 'xlink:href') &&
+        isUnsafeUrl(attr.value, { allowSvgImage: tag.name === 'img' && attr.name === 'src' })
       ) {
         recordViolation(byRule, 2, `<${tag.name} ${attr.name}="${attr.value}">`);
       }
