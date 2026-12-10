@@ -1,15 +1,17 @@
-# Oxygen HTML Converter
+# HTML Importer for Oxygen
 
 Compile foreign HTML, CSS, and Tailwind pages in your browser into Oxygen 6.2 dialect HTML/CSS and import them natively through Oxygen Builder's own `html-to-page` importer.
 
 Imported pages are stored in Oxygen's native document tree, selectors, variables, and (when needed) a single native `OxygenElements\CssCode` element. Nothing imported by `1.0.0-beta.1` depends on this plugin at runtime.
+
+Not affiliated with or endorsed by Oxygen Builder / Soflyy.
 
 ## Requirements
 
 - WordPress **6.9+**
 - PHP **8.2+** with `dom` and `libxml` extensions
 - Oxygen Builder **6.2+** running in Oxygen mode with **Oxygen → Settings → Agents & MCP** enabled
-- **Chromium-based browser** (Chrome, Edge, Brave, Opera, or Chromium) for the **Tools → HTML to Oxygen** beta admin screen (required for deterministic CSS compilation; non-Chromium browsers show a notice and disable Analyze)
+- **Chromium-based browser** (Chrome, Edge, Brave, Opera, or Chromium) for the **Tools → HTML Importer for Oxygen** beta admin screen (required for deterministic CSS compilation; non-Chromium browsers show a notice and disable Analyze)
 
 Oxygen 6.1 and Breakdance mode are not supported.
 
@@ -29,7 +31,7 @@ Oxygen 6.1 and Breakdance mode are not supported.
 - Does not generate dynamic data loops, WooCommerce templates, reusable components, or site-kit/brand libraries (use Oxygen's first-party tools for those).
 - Does not intercept `Ctrl+V` inside the Oxygen builder.
 
-## Admin Workflow (`Tools → HTML to Oxygen`)
+## Admin Workflow (`Tools → HTML Importer for Oxygen`)
 
 1. Paste HTML or upload a `.html`/`.htm` file. Optionally expand **Advanced options** (class prefix, scripts policy during analysis, strict breakpoints).
 2. Click **Analyze** to compile in the two-stage sandbox, inspect the scriptless scaled preview across `1440 / 1100 / 900 / 600 / 390px` (rendered directly from the exact frozen payload to be imported), and review the parent-verified analysis report.
@@ -53,7 +55,7 @@ When WordPress 6.9+ Abilities API is available, the plugin registers two MCP-exp
 
 ## Known Limits
 
-- **Browser requirement (beta)**: The **Tools → HTML to Oxygen** admin screen supports Chromium-based browsers only for the `1.0.0-beta.1` release to avoid cross-engine CSSOM/UA metric divergence.
+- **Browser requirement (beta)**: The **Tools → HTML Importer for Oxygen** admin screen supports Chromium-based browsers only for the `1.0.0-beta.1` release to avoid cross-engine CSSOM/UA metric divergence.
 - **Scripts removed**: Interactive JS behavior (counters, toggles, custom scripts) does not run on imported pages. In the admin UI, analysis supports **Tailwind + icon libraries** (default) and **None**; the CLI additionally retains `--scripts=all` as an **experimental** option.
 - **RTL & logical properties**: `dir` and `lang` from `<html>`/`<body>` are preserved onto the imported root wrapper, logical properties and RTL list indentation are handled, and `inset-inline*` rules under RTL route cleanly to `leftoverCss` where Oxygen's native mapper assumes LTR.
 - **Shadow DOM & custom elements**: Open declarative shadow roots are flattened with scoped `<style>` rules; closed shadow roots and empty custom elements emit a loud warning in the report.

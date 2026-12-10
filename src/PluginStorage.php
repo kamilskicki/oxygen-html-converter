@@ -6,7 +6,7 @@ namespace OxyHtmlConverter;
 
 /**
  * Single authoritative inventory of every WordPress option, post meta key,
- * user meta key, and transient owned by Oxygen HTML Converter (0.9.x and 1.0+).
+ * user meta key, and transient owned by HTML Importer for Oxygen (0.9.x and 1.0+).
  *
  * Used by uninstall.php to remove all plugin-owned storage cleanly while NEVER
  * touching Oxygen Builder user content (trees, selectors, variables, templates).

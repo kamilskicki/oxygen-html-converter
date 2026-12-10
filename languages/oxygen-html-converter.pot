@@ -2,7 +2,7 @@
 # This file is distributed under the GPL v2 or later.
 msgid ""
 msgstr ""
-"Project-Id-Version: Oxygen HTML Converter 1.0.0-beta.1\n"
+"Project-Id-Version: HTML Importer for Oxygen 1.0.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/oxygen-html-converter\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,7 +17,12 @@ msgstr ""
 #. Plugin Name of the plugin
 #: oxygen-html-converter.php
 #: src/Abilities/ImportAbilities.php:52
-msgid "Oxygen HTML Converter"
+#: src/Admin/ToolPage.php:67
+#: src/Admin/ToolPage.php:68
+#: src/Admin/ToolPage.php:77
+#: src/Admin/ToolPage.php:78
+#: src/Admin/ToolPage.php:143
+msgid "HTML Importer for Oxygen"
 msgstr ""
 
 #. Description of the plugin
@@ -108,7 +113,7 @@ msgid "Undo Imported HTML"
 msgstr ""
 
 #: src/Abilities/ImportAbilities.php:184
-msgid "Reverts the last Oxygen HTML Converter import on a post by removing its marked element subtree and selectively deleting unmodified selectors and variables created by the import."
+msgid "Reverts the last HTML Importer for Oxygen import on a post by removing its marked element subtree and selectively deleting unmodified selectors and variables created by the import."
 msgstr ""
 
 #: src/Abilities/ImportAbilities.php:196
@@ -142,14 +147,6 @@ msgstr ""
 #: src/Abilities/ImportAbilities.php:355
 #: src/Admin/ToolPage.php:418
 msgid "Undo failed."
-msgstr ""
-
-#: src/Admin/ToolPage.php:67
-#: src/Admin/ToolPage.php:68
-#: src/Admin/ToolPage.php:77
-#: src/Admin/ToolPage.php:78
-#: src/Admin/ToolPage.php:143
-msgid "HTML to Oxygen"
 msgstr ""
 
 #: src/Admin/ToolPage.php:131
@@ -363,7 +360,7 @@ msgid "Analysis failed:"
 msgstr ""
 
 #: src/Admin/ToolPage.php:405
-msgid "Unsupported browser: HTML to Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages."
+msgid "Unsupported browser: HTML Importer for Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages."
 msgstr ""
 
 #: src/Admin/ToolPage.php:406
@@ -1098,21 +1095,21 @@ msgstr ""
 #. translators: %d: number of WordPress pages using legacy 0.9.x styles.
 #: src/Legacy/LegacyStyleEmitter.php:296
 #, php-format
-msgid "Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d page and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
-msgid_plural "Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d pages and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
+msgid "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d page and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
+msgid_plural "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d pages and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
 msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: number of WordPress pages using legacy 0.9.x styles.
 #: src/Legacy/LegacyStyleEmitter.php:307
 #, php-format
-msgid "Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d page. Keep this plugin active until that page is re-imported."
-msgid_plural "Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d pages. Keep this plugin active until those pages are re-imported."
+msgid "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d page. Keep this plugin active until that page is re-imported."
+msgid_plural "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d pages. Keep this plugin active until those pages are re-imported."
 msgstr[0] ""
 msgstr[1] ""
 
 #: src/Legacy/LegacyStyleEmitter.php:316
-msgid "Oxygen HTML Converter is serving legacy 0.9.x global runtime CSS. Keep this plugin active until legacy pages are re-imported."
+msgid "HTML Importer for Oxygen is serving legacy 0.9.x global runtime CSS. Keep this plugin active until legacy pages are re-imported."
 msgstr ""
 
 #: src/Legacy/LegacyStyleEmitter.php:332
@@ -1121,9 +1118,9 @@ msgstr ""
 
 #: src/Plugin.php:88
 #: src/Plugin.php:120
-msgid "Oxygen HTML Converter:"
+msgid "HTML Importer for Oxygen:"
 msgstr ""
 
 #: src/Plugin.php:122
-msgid "An older 0.9.x version of Oxygen HTML Converter Pro is active. Version 1.0 removed the legacy 0.9.x conversion hooks, so the legacy Pro add-on has no effect and should be updated or deactivated."
+msgid "An older 0.9.x version of the legacy Pro add-on is active. Version 1.0 removed the legacy 0.9.x conversion hooks, so the legacy Pro add-on has no effect and should be updated or deactivated."
 msgstr ""

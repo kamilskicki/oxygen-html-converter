@@ -111,7 +111,7 @@ final class ToolPageTest extends TestCase
         $page->renderPage();
         $html = (string) ob_get_clean();
 
-        $this->assertStringContainsString('HTML to Oxygen', $html);
+        $this->assertStringContainsString('HTML Importer for Oxygen', $html);
         $this->assertStringContainsString('Enable Agents &amp; MCP in Oxygen settings.', $html);
         $this->assertStringContainsString('Legacy styles (0.9.x compatibility)', $html);
         $this->assertStringContainsString('3 pages still rely on runtime CSS', $html);

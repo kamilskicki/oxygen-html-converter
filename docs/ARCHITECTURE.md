@@ -1,6 +1,6 @@
 # Architecture
 
-Oxygen HTML Converter (`1.0.0-beta.1`) is a browser-side HTML/CSS/Tailwind dialect compiler paired with a server-side sanitisation and import bridge to Oxygen Builder 6.2+'s first-party `html-to-page` importer.
+HTML Importer for Oxygen (`1.0.0-beta.1`) is a browser-side HTML/CSS/Tailwind dialect compiler paired with a server-side sanitisation and import bridge to Oxygen Builder 6.2+'s first-party `html-to-page` importer.
 
 ## Pipeline
 
@@ -36,7 +36,7 @@ Server Bridge (src/Import/ via AJAX or WordPress Abilities)
 - `compiler/host/modern.css`, `compiler/host/classic.css` — host reset references matching Oxygen's Modern Normalize / classic Normalize modes.
 - `bin/ohc-compile.cjs` — Playwright CLI for headless compilation and batch corpus testing.
 - `src/Import/` — server bridge (`DialectPayload`, `DialectSanitizer`, `CssTokenizer`, `OxygenRuntime`, `ImportJournal`, `ImportService`, `ImportTarget`, `ImportResult`).
-- `src/Admin/ToolPage.php` + `assets/js/admin-{sandbox,report,app}.js` + `assets/css/admin.css` — single-screen admin UI (`Tools → HTML to Oxygen`).
+- `src/Admin/ToolPage.php` + `assets/js/admin-{sandbox,report,app}.js` + `assets/css/admin.css` — single-screen admin UI (`Tools → HTML Importer for Oxygen`).
 - `src/Ajax/ImportController.php` — `oxy_html_import_compiled`, `oxy_html_undo_import`, `oxy_html_search_targets`, `oxy_html_site_info`.
 - `src/Abilities/ImportAbilities.php` — WordPress 6.9+ Abilities (`oxygen-html-converter/import-compiled`, `oxygen-html-converter/undo-import`).
 - `src/Legacy/LegacyStyleEmitter.php` — read-only runtime CSS emitter for pages imported by `0.9.x` (`_oxy_html_converter_page_styles` and `oxy_html_converter_global_styles`). New `1.0+` imports never write to these stores and do not depend on the plugin at runtime.

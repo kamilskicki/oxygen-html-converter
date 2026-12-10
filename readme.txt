@@ -1,4 +1,4 @@
-=== Oxygen HTML Converter ===
+=== HTML Importer for Oxygen ===
 Tags: oxygen builder, html import, tailwind, css compiler, page builder
 Requires at least: 6.9
 Tested up to: 7.1
@@ -7,24 +7,26 @@ Stable tag: 1.0.0-beta.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Compile foreign HTML, CSS, and Tailwind pages in your browser into Oxygen 6.2 dialect and import them natively through Oxygen Builder.
+Import HTML, CSS, and Tailwind pages natively into Oxygen Builder 6.2+ using a sandboxed browser compiler and Oxygen's own importer.
 
 == Description ==
 
-Oxygen HTML Converter compiles pasted or uploaded HTML pages (plain CSS, inline styles, or Tailwind CDN markup) inside a sandboxed browser iframe into Oxygen 6.2 dialect HTML and CSS, then sanitises and imports them through Oxygen Builder's first-party `html-to-page` importer.
+HTML Importer for Oxygen compiles pasted or uploaded HTML pages (plain CSS, inline styles, or Tailwind CDN markup) inside a sandboxed browser iframe into Oxygen 6.2 dialect HTML and CSS, then sanitises and imports them through Oxygen Builder's first-party `html-to-page` importer.
 
 Imported pages are stored in Oxygen's native document tree, global selectors, variables, and (when non-breakpoint CSS or web font rules exist) a single native `OxygenElements\CssCode` element. Nothing imported by version 1.0+ depends on this plugin at runtime.
+
+Not affiliated with or endorsed by Oxygen Builder / Soflyy.
 
 = Requirements =
 
 * WordPress 6.9 or newer.
 * PHP 8.2 or newer with the `dom` and `libxml` extensions.
 * Oxygen Builder 6.2 or newer running in Oxygen mode with **Oxygen > Settings > Agents & MCP** enabled.
-* A Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) when using the **Tools > HTML to Oxygen** beta admin screen.
+* A Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) when using the **Tools > HTML Importer for Oxygen** beta admin screen.
 
 = What it does =
 
-* Single-screen admin tool at **Tools > HTML to Oxygen** (and under the Oxygen menu when present).
+* Single-screen admin tool at **Tools > HTML Importer for Oxygen** (and under the Oxygen menu when present).
 * Compiles source HTML using a two-stage sandbox (`sandbox="allow-scripts"`, no `allow-same-origin`, CSP enforced; page scripts never share a nonce or runtime with the compiler).
 * Previews the exact frozen payload to be imported in a scriptless iframe (`sandbox=""`) scaled cleanly across `1440 / 1100 / 900 / 600 / 390px` alongside a parent-verified report (elements, classes, CSS sizes, links, external hosts, hidden elements, snapped breakpoints, leftover CSS reasons, removed scripts, reveal fixups, warnings).
 * Imports into a new draft page or an existing page, template, header, footer, block, part, or popup with opt-in replacement of your previous import and cross-post-safe selective one-level undo.
@@ -42,9 +44,9 @@ Imported pages are stored in Oxygen's native document tree, global selectors, va
 == Installation ==
 
 1. Upload the plugin ZIP through **Plugins > Add New > Upload Plugin** in WordPress admin.
-2. Activate Oxygen HTML Converter.
+2. Activate HTML Importer for Oxygen.
 3. Ensure Oxygen Builder 6.2+ is active and **Oxygen > Settings > Agents & MCP** is enabled.
-4. Open **Tools > HTML to Oxygen**, paste or upload HTML, click **Analyze**, review the preview and report, choose a target, and click **Import into Oxygen**.
+4. Open **Tools > HTML Importer for Oxygen**, paste or upload HTML, click **Analyze**, review the preview and report, choose a target, and click **Import into Oxygen**.
 
 == Frequently Asked Questions ==
 
@@ -66,7 +68,7 @@ No. Analysis uses a two-stage opaque-origin `sandbox="allow-scripts"` iframe arc
 
 == Screenshots ==
 
-1. Tools > HTML to Oxygen source input and collapsed advanced options.
+1. Tools > HTML Importer for Oxygen source input and collapsed advanced options.
 2. Sandboxed compiled preview with viewport width switcher and analysis report.
 3. Import result panel with Edit in Oxygen, View page, and Undo this import actions.
 
@@ -74,7 +76,7 @@ No. Analysis uses a two-stage opaque-origin `sandbox="allow-scripts"` iframe arc
 
 = 1.0.0-beta.1 =
 * Reshaped the plugin around a browser-side HTML/CSS/Tailwind compiler and Oxygen 6.2's first-party `html-to-page` importer.
-* Added single-screen **Tools > HTML to Oxygen** tool with two-stage sandboxed compiler, scriptless scaled responsive preview, parent-verified report, target search, opt-in replace, idempotency protection, and cross-post-safe selective undo.
+* Added single-screen **Tools > HTML Importer for Oxygen** tool with two-stage sandboxed compiler, scriptless scaled responsive preview, parent-verified report, target search, opt-in replace, idempotency protection, and cross-post-safe selective undo.
 * Added independent server-side `DialectSanitizer` + `CssTokenizer` (strict prefix/scoping enforcement, safe CSS SVG data URIs, byte-exact `@property` syntax) and diff-based `ImportJournal` with cross-post ownership tracking.
 * Added WordPress 6.9+ Abilities `oxygen-html-converter/import-compiled` and `oxygen-html-converter/undo-import`.
 * Added read-only `LegacyStyleEmitter` with per-user dismissible notice and automatic legacy CSS retirement on re-import.

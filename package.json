@@ -1,7 +1,7 @@
 {
   "name": "oxygen-html-converter-core",
   "private": true,
-  "description": "Browser-side Oxygen 6.2 HTML/CSS/Tailwind dialect compiler and admin UI tests for Oxygen HTML Converter.",
+  "description": "Browser-side Oxygen 6.2 HTML/CSS/Tailwind dialect compiler and admin UI tests for HTML Importer for Oxygen.",
   "scripts": {
     "build:compiler": "node bin/build-compiler.cjs",
     "test:compiler": "node tests/compiler/run.cjs",

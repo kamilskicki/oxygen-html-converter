@@ -137,7 +137,7 @@
         };
 
         if (!state.browserSupported) {
-            var browserMsg = strings.unsupportedBrowser || 'Unsupported browser: HTML to Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages.';
+            var browserMsg = strings.unsupportedBrowser || 'Unsupported browser: HTML Importer for Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages.';
             if (browserNoticeEl) {
                 while (browserNoticeEl.firstChild) {
                     browserNoticeEl.removeChild(browserNoticeEl.firstChild);

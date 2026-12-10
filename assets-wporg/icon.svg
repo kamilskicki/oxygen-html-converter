@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc" shape-rendering="geometricPrecision">
-  <title id="title">HTML Converter plugin icon</title>
+  <title id="title">HTML Importer for Oxygen plugin icon</title>
   <desc id="desc">White HTML angle brackets flow through a teal arrow into a blue hexagonal O on a deep navy tile.</desc>
-  <metadata>Original HTML Converter project artwork. Licensed GPL-2.0-or-later.</metadata>
+  <metadata>Original HTML Importer for Oxygen project artwork. Licensed GPL-2.0-or-later.</metadata>
 
   <!-- Deep, flat field keeps the mark crisp at the 128 px WordPress.org size. -->
   <rect width="256" height="256" rx="48" fill="#08172B"/>

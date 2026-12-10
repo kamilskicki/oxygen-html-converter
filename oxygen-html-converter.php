@@ -1,6 +1,6 @@
 <?php
 /**
- * Plugin Name: Oxygen HTML Converter
+ * Plugin Name: HTML Importer for Oxygen
  * Description: Compile foreign HTML, CSS, and Tailwind pages in your browser into Oxygen 6.2 dialect and import them natively through Oxygen Builder.
  * Version: 1.0.0-beta.1
  * Author: Kamil Skicki

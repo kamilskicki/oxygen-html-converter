@@ -14,7 +14,7 @@ use OxyHtmlConverter\Import\OxygenRuntimeInterface;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 
 /**
- * Main plugin coordinator for Oxygen HTML Converter.
+ * Main plugin coordinator for HTML Importer for Oxygen.
  */
 final class Plugin
 {
@@ -85,7 +85,7 @@ final class Plugin
         }
 
         echo '<div class="notice notice-error"><p><strong>'
-            . esc_html__('Oxygen HTML Converter:', 'oxygen-html-converter')
+            . esc_html__('HTML Importer for Oxygen:', 'oxygen-html-converter')
             . '</strong> '
             . esc_html($reason)
             . '</p></div>';
@@ -117,10 +117,10 @@ final class Plugin
         }
 
         echo '<div class="notice notice-warning"><p><strong>'
-            . esc_html__('Oxygen HTML Converter:', 'oxygen-html-converter')
+            . esc_html__('HTML Importer for Oxygen:', 'oxygen-html-converter')
             . '</strong> '
             . esc_html__(
-                'An older 0.9.x version of Oxygen HTML Converter Pro is active. Version 1.0 removed the legacy 0.9.x conversion hooks, so the legacy Pro add-on has no effect and should be updated or deactivated.',
+                'An older 0.9.x version of the legacy Pro add-on is active. Version 1.0 removed the legacy 0.9.x conversion hooks, so the legacy Pro add-on has no effect and should be updated or deactivated.',
                 'oxygen-html-converter'
             )
             . '</p></div>';

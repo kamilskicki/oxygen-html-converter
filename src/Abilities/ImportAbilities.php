@@ -49,7 +49,7 @@ final class ImportAbilities
         wp_register_ability_category(
             self::CATEGORY,
             [
-                'label' => __('Oxygen HTML Converter', 'oxygen-html-converter'),
+                'label' => __('HTML Importer for Oxygen', 'oxygen-html-converter'),
                 'description' => __(
                     'Import compiled Oxygen dialect HTML into pages and undo previous imports.',
                     'oxygen-html-converter'
@@ -182,7 +182,7 @@ final class ImportAbilities
             [
                 'label' => __('Undo Imported HTML', 'oxygen-html-converter'),
                 'description' => __(
-                    'Reverts the last Oxygen HTML Converter import on a post by removing its marked element subtree and selectively deleting unmodified selectors and variables created by the import.',
+                    'Reverts the last HTML Importer for Oxygen import on a post by removing its marked element subtree and selectively deleting unmodified selectors and variables created by the import.',
                     'oxygen-html-converter'
                 ),
                 'category' => self::CATEGORY,

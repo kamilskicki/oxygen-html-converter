@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <ruleset name="oxygen-html-converter-core">
-    <description>PHPCS security and WordPress compatibility gate for Oxygen HTML Converter.</description>
+    <description>PHPCS security and WordPress compatibility gate for HTML Importer for Oxygen.</description>
 
     <rule ref="WordPress.Security.EscapeOutput"/>
     <rule ref="WordPress.Security.NonceVerification"/>

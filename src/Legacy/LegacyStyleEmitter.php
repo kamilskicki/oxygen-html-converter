@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace OxyHtmlConverter\Legacy;
 
 /**
- * Read-only runtime CSS emitter for pages imported by Oxygen HTML Converter 0.9.x.
+ * Read-only runtime CSS emitter for pages imported by version 0.9.x of HTML Importer for Oxygen.
  *
  * Emits CSS previously stored in:
  * - Post meta `_oxy_html_converter_page_styles` (per-page scoped fallback CSS)
@@ -294,8 +294,8 @@ final class LegacyStyleEmitter
             $message = sprintf(
                 /* translators: %d: number of WordPress pages using legacy 0.9.x styles. */
                 _n(
-                    'Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d page and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2.',
-                    'Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d pages and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2.',
+                    'HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d page and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2.',
+                    'HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d pages and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2.',
                     $pageCount,
                     'oxygen-html-converter'
                 ),
@@ -305,8 +305,8 @@ final class LegacyStyleEmitter
             $message = sprintf(
                 /* translators: %d: number of WordPress pages using legacy 0.9.x styles. */
                 _n(
-                    'Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d page. Keep this plugin active until that page is re-imported.',
-                    'Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d pages. Keep this plugin active until those pages are re-imported.',
+                    'HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d page. Keep this plugin active until that page is re-imported.',
+                    'HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d pages. Keep this plugin active until those pages are re-imported.',
                     $pageCount,
                     'oxygen-html-converter'
                 ),
@@ -314,7 +314,7 @@ final class LegacyStyleEmitter
             );
         } else {
             $message = __(
-                'Oxygen HTML Converter is serving legacy 0.9.x global runtime CSS. Keep this plugin active until legacy pages are re-imported.',
+                'HTML Importer for Oxygen is serving legacy 0.9.x global runtime CSS. Keep this plugin active until legacy pages are re-imported.',
                 'oxygen-html-converter'
             );
         }

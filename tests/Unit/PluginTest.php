@@ -135,7 +135,8 @@ final class PluginTest extends TestCase
         $notices = (string) ob_get_clean();
 
         $this->assertStringContainsString('notice-warning', $notices);
-        $this->assertStringContainsString('0.9.x version of Oxygen HTML Converter Pro', $notices);
+        $this->assertStringContainsString('HTML Importer for Oxygen:', $notices);
+        $this->assertStringContainsString('0.9.x version of the legacy Pro add-on', $notices);
 
         // Hidden for unauthorized users.
         $GLOBALS['__wp_current_user_can'] = false;

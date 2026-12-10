@@ -10,7 +10,7 @@ use OxyHtmlConverter\Import\OxygenRuntimeInterface;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 
 /**
- * Single-screen admin tool at Tools → HTML to Oxygen (and under Oxygen when present).
+ * Single-screen admin tool at Tools → HTML Importer for Oxygen (and under Oxygen when present).
  */
 final class ToolPage
 {
@@ -64,8 +64,8 @@ final class ToolPage
         $capability = $this->requiredCapability();
 
         add_management_page(
-            __('HTML to Oxygen', 'oxygen-html-converter'),
-            __('HTML to Oxygen', 'oxygen-html-converter'),
+            __('HTML Importer for Oxygen', 'oxygen-html-converter'),
+            __('HTML Importer for Oxygen', 'oxygen-html-converter'),
             $capability,
             self::MENU_SLUG,
             [$this, 'renderPage']
@@ -74,8 +74,8 @@ final class ToolPage
         if ($this->oxygenMenuExists()) {
             add_submenu_page(
                 'oxygen',
-                __('HTML to Oxygen', 'oxygen-html-converter'),
-                __('HTML to Oxygen', 'oxygen-html-converter'),
+                __('HTML Importer for Oxygen', 'oxygen-html-converter'),
+                __('HTML Importer for Oxygen', 'oxygen-html-converter'),
                 $capability,
                 self::OXYGEN_SUBMENU_SLUG,
                 [$this, 'renderPage']
@@ -140,7 +140,7 @@ final class ToolPage
         $showLegacySection = $legacyPageCount > 0 || $hasLegacyGlobal;
         ?>
         <div class="wrap ohc-wrap" id="ohc-app">
-            <h1><?php echo esc_html__('HTML to Oxygen', 'oxygen-html-converter'); ?></h1>
+            <h1><?php echo esc_html__('HTML Importer for Oxygen', 'oxygen-html-converter'); ?></h1>
             <p class="description">
                 <?php echo esc_html__('Paste or upload an HTML page. Your browser compiles it into Oxygen dialect HTML and CSS, and WordPress sanitises and imports it through Oxygen\'s own importer. Imported pages do not depend on this plugin at runtime.', 'oxygen-html-converter'); ?>
             </p>
@@ -402,7 +402,7 @@ final class ToolPage
                 'analyzeDone' => __('Analysis complete. Review the preview and report before importing.', 'oxygen-html-converter'),
                 'analyzeFailedResources' => __('Analysis completed with {count} failed external resource(s). Output may be unstyled; review the failed URLs and check "Continue anyway" to import.', 'oxygen-html-converter'),
                 'analyzeFailed' => __('Analysis failed:', 'oxygen-html-converter'),
-                'unsupportedBrowser' => __('Unsupported browser: HTML to Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages.', 'oxygen-html-converter'),
+                'unsupportedBrowser' => __('Unsupported browser: HTML Importer for Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages.', 'oxygen-html-converter'),
                 'failedResourcesHeading' => __('Failed external resources (output may be unstyled)', 'oxygen-html-converter'),
                 'failedResourcesGateTitle' => __('{count} external resource(s) failed to load during analysis:', 'oxygen-html-converter'),
                 'failedResourcesContinueRequired' => __('Confirm "Continue anyway" to import despite failed external resources.', 'oxygen-html-converter'),

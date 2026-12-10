@@ -1,4 +1,4 @@
-# Oxygen HTML Converter Core Agent Notes
+# HTML Importer for Oxygen Core Agent Notes
 
 The workspace-level instructions from the parent workspace `AGENTS.md` remain authoritative for this repository.
 
