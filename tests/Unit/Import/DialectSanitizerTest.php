@@ -945,6 +945,842 @@ CSS;
     }
 
     /**
+     * Regression for C7 HIGH-1:
+     * Nested `:is(&, *)`, `:where(&, footer)`, `:is(:is(&), *)`, `:is(&, :root)`,
+     * nested `@layer`/`@media`/`@supports`/`@starting-style` nesting escapes,
+     * `:nth-child(2 of &, footer)`, document-root inside `:is()/:where()`,
+     * forgiving-list empty/malformed branches, and multi-level nesting escapes.
+     */
+    #[DataProvider('c7High1NestedBypassProvider')]
+    public function testC7High1RejectsAllNestedSelectorScopingBypasses(string $css, string $leftoverCss = ''): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->sanitizer->sanitize(
+            new DialectPayload('<div class="ohc-a"><span class="ohc-b">x</span></div>', $css, $leftoverCss),
+            ['requiredPrefix' => 'ohc-']
+        );
+    }
+
+    /**
+     * @return array<string, array{0: string, 1?: string}>
+     */
+    public static function c7High1NestedBypassProvider(): array
+    {
+        return [
+            'nested :is(&, *)' => ['', '.ohc-a { :is(&, *) { display: none !important; } }'],
+            'nested :where(&, footer)' => ['', '.ohc-a { :where(&, footer) { display: none; } }'],
+            'nested :where(&, header, nav)' => ['', '.ohc-a { :where(&, header, nav) { visibility: hidden; } }'],
+            'nested :where(&, body)' => ['', '.ohc-a { :where(&, body) { background: rgb(1, 2, 3); } }'],
+            'nested :is(&, :root)' => ['', '.ohc-a { :is(&, :root) { color: red; } }'],
+            'nested :is(&, html)' => ['', '.ohc-a { :is(&, html) { color: red; } }'],
+            'nested :is(&, #nav)' => ['', '.ohc-a { :is(&, #nav) { color: red; } }'],
+            'nested :is(&, [data-x])' => ['', '.ohc-a { :is(&, [data-x]) { color: red; } }'],
+            'nested :is(:is(&), *)' => ['', '.ohc-a { :is(:is(&), *) { color: red; } }'],
+            'nested :where(:where(&), footer)' => ['', '.ohc-a { :where(:where(&), footer) { color: red; } }'],
+            'nested :nth-child(2 of &, footer)' => ['', '.ohc-a { :nth-child(2 of &, footer) { color: red; } }'],
+            'nested @layer :is(&, footer)' => ['', '.ohc-a { @layer x { :is(&, footer) { color: red; } } }'],
+            'nested @media :is(&, footer)' => ['', '.ohc-a { @media all { :is(&, footer) { color: red; } } }'],
+            'nested @supports :is(&, *)' => ['', '.ohc-a { @supports (display: block) { :is(&, *) { color: red; } } }'],
+            'nested @starting-style :is(&, footer)' => ['', '.ohc-a { @starting-style { :is(&, footer) { color: red; } } }'],
+            'nested @scope :is(&, footer)' => ['', '.ohc-a { @scope (.ohc-b) { :is(&, footer) { color: red; } } }'],
+            'nested :is(body) doc root' => ['', '.ohc-a { :is(body) { color: red; } }'],
+            'descendant :where(html, span)' => ['.ohc-a :where(html, span) { color: red; }'],
+            'descendant :is(:root)' => ['.ohc-a :is(:root) { color: red; }'],
+            'top-level &' => ['', '& { color: red; }'],
+            'forgiving :is(&, @@@, footer)' => ['', '.ohc-a { :is(&, @@@, footer) { color: red; } }'],
+            'forgiving :is(.ohc-a, , footer)' => [':is(.ohc-a, , footer) { color: red; }'],
+            'empty comma branch' => ['.ohc-a, , .ohc-b { color: red; }'],
+            'depth-2 :is(&, footer)' => ['', '.ohc-a { .ohc-b { :is(&, footer) { color: red; } } }'],
+            'depth-2 descendant ~ footer' => ['', '.ohc-a { p { ~ footer { color: red; } } }'],
+            'depth-2 child & ~ span' => ['', '.ohc-a { > p { & ~ span { color: red; } } }'],
+            'nested :is(& ~ p, .ohc-b)' => ['', '.ohc-a { :is(& ~ p, .ohc-b) { color: red; } }'],
+            'nested :not(:is(&))' => ['', '.ohc-a { :not(:is(&)) { color: red; } }'],
+            'nested :has(&, footer)' => ['', '.ohc-a { :has(&, footer) { color: red; } }'],
+            'nested ~ :is(&, footer)' => ['', '.ohc-a { ~ :is(&, footer) { color: red; } }'],
+            'nested comment-glued type' => ['', '.ohc-a/*c*/footer { color: red; }'],
+            'escaped :is(&, *)' => ['', '.ohc-a { :\\69 s(&, *) { color: red; } }'],
+        ];
+    }
+
+    public function testC7High1AllowsValidNestedSelectors(): void
+    {
+        $leftover = '.ohc-a {'
+            . ' &:hover { color: red; }'
+            . ' > p { margin: 0; }'
+            . ' :is(&, .ohc-b) { padding: 4px; }'
+            . ' &:is(:hover, :focus) { opacity: 0.9; }'
+            . ' @media (min-width: 1px) { & > span { font-weight: 700; } }'
+            . ' @layer inner { & .ohc-b { gap: 4px; } }'
+            . ' .ohc-b { & > span { line-height: 1.4; } }'
+            . ' + .ohc-b { border: 1px solid #000; }'
+            . ' body & { display: block; }'
+            . '}';
+
+        $res = $this->sanitizer->sanitize(
+            new DialectPayload('<div class="ohc-a"><p><span>ok</span></p></div>', '', $leftover),
+            ['requiredPrefix' => 'ohc-']
+        );
+
+        $this->assertStringContainsString(':is(&, .ohc-b)', $res->leftoverCss);
+        $this->assertStringContainsString('&:hover', $res->leftoverCss);
+    }
+
+    /**
+     * Property-based style test for C7 HIGH-1:
+     * Generates hundreds of selector variants across nesting depths 1–3, `&` positions,
+     * `:is/:where/:not/:has`, combinators, escapes, comments, and whitespace, then checks
+     * EVERY accepted selector with an independent slow DNF reference checker.
+     */
+    public function testC7High1PropertyBasedSelectorScopingAgainstIndependentReferenceChecker(): void
+    {
+        $prefix = 'ohc-';
+        $acceptedCount = 0;
+        $rejectedCount = 0;
+        $checkedCount = 0;
+
+        $atomsSafe = ['.ohc-a', '.ohc-b', '.\\6f hc-c', 'div.ohc-a', '.ohc-a[data-x="1"]'];
+        $atomsUnsafe = ['*', 'footer', 'body', 'html', ':root', '#main', '[data-x]', '.unprefixed'];
+        $combinators = [' ', ' > ', ' + ', ' ~ '];
+        $wsVariants = ['', ' ', "\n\t", '/*c*/'];
+
+        /** @var list<string> $cases */
+        $cases = [];
+
+        // Depth 1: combinators, :is/:where/:not/:has, escapes, comments.
+        foreach ($atomsSafe as $a) {
+            foreach ($atomsUnsafe as $u) {
+                foreach ($combinators as $comb) {
+                    $cases[] = "{$a}{$comb}{$u} { color: red; }";
+                    $cases[] = "{$u}{$comb}{$a} { color: red; }";
+                }
+                $cases[] = ":is({$a}, {$u}) { color: red; }";
+                $cases[] = ":where({$u}, {$a}) { color: red; }";
+                $cases[] = ":not({$a}) { color: red; }";
+                $cases[] = "{$u}:has({$a}) { color: red; }";
+                $cases[] = "{$a}:is({$a}, {$u}) { color: red; }";
+                $cases[] = "{$a} :is({$u}, span) { color: red; }";
+                $cases[] = "{$a} ~ :where({$a}, {$u}) { color: red; }";
+            }
+        }
+
+        // Depth 2: nesting with &, implicit descendant, relative combinators, :is/:where/:not/:has, comments, whitespace.
+        $nestedTemplates = [
+            ':is(&, %s)',
+            ':where(%s, &)',
+            ':is(:is(&), %s)',
+            ':not(&)',
+            '%s:not(&)',
+            '%s:has(&)',
+            ':has(&, %s)',
+            '& ~ %s',
+            '& + %s',
+            '& > %s',
+            '& %s',
+            '~ %s',
+            '+ %s',
+            '> %s',
+            '%s',
+            '%s &',
+            '&:is(:hover, %s)',
+            ':is(&) ~ %s',
+            ':is(&, %s) > span',
+            ':nth-child(2 of &, %s)',
+            ':\\69 s(&/*c*/, %s)',
+            '/*lead*/ :where( & , %s ) /*trail*/',
+        ];
+
+        foreach ($nestedTemplates as $tpl) {
+            foreach (array_merge(['*', 'footer', 'body', ':root', '#nav', '[data-y]', '.ohc-b', '.evil']) as $branch) {
+                $inner = sprintf($tpl, $branch);
+                $cases[] = ".ohc-a { {$inner} { color: red; } }";
+            }
+        }
+
+        // Depth 2 inside nested at-rules.
+        foreach (['@media (min-width: 1px)', '@supports (display: block)', '@layer sub', '@starting-style', '@scope (.ohc-b)'] as $at) {
+            foreach ([':is(&, *)', ':where(&, footer)', '~ footer', '& > p', '.ohc-b', 'footer', '& ~ .ohc-b'] as $sel) {
+                $cases[] = ".ohc-a { {$at} { {$sel} { color: red; } } }";
+            }
+        }
+
+        // Depth 3: multi-level nesting combinations with varied whitespace/comments.
+        $lvl2Choices = ['&', '.ohc-b', '> p', 'span', ':is(&, .ohc-b)', '& > .ohc-b'];
+        $lvl3Choices = [
+            ':is(&, *)',
+            ':where(&, footer)',
+            '~ footer',
+            '& ~ p',
+            '& + .ohc-c',
+            '> em',
+            ':not(&)',
+            'body:has(&)',
+            ':is(&, .ohc-c)',
+            'span',
+            ':is(body)',
+        ];
+        foreach ($lvl2Choices as $idx2 => $l2) {
+            foreach ($lvl3Choices as $idx3 => $l3) {
+                $ws = $wsVariants[($idx2 + $idx3) % count($wsVariants)];
+                $cases[] = ".ohc-a { {$ws}{$l2} { {$l3} { color: red; } } }";
+            }
+        }
+
+        $this->assertGreaterThanOrEqual(350, count($cases), 'Property test must cover several hundred selector variants.');
+
+        foreach ($cases as $css) {
+            $checkedCount++;
+            $accepted = true;
+            try {
+                $this->sanitizer->sanitize(
+                    new DialectPayload('<div class="ohc-a"><span class="ohc-b">x</span></div>', '', $css),
+                    ['requiredPrefix' => $prefix]
+                );
+            } catch (InvalidArgumentException) {
+                $accepted = false;
+            }
+
+            if ($accepted) {
+                $acceptedCount++;
+                $this->assertTrue(
+                    self::independentReferenceCssIsScoped($css, $prefix),
+                    'Independent reference checker rejected a selector accepted by DialectSanitizer: ' . $css
+                );
+            } else {
+                $rejectedCount++;
+            }
+        }
+
+        $this->assertGreaterThan(50, $acceptedCount, 'Generator should exercise valid scoped selectors.');
+        $this->assertGreaterThan(200, $rejectedCount, 'Generator should exercise invalid unscoped selectors.');
+        $this->assertSame($checkedCount, $acceptedCount + $rejectedCount);
+    }
+
+    /**
+     * Regression for C7 MEDIUM-1:
+     * Custom properties holding URLs, `@property` `initial-value` URLs, and `var()`/bare strings
+     * inside `image-set()`, `-webkit-image-set()`, `image()`, `cross-fade()`, and `element()`.
+     */
+    public function testC7Medium1ValidatesCustomPropertyUrlsImageFunctionsAndAtPropertyInitialValues(): void
+    {
+        // 1. Exact C7 repro: http: inside custom property used by image-set(var(--u)) in dialect & leftover.
+        foreach (
+            [
+                ['.ohc-c { --u: "http://evil.test/http.png"; background-image: image-set(var(--u) 1x); }', ''],
+                ['', '.ohc-c { --u: "http://evil.test/http.png"; background-image: image-set(var(--u) 1x); }'],
+                ['.ohc-a { background-image: image-set(var(--u) 1x); } .ohc-b { --u: "http://evil.test/http.png"; }', ''],
+                ['.ohc-a { background-image: image-set(var(--u) 1x); }', '.ohc-b { --u: "http://evil.test/http.png"; }'],
+                ['.ohc-a { --a: var(--b); --b: "javascript:alert(1)"; background-image: image-set(var(--a) 1x); }', ''],
+                ['.ohc-a { --bad: "data:text/html,<script>1</script>"; background-image: -webkit-image-set(var(--bad) 1x); }', ''],
+                ['.ohc-a { --bad: "http://evil.test/i.png"; background-image: image(var(--bad)); }', ''],
+                ['.ohc-a { --bad: "http://evil.test/cf.png"; background-image: cross-fade(var(--bad), "https://cdn.example/ok.png"); }', ''],
+                ['.ohc-a { --bad: "http://evil.test/el.png"; background-image: element(var(--bad)); }', ''],
+                ['.ohc-a { background-image: cross-fade("https://cdn.example/a.png", "javascript:x"); }', ''],
+                ['.ohc-a { background-image: element("http://evil.test/el.png"); }', ''],
+                ['.ohc-a { background-image: image-set(var(--undefined-ok, "http://evil.test/fallback.png") 1x); }', ''],
+            ] as [$css, $left]
+        ) {
+            $res = $this->sanitizer->sanitize(
+                new DialectPayload('<div class="ohc-a ohc-b ohc-c"></div>', $css, $left),
+                ['requiredPrefix' => 'ohc-']
+            );
+            $combined = $res->css . "\n" . $res->leftoverCss;
+            $this->assertStringNotContainsString('http://evil.test', $combined, 'http: URL leaked: ' . $combined);
+            $this->assertStringNotContainsString('javascript:', strtolower($combined));
+            $this->assertStringNotContainsString('data:text/html', strtolower($combined));
+            $this->assertStringNotContainsString('image-set(', $combined, 'image-set referencing failed var must be stripped: ' . $combined);
+            $this->assertStringNotContainsString('cross-fade(', $combined);
+            $this->assertStringNotContainsString('element(', $combined);
+            $this->assertNotNull($this->findByType($res->findings, 'stripped_unsafe_css'));
+        }
+
+        // 2. Registered @property initial-value with http: rejected, and image-set(var(--ohc-u)) stripped.
+        $badAtProp = $this->sanitizer->sanitize(
+            new DialectPayload(
+                '<div class="ohc-a"></div>',
+                '.ohc-a { background-image: image-set(var(--ohc-u) 1x); }',
+                '@property --ohc-u { syntax: "*"; inherits: false; initial-value: "http://evil.test/prop.png"; }'
+            ),
+            ['requiredPrefix' => 'ohc-']
+        );
+        $this->assertStringNotContainsString('http://evil.test', $badAtProp->leftoverCss);
+        $this->assertStringNotContainsString('image-set(', $badAtProp->css);
+        $this->assertNotNull($this->findByType($badAtProp->findings, 'stripped_unsafe_css'));
+
+        // 3. Safe // and https:// custom properties + @property initial-values + undefined external var() allowed.
+        $good = $this->sanitizer->sanitize(
+            new DialectPayload(
+                '<div class="ohc-a"></div>',
+                '.ohc-a { --u: "//cdn.example/a.png"; --font: "Inter", sans-serif; --label: "alpha; beta"; background-image: image-set(var(--u) 1x, var(--theme-external) 2x); }',
+                '@property --ohc-bg { syntax: "*"; inherits: false; initial-value: "//cdn.example/prop.png"; }'
+            ),
+            ['requiredPrefix' => 'ohc-']
+        );
+        $this->assertStringContainsString('--u: "https://cdn.example/a.png";', $good->css);
+        $this->assertStringContainsString('--font: "Inter", sans-serif;', $good->css);
+        $this->assertStringContainsString('image-set(var(--u) 1x, var(--theme-external) 2x)', $good->css);
+        $this->assertStringContainsString('initial-value: "https://cdn.example/prop.png";', $good->leftoverCss);
+        $this->assertNull($this->findByType($good->findings, 'stripped_unsafe_css'));
+
+        // 4. Attribute-selector exfiltration via custom property URL triggers finding.
+        $attrExfil = $this->sanitizer->sanitize(
+            new DialectPayload(
+                '<div class="ohc-a"></div>',
+                '',
+                '.ohc-a[data-tok="x"] { --u: "//exfil.example/a.png"; background-image: image-set(var(--u) 1x); }'
+            ),
+            ['requiredPrefix' => 'ohc-']
+        );
+        $this->assertNotNull($this->findByType($attrExfil->findings, 'css_attr_selector_external_url'));
+    }
+
+    /**
+     * Regression for C7 LOW-1 & mutant M14:
+     * Reject percent-encoded dot segments, double-encoded dot segments, encoded slashes,
+     * backslashes, and non-/inter/ paths on rsms.me in @import URLs.
+     */
+    public function testC7Low1ImportAllowlistRejectsEncodedDotSegmentsBackslashesAndWrongPaths(): void
+    {
+        $leftover = implode("\n", [
+            '@import url(https://rsms.me/inter/inter.css);',
+            '@import url(https://rsms.me/other.css);',
+            '@import url(https://rsms.me/interx.css);',
+            '@import url(https://rsms.me/inter/%2e%2e/evil.css);',
+            '@import url(https://rsms.me/inter/%2E%2E/evil.css);',
+            '@import url(https://rsms.me/inter/%252e%252e/evil.css);',
+            '@import url(https://rsms.me/inter/%2f..%2fevil.css);',
+            '@import url(https://rsms.me/inter/a%5c..%5cevil.css);',
+            '@import url("https://rsms.me/inter/a\\\\..\\\\evil.css");',
+        ]);
+
+        $res = $this->sanitizer->sanitize(
+            new DialectPayload('<div class="ohc-a"></div>', '', $leftover),
+            ['requiredPrefix' => 'ohc-']
+        );
+
+        $this->assertStringContainsString('https://rsms.me/inter/inter.css', $res->leftoverCss);
+        $this->assertStringNotContainsString('other.css', $res->leftoverCss);
+        $this->assertStringNotContainsString('interx.css', $res->leftoverCss);
+        $this->assertStringNotContainsString('evil.css', $res->leftoverCss);
+
+        $disallowed = $this->findByType($res->findings, 'stripped_disallowed_import');
+        $this->assertNotNull($disallowed);
+        $this->assertSame(8, $disallowed->count);
+    }
+
+    /**
+     * Regression for C7 LOW-5:
+     * Protocol-relative // normalisation must NOT HTML-entity-decode CSS tokens or double-decode SVG style attributes.
+     */
+    public function testC7Low5ProtocolRelativeNormalisationDoesNotDecodeHtmlEntitiesInCss(): void
+    {
+        $html = '<div class="ohc-a"></div><svg class="ohc-a"><rect style="fill:url(//h.test/&amp;lt;/style&amp;gt;#a)"/></svg>';
+        $css = '.ohc-a { background: url(//h.test/a&#41;;color:red); }'
+            . ' .ohc-b { background: url("//h.test/&lt;/style&gt;"); }';
+        $leftover = '@import "//fonts.googleapis.com/css?x=&lt;/style&gt;";';
+
+        $res = $this->sanitizer->sanitize(
+            new DialectPayload($html, $css, $leftover),
+            ['requiredPrefix' => 'ohc-']
+        );
+
+        $this->assertStringContainsString('url(https://h.test/a&#41;;color:red)', $res->css);
+        $this->assertStringNotContainsString('a);color:red', $res->css);
+        $this->assertStringContainsString('url("https://h.test/&lt;/style&gt;")', $res->css);
+        $this->assertStringContainsString('@import "https://fonts.googleapis.com/css?x=&lt;/style&gt;";', $res->leftoverCss);
+        $this->assertStringContainsString('url(https://h.test/&amp;lt;/style&amp;gt;#a)', $res->html);
+    }
+
+    /**
+     * Regression for C7 mutant M12:
+     * Protocol-relative `//` iframe src is rewritten to explicit `https://` when `allowIframes` is true,
+     * and removed when `allowIframes` is false.
+     */
+    public function testC7M12IframeProtocolRelativeUrlRewrittenToHttpsWhenAllowed(): void
+    {
+        $html = '<div class="ohc-wrap"><iframe src="//player.vimeo.com/video/456"></iframe></div>';
+
+        $blocked = $this->sanitizer->sanitize(new DialectPayload($html));
+        $this->assertStringNotContainsString('<iframe', strtolower($blocked->html));
+
+        $allowed = $this->sanitizer->sanitize(new DialectPayload($html), ['allowIframes' => true]);
+        $this->assertStringContainsString('<iframe src="https://player.vimeo.com/video/456">', $allowed->html);
+        $this->assertStringNotContainsString('"//player.vimeo.com', $allowed->html);
+    }
+
+    /**
+     * Independent slow reference checker for property-based testing of CSS selector scoping.
+     * Parses nested rules from raw CSS without sharing any helper with DialectSanitizer,
+     * expands CSS nesting (`&` and implicit descendant/combinator nesting) and distributes
+     * `:is()`/`:where()` into a DNF list of plain complex selectors, and checks that EVERY
+     * resulting branch is strictly scoped to `$prefix`.
+     */
+    private static function independentReferenceCssIsScoped(string $css, string $prefix): bool
+    {
+        // Strip CSS comments (preserving token separation where needed by replacing with space only when not adjacent to ident/class).
+        $noComments = (string) preg_replace('#/\*.*?\*/#s', '', $css);
+        $rules = self::refExtractLeafSelectors($noComments, null);
+        if ($rules === null || $rules === []) {
+            return false;
+        }
+        foreach ($rules as $flatSelector) {
+            if (!self::refCheckFlatSelector($flatSelector, $prefix)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Recursively parse CSS blocks and expand nesting into flat selector strings.
+     *
+     * @return list<string>|null
+     */
+    private static function refExtractLeafSelectors(string $blockCss, ?string $parentSel): ?array
+    {
+        $out = [];
+        $len = strlen($blockCss);
+        $i = 0;
+
+        while ($i < $len) {
+            while ($i < $len && ctype_space($blockCss[$i])) {
+                $i++;
+            }
+            if ($i >= $len) {
+                break;
+            }
+            // Read prelude up to `{` or `;`.
+            $start = $i;
+            $paren = 0;
+            $bracket = 0;
+            while ($i < $len) {
+                $ch = $blockCss[$i];
+                if ($ch === '"' || $ch === "'") {
+                    $q = $ch;
+                    $i++;
+                    while ($i < $len && $blockCss[$i] !== $q) {
+                        if ($blockCss[$i] === '\\') {
+                            $i++;
+                        }
+                        $i++;
+                    }
+                    $i++;
+                    continue;
+                }
+                if ($ch === '(') {
+                    $paren++;
+                } elseif ($ch === ')' && $paren > 0) {
+                    $paren--;
+                } elseif ($ch === '[') {
+                    $bracket++;
+                } elseif ($ch === ']' && $bracket > 0) {
+                    $bracket--;
+                } elseif ($paren === 0 && $bracket === 0 && ($ch === '{' || $ch === ';')) {
+                    break;
+                }
+                $i++;
+            }
+            $prelude = trim(substr($blockCss, $start, $i - $start));
+            if ($i >= $len || $blockCss[$i] === ';') {
+                $i++;
+                continue;
+            }
+            // Read balanced `{ ... }` body.
+            $bodyStart = $i + 1;
+            $brace = 1;
+            $i++;
+            while ($i < $len && $brace > 0) {
+                $ch = $blockCss[$i];
+                if ($ch === '{') {
+                    $brace++;
+                } elseif ($ch === '}') {
+                    $brace--;
+                }
+                $i++;
+            }
+            $body = substr($blockCss, $bodyStart, $i - $bodyStart - 1);
+
+            if (str_starts_with($prelude, '@')) {
+                $atName = strtolower((string) preg_replace('/^@([a-z-]+).*$/is', '$1', $prelude));
+                $nextParent = ($parentSel !== null && in_array($atName, ['media', 'supports', 'container', 'layer', 'starting-style'], true))
+                    ? $parentSel
+                    : null;
+                $sub = self::refExtractLeafSelectors($body, $nextParent);
+                if ($sub === null) {
+                    return null;
+                }
+                array_push($out, ...$sub);
+                continue;
+            }
+
+            $expandedList = [];
+            foreach (self::refSplitTopComma($prelude) as $branch) {
+                $branch = trim($branch);
+                if ($branch === '') {
+                    return null;
+                }
+                $hasAmp = self::refContainsAmpOutsideBrackets($branch);
+                $startsComb = preg_match('/^[>+~]/', $branch) === 1;
+                if ($parentSel === null) {
+                    if ($hasAmp || $startsComb) {
+                        return null;
+                    }
+                    $expanded = $branch;
+                } elseif ($hasAmp) {
+                    $pWrap = ':is(' . $parentSel . ')';
+                    $expanded = self::refReplaceAmpOutsideBrackets($branch, $pWrap);
+                    if ($startsComb) {
+                        $expanded = $pWrap . ' ' . $expanded;
+                    }
+                } elseif ($startsComb) {
+                    $expanded = ':is(' . $parentSel . ') ' . $branch;
+                } else {
+                    $expanded = ':is(' . $parentSel . ') ' . $branch;
+                }
+                $expandedList[] = $expanded;
+                $out[] = $expanded;
+            }
+
+            if (str_contains($body, '{')) {
+                $sub = self::refExtractLeafSelectors($body, implode(', ', $expandedList));
+                if ($sub === null) {
+                    return null;
+                }
+                array_push($out, ...$sub);
+            }
+        }
+
+        return $out;
+    }
+
+    private static function refCheckFlatSelector(string $selector, string $prefix, int $depth = 0): bool
+    {
+        if ($depth > 16) {
+            return false;
+        }
+        $selector = trim($selector);
+        if ($selector === '' || self::refContainsAmpOutsideBrackets($selector)) {
+            return false;
+        }
+
+        // Decode CSS hex escapes in class/ident names outside strings for independent verification.
+        $decoded = self::refDecodeSimpleEscapes($selector);
+
+        // Reject any unprefixed class anywhere outside attribute brackets.
+        $noBrackets = (string) preg_replace('/\[[^\]]*\]/', '[]', $decoded);
+        if (preg_match_all('/\.([a-zA-Z0-9_-]+)/', $noBrackets, $cm)) {
+            foreach ($cm[1] as $cls) {
+                if (!str_starts_with($cls, $prefix)) {
+                    return false;
+                }
+            }
+        }
+
+        $segments = self::refSplitComplexSegments($decoded);
+        if ($segments === null || $segments === []) {
+            return false;
+        }
+
+        $scoped = false;
+        $lastScoped = false;
+        $lastComp = '';
+        foreach ($segments as $idx => [$comb, $comp]) {
+            $compScoped = self::refIsCompoundScoped($comp, $prefix, $depth);
+            if ($idx === 0) {
+                if ($comb !== '') {
+                    return false;
+                }
+                $scoped = $compScoped;
+            } elseif ($comb === '+' || $comb === '~') {
+                $scoped = $compScoped;
+            } else {
+                $scoped = $scoped || $compScoped;
+            }
+            $lastScoped = $compScoped;
+            $lastComp = $comp;
+        }
+
+        if (!$lastScoped && self::refCompoundTargetsDocRoot($lastComp, $prefix, $depth)) {
+            return false;
+        }
+
+        return $scoped;
+    }
+
+    private static function refIsCompoundScoped(string $comp, string $prefix, int $depth): bool
+    {
+        // Strip bracketed attrs and top-level pseudo-function args to inspect direct classes.
+        $topOnly = self::refStripParensAndBrackets($comp);
+        if (preg_match_all('/\.([a-zA-Z0-9_-]+)/', $topOnly, $m)) {
+            foreach ($m[1] as $cls) {
+                if (str_starts_with($cls, $prefix)) {
+                    return true;
+                }
+            }
+        }
+
+        // Check top-level :is(...) and :where(...) — ALL branches must be scoped.
+        foreach (self::refExtractTopPseudoFuncs($comp) as [$fn, $args]) {
+            if ($fn !== 'is' && $fn !== 'where') {
+                continue;
+            }
+            $branches = self::refSplitTopComma($args);
+            if ($branches === []) {
+                continue;
+            }
+            $all = true;
+            foreach ($branches as $b) {
+                if (trim($b) === '' || !self::refCheckFlatSelector($b, $prefix, $depth + 1)) {
+                    $all = false;
+                    break;
+                }
+            }
+            if ($all) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function refCompoundTargetsDocRoot(string $comp, string $prefix, int $depth): bool
+    {
+        if ($depth > 16) {
+            return true;
+        }
+        $topOnly = strtolower(self::refStripParensAndBrackets($comp));
+        if (preg_match('/(?:^|\|)(?:html|body)(?![a-z0-9_-])/', $topOnly) === 1 || preg_match('/:root(?![a-z0-9_-])/', $topOnly) === 1) {
+            return true;
+        }
+        foreach (self::refExtractTopPseudoFuncs($comp) as [$fn, $args]) {
+            if (in_array($fn, ['is', 'where', 'matches', '-webkit-any', '-moz-any'], true)) {
+                foreach (self::refSplitTopComma($args) as $b) {
+                    $segs = self::refSplitComplexSegments(trim($b));
+                    if ($segs === null || $segs === []) {
+                        return true;
+                    }
+                    $lastComp = $segs[count($segs) - 1][1];
+                    if (!self::refIsCompoundScoped($lastComp, $prefix, $depth + 1) && self::refCompoundTargetsDocRoot($lastComp, $prefix, $depth + 1)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function refSplitTopComma(string $s): array
+    {
+        $parts = [];
+        $cur = '';
+        $p = 0;
+        $b = 0;
+        $len = strlen($s);
+        for ($i = 0; $i < $len; $i++) {
+            $c = $s[$i];
+            if ($c === '(') {
+                $p++;
+            } elseif ($c === ')' && $p > 0) {
+                $p--;
+            } elseif ($c === '[') {
+                $b++;
+            } elseif ($c === ']' && $b > 0) {
+                $b--;
+            } elseif ($c === ',' && $p === 0 && $b === 0) {
+                $parts[] = $cur;
+                $cur = '';
+                continue;
+            }
+            $cur .= $c;
+        }
+        $parts[] = $cur;
+        return $parts;
+    }
+
+    /**
+     * @return list<array{0: string, 1: string}>|null
+     */
+    private static function refSplitComplexSegments(string $s): ?array
+    {
+        $segs = [];
+        $cur = '';
+        $curComb = '';
+        $nextComb = '';
+        $p = 0;
+        $b = 0;
+        $len = strlen($s);
+        for ($i = 0; $i < $len; $i++) {
+            $c = $s[$i];
+            if ($p === 0 && $b === 0) {
+                if (ctype_space($c)) {
+                    if ($cur !== '' && $nextComb === '') {
+                        $nextComb = ' ';
+                    }
+                    continue;
+                }
+                if ($c === '>' || $c === '+' || $c === '~') {
+                    if ($cur === '') {
+                        return null;
+                    }
+                    $segs[] = [$curComb, $cur];
+                    $cur = '';
+                    $curComb = '';
+                    $nextComb = $c;
+                    continue;
+                }
+                if ($nextComb !== '') {
+                    if ($cur !== '') {
+                        $segs[] = [$curComb, $cur];
+                        $cur = '';
+                    }
+                    $curComb = $nextComb;
+                    $nextComb = '';
+                }
+            }
+            if ($c === '(') {
+                $p++;
+            } elseif ($c === ')' && $p > 0) {
+                $p--;
+            } elseif ($c === '[') {
+                $b++;
+            } elseif ($c === ']' && $b > 0) {
+                $b--;
+            }
+            $cur .= $c;
+        }
+        if ($cur !== '') {
+            $segs[] = [$curComb, $cur];
+        } elseif ($nextComb !== '' && $nextComb !== ' ') {
+            return null;
+        }
+        return ($p === 0 && $b === 0 && $segs !== []) ? $segs : null;
+    }
+
+    private static function refContainsAmpOutsideBrackets(string $s): bool
+    {
+        $b = 0;
+        $len = strlen($s);
+        for ($i = 0; $i < $len; $i++) {
+            $c = $s[$i];
+            if ($c === '[') {
+                $b++;
+            } elseif ($c === ']' && $b > 0) {
+                $b--;
+            } elseif ($b === 0 && $c === '&') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function refReplaceAmpOutsideBrackets(string $s, string $rep): string
+    {
+        $out = '';
+        $b = 0;
+        $len = strlen($s);
+        for ($i = 0; $i < $len; $i++) {
+            $c = $s[$i];
+            if ($c === '[') {
+                $b++;
+            } elseif ($c === ']' && $b > 0) {
+                $b--;
+            } elseif ($b === 0 && $c === '&') {
+                $out .= $rep;
+                continue;
+            }
+            $out .= $c;
+        }
+        return $out;
+    }
+
+    private static function refStripParensAndBrackets(string $s): string
+    {
+        $out = '';
+        $p = 0;
+        $b = 0;
+        $len = strlen($s);
+        for ($i = 0; $i < $len; $i++) {
+            $c = $s[$i];
+            if ($c === '(') {
+                $p++;
+                continue;
+            }
+            if ($c === ')' && $p > 0) {
+                $p--;
+                continue;
+            }
+            if ($c === '[') {
+                $b++;
+                continue;
+            }
+            if ($c === ']' && $b > 0) {
+                $b--;
+                continue;
+            }
+            if ($p === 0 && $b === 0) {
+                $out .= $c;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @return list<array{0: string, 1: string}>
+     */
+    private static function refExtractTopPseudoFuncs(string $comp): array
+    {
+        $out = [];
+        $len = strlen($comp);
+        $i = 0;
+        $b = 0;
+        while ($i < $len) {
+            $c = $comp[$i];
+            if ($c === '[') {
+                $b++;
+                $i++;
+                continue;
+            }
+            if ($c === ']' && $b > 0) {
+                $b--;
+                $i++;
+                continue;
+            }
+            if ($b === 0 && $c === ':' && ($i === 0 || $comp[$i - 1] !== ':') && $i + 1 < $len && $comp[$i + 1] !== ':') {
+                if (preg_match('/^:([a-zA-Z_-]+)\(/', substr($comp, $i), $m) === 1) {
+                    $fn = strtolower($m[1]);
+                    $argStart = $i + strlen($m[0]);
+                    $depth = 1;
+                    $j = $argStart;
+                    while ($j < $len && $depth > 0) {
+                        if ($comp[$j] === '(') {
+                            $depth++;
+                        } elseif ($comp[$j] === ')') {
+                            $depth--;
+                        }
+                        $j++;
+                    }
+                    $out[] = [$fn, substr($comp, $argStart, $j - $argStart - 1)];
+                    $i = $j;
+                    continue;
+                }
+            }
+            $i++;
+        }
+        return $out;
+    }
+
+    private static function refDecodeSimpleEscapes(string $s): string
+    {
+        return (string) preg_replace_callback(
+            '/\\\\([0-9a-fA-F]{1,6})[ \t]?/',
+            static fn (array $m): string => (string) mb_chr((int) hexdec($m[1]), 'UTF-8'),
+            $s
+        );
+    }
+
+    /**
      * @param list<SanitizerFinding> $findings
      */
     private function findByType(array $findings, string $type): ?SanitizerFinding

@@ -27,19 +27,27 @@ final class ImportJournal
     public const CLEANUP_SNAPSHOT_OPTION_KEY = 'ohc_cleanup_snapshot';
     public const LEGACY_SNAPSHOT_OPTION_PREFIX = 'ohc_import_snapshot_';
     public const DEFAULT_MAX_JOURNAL_BYTES = 262144; // 256 KiB
+    public const DEFAULT_MAX_REGISTRY_ENTRIES = 5000;
     public const SCHEMA_VERSION = 2;
 
     public const STATUS_PENDING = 'pending';
     public const STATUS_COMPLETED = 'completed';
 
     private int $maxJournalBytes;
+    private int $maxRegistryEntries;
 
-    public function __construct(int $maxJournalBytes = self::DEFAULT_MAX_JOURNAL_BYTES)
-    {
+    public function __construct(
+        int $maxJournalBytes = self::DEFAULT_MAX_JOURNAL_BYTES,
+        int $maxRegistryEntries = self::DEFAULT_MAX_REGISTRY_ENTRIES
+    ) {
         if ($maxJournalBytes < 1) {
             throw new InvalidArgumentException(esc_html__('Journal byte limit must be a positive integer.', 'oxygen-html-converter'));
         }
+        if ($maxRegistryEntries < 1) {
+            throw new InvalidArgumentException(esc_html__('Registry entry limit must be a positive integer.', 'oxygen-html-converter'));
+        }
         $this->maxJournalBytes = $maxJournalBytes;
+        $this->maxRegistryEntries = $maxRegistryEntries;
     }
 
     /**
@@ -276,6 +284,7 @@ final class ImportJournal
         if (!function_exists('get_option')) {
             return [];
         }
+        $this->ensureOptionNonAutoloaded(self::SELECTOR_REGISTRY_OPTION_KEY);
         $decoded = $this->decodeStoredRecord(get_option(self::SELECTOR_REGISTRY_OPTION_KEY, null));
         if ($decoded === null) {
             return [];
@@ -331,6 +340,7 @@ final class ImportJournal
                 $normalized['createdByPostId'] = $registry[$name]['createdByPostId'];
             }
             if (($registry[$name] ?? null) !== $normalized) {
+                unset($registry[$name]);
                 $registry[$name] = $normalized;
                 $changed = true;
             }
@@ -338,6 +348,30 @@ final class ImportJournal
         if ($changed) {
             $this->writeSelectorRegistry($registry);
         }
+    }
+
+    /**
+     * Prune selector registry entries whose selector ID no longer exists in Oxygen's design store.
+     *
+     * @param array<string, true> $liveIds Set of selector IDs currently present in the store.
+     */
+    public function pruneSelectorsMissingIds(array $liveIds): int
+    {
+        $registry = $this->readSelectorRegistry();
+        if ($registry === []) {
+            return 0;
+        }
+        $pruned = 0;
+        foreach ($registry as $name => $entry) {
+            if (!isset($liveIds[$entry['id']])) {
+                unset($registry[$name]);
+                $pruned++;
+            }
+        }
+        if ($pruned > 0) {
+            $this->writeSelectorRegistry($registry);
+        }
+        return $pruned;
     }
 
     /**
@@ -377,9 +411,12 @@ final class ImportJournal
             }
             return;
         }
+        if (count($registry) > $this->maxRegistryEntries) {
+            $registry = array_slice($registry, -$this->maxRegistryEntries, null, true);
+        }
         $encoded = wp_json_encode($registry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        if (is_string($encoded) && function_exists('update_option')) {
-            update_option(self::SELECTOR_REGISTRY_OPTION_KEY, $encoded, false);
+        if (is_string($encoded)) {
+            $this->writeNonAutoloadedOption(self::SELECTOR_REGISTRY_OPTION_KEY, $encoded);
         }
     }
 
@@ -393,6 +430,7 @@ final class ImportJournal
         if (!function_exists('get_option')) {
             return [];
         }
+        $this->ensureOptionNonAutoloaded(self::VARIABLE_REGISTRY_OPTION_KEY);
         $decoded = $this->decodeStoredRecord(get_option(self::VARIABLE_REGISTRY_OPTION_KEY, null));
         if ($decoded === null) {
             return [];
@@ -446,6 +484,7 @@ final class ImportJournal
                 $normalized['createdByPostId'] = $registry[$name]['createdByPostId'];
             }
             if (($registry[$name] ?? null) !== $normalized) {
+                unset($registry[$name]);
                 $registry[$name] = $normalized;
                 $changed = true;
             }
@@ -453,6 +492,30 @@ final class ImportJournal
         if ($changed) {
             $this->writeVariableRegistry($registry);
         }
+    }
+
+    /**
+     * Prune variable registry entries whose variable ID no longer exists in Oxygen's design store.
+     *
+     * @param array<string, true> $liveIds Set of variable IDs currently present in the store.
+     */
+    public function pruneVariablesMissingIds(array $liveIds): int
+    {
+        $registry = $this->readVariableRegistry();
+        if ($registry === []) {
+            return 0;
+        }
+        $pruned = 0;
+        foreach ($registry as $name => $entry) {
+            if (!isset($liveIds[$entry['id']])) {
+                unset($registry[$name]);
+                $pruned++;
+            }
+        }
+        if ($pruned > 0) {
+            $this->writeVariableRegistry($registry);
+        }
+        return $pruned;
     }
 
     /**
@@ -491,9 +554,12 @@ final class ImportJournal
             }
             return;
         }
+        if (count($registry) > $this->maxRegistryEntries) {
+            $registry = array_slice($registry, -$this->maxRegistryEntries, null, true);
+        }
         $encoded = wp_json_encode($registry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        if (is_string($encoded) && function_exists('update_option')) {
-            update_option(self::VARIABLE_REGISTRY_OPTION_KEY, $encoded, false);
+        if (is_string($encoded)) {
+            $this->writeNonAutoloadedOption(self::VARIABLE_REGISTRY_OPTION_KEY, $encoded);
         }
     }
 
@@ -525,9 +591,7 @@ final class ImportJournal
         if (!is_string($encoded)) {
             throw new RuntimeException(esc_html__('Failed to encode cleanup snapshot.', 'oxygen-html-converter'));
         }
-        if (function_exists('update_option')) {
-            update_option(self::CLEANUP_SNAPSHOT_OPTION_KEY, $encoded, false);
-        }
+        $this->writeNonAutoloadedOption(self::CLEANUP_SNAPSHOT_OPTION_KEY, $encoded);
     }
 
     /**
@@ -625,9 +689,38 @@ final class ImportJournal
             return;
         }
         $encoded = wp_json_encode($pendingMap, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-        if (is_string($encoded) && function_exists('update_option')) {
-            update_option(self::PENDING_OPTION_KEY, $encoded, false);
+        if (is_string($encoded)) {
+            $this->writeNonAutoloadedOption(self::PENDING_OPTION_KEY, $encoded);
         }
+    }
+
+    /**
+     * Persist an option as non-autoloaded and migrate any previously autoloaded row to autoload=off.
+     */
+    private function writeNonAutoloadedOption(string $optionKey, string $encoded): void
+    {
+        if (function_exists('update_option')) {
+            update_option($optionKey, $encoded, false);
+        }
+        $this->ensureOptionNonAutoloaded($optionKey);
+    }
+
+    /**
+     * Migrate a previously autoloaded plugin option to non-autoloaded without issuing
+     * unnecessary database writes when the option is already absent from `alloptions`.
+     */
+    private function ensureOptionNonAutoloaded(string $optionKey): void
+    {
+        if (!function_exists('wp_set_option_autoload')) {
+            return;
+        }
+        if (function_exists('wp_load_alloptions')) {
+            $allOptions = wp_load_alloptions();
+            if (!array_key_exists($optionKey, $allOptions)) {
+                return;
+            }
+        }
+        wp_set_option_autoload($optionKey, false);
     }
 
     /**

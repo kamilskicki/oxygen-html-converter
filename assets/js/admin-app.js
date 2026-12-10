@@ -25,20 +25,73 @@
     }
 
     /**
-     * M2(a): Detect Chromium-based browsers via feature check + UA check.
-     * For 1.0 beta, the admin compiler requires a Chromium-based browser for deterministic CSS output.
+     * Check runtime primitives required by the two-stage iframe compiler sandbox.
+     */
+    function hasRequiredSandboxFeatures(win) {
+        if (!win || !win.document) {
+            return true;
+        }
+        if (typeof win.DOMParser !== 'function' || typeof win.MessageChannel !== 'function' || typeof win.Promise !== 'function') {
+            return false;
+        }
+        if (typeof win.CSSStyleSheet !== 'function' || !win.CSSStyleSheet.prototype || typeof win.CSSStyleSheet.prototype.replaceSync !== 'function') {
+            return false;
+        }
+        try {
+            var iframe = win.document.createElement('iframe');
+            if (!iframe || !('srcdoc' in iframe)) {
+                return false;
+            }
+        } catch (e) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * M2(a) + C7 LOW-4: Detect supported Chromium-based browsers via sandbox feature checks,
+     * explicit iOS/WebKit and Gecko exclusions, Client Hints, and Chromium engine checks.
+     * All iOS/iPadOS browsers run WebKit regardless of UA brand (CriOS, EdgiOS, FxiOS, OPiOS)
+     * and are therefore unsupported during the Chromium-only beta.
      */
     function isSupportedChromiumBrowser(nav, win) {
         nav = nav || (typeof navigator !== 'undefined' ? navigator : null);
         win = win || (typeof window !== 'undefined' ? window : null);
+        if (!hasRequiredSandboxFeatures(win)) {
+            return false;
+        }
         if (!nav) {
             return true;
         }
         var ua = String(nav.userAgent || '');
-        // Explicit Firefox exclusion (Gecko / Firefox / FxiOS)
-        if (/\b(?:Firefox|FxiOS)\/\d+/i.test(ua) || (win && typeof win.InstallTrigger !== 'undefined')) {
+        var platform = String(nav.platform || '');
+        var chPlatform = (nav.userAgentData && typeof nav.userAgentData.platform === 'string')
+            ? nav.userAgentData.platform
+            : '';
+
+        // All iOS / iPadOS browsers use WebKit regardless of brand token
+        if (
+            /\b(?:iPhone|iPad|iPod)\b/i.test(ua) ||
+            /\b(?:CriOS|EdgiOS|FxiOS|OPiOS)\/\d+/i.test(ua) ||
+            /^(?:iPhone|iPad|iPod)$/i.test(platform) ||
+            /^(?:iOS|iPhone|iPad|iPadOS)$/i.test(chPlatform)
+        ) {
             return false;
         }
+        // iPadOS desktop-mode UA reports Macintosh + multi-touch without Chromium globals
+        if (
+            /\bMacintosh\b/i.test(ua) &&
+            Number(nav.maxTouchPoints || 0) > 1 &&
+            !(win && typeof win.chrome !== 'undefined')
+        ) {
+            return false;
+        }
+
+        // Explicit Firefox exclusion (Gecko / Firefox)
+        if (/\bFirefox\/\d+/i.test(ua) || (win && typeof win.InstallTrigger !== 'undefined')) {
+            return false;
+        }
+
         // Feature-based Client Hints brands check (Chromium-based browsers expose navigator.userAgentData)
         if (nav.userAgentData && Array.isArray(nav.userAgentData.brands) && nav.userAgentData.brands.length > 0) {
             for (var i = 0; i < nav.userAgentData.brands.length; i++) {
@@ -49,16 +102,16 @@
             }
             return false;
         }
-        // UA + Chromium engine feature check (excludes Safari / WebKit)
-        var hasChromiumUa = /(?:^|[\s(])(?:HeadlessChrome|Chrome|Chromium|Edg|EdgA|EdgiOS|OPR|Brave|Vivaldi)\/\d+/i.test(ua);
+
+        // UA + Chromium engine feature check (excludes Safari/WebKit and spoofed UAs without window.chrome)
+        var hasChromiumUa = /(?:^|[\s(])(?:HeadlessChrome|Chrome|Chromium|Edg|EdgA|OPR|Brave|Vivaldi)\/\d+/i.test(ua);
         if (!hasChromiumUa) {
             return false;
         }
-        // Distinguish Safari-only UAs that don't include Chrome/Chromium tokens
-        if (win && typeof win.chrome !== 'undefined') {
+        if (/(?:^|[\s(])HeadlessChrome\/\d+/i.test(ua)) {
             return true;
         }
-        return hasChromiumUa;
+        return Boolean(win && typeof win.chrome !== 'undefined');
     }
 
     function initApp() {

@@ -502,6 +502,31 @@ async function runHostileRegressions(browser, baseUrl, tracker) {
     process.stdout.write(`ok - hostile-regression [C6-M2a-non-chromium-gate]\n`);
   }
 
+  // 5b. C7 LOW-4: Edge on iOS (WebKit) must be blocked by the browser gate despite EdgiOS brand
+  {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 1000 },
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/131.0.2903.50 Mobile/15E148 Safari/605.1.15'
+    });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'userAgentData', { value: undefined, configurable: true });
+      try { delete window.chrome; } catch (e) { Object.defineProperty(window, 'chrome', { value: undefined, configurable: true }); }
+    });
+    await page.goto(`${baseUrl}/admin.html`, { waitUntil: 'load' });
+
+    const noticeVisible = await page.evaluate(() => !document.getElementById('ohc-browser-notice').hidden);
+    const analyzeDisabled = await page.evaluate(() => document.getElementById('ohc-analyze-btn').disabled);
+    const importDisabled = await page.evaluate(() => document.getElementById('ohc-import-btn').disabled);
+
+    assert.equal(noticeVisible, true, 'C7 LOW-4: Edge on iOS must show browser notice');
+    assert.equal(analyzeDisabled, true, 'C7 LOW-4: Edge on iOS must disable Analyze button');
+    assert.equal(importDisabled, true, 'C7 LOW-4: Edge on iOS must disable Import button');
+
+    await context.close();
+    process.stdout.write(`ok - hostile-regression [C7-LOW4-ios-edge-gate]\n`);
+  }
+
   // 6. C6 M7: failed external stylesheet shows error state, lists failed URL, disables Import until "Continue anyway" is checked
   {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });

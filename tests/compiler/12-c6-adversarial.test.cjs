@@ -363,6 +363,56 @@ async function run() {
       console.log('  ok - C6 L1–L7 (unified output, pre ws, summary/details/dialog, shadow DOM, relative URLs, SVG border, @property, transition, dead vars)');
     }
 
+    // 9. C7 LOW-3: --offline must report its own blocked requests separately as "blocked (offline)" and exit 0
+    {
+      const offFontsFile = path.join(tmpDir, 'c7-low3-offline-fonts.html');
+      const offFontsOut = path.join(tmpDir, 'c7-low3-offline-out');
+      fs.writeFileSync(
+        offFontsFile,
+        `<!doctype html><html><head>
+          <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap">
+          <link rel="stylesheet" href="https://cdn.example/site.css">
+          <style>@import url("https://fonts.bunny.net/css?family=inter:400"); body { margin: 0; font-family: Inter, sans-serif; }</style>
+        </head><body><h1>Offline Fonts</h1></body></html>`
+      );
+      const rOff = await runCliAsync([offFontsFile, '--out', offFontsOut, '--offline', '--no-scripts']);
+      assert.strictEqual(rOff.status, 0, `C7 LOW-3: --offline must exit 0 when only offline-blocked requests occurred, stderr: ${rOff.stderr}`);
+      assert(/blocked \(offline\)/i.test(rOff.stdout), `C7 LOW-3: CLI stdout must mention "blocked (offline)", got: ${rOff.stdout}`);
+      const repOff = JSON.parse(fs.readFileSync(path.join(offFontsOut, 'report.json'), 'utf8'));
+      assert.strictEqual((repOff.failedResources || []).length, 0, `C7 LOW-3: failedResources must be empty under --offline, got: ${JSON.stringify(repOff.failedResources)}`);
+      assert(
+        Array.isArray(repOff.blockedOfflineResources) && repOff.blockedOfflineResources.length >= 2,
+        `C7 LOW-3: blockedOfflineResources must list offline-blocked requests, got: ${JSON.stringify(repOff.blockedOfflineResources)}`
+      );
+      assert(
+        repOff.blockedOfflineResources.every((b) => b.reason === 'blocked (offline)'),
+        `C7 LOW-3: every blockedOfflineResources entry must have reason "blocked (offline)": ${JSON.stringify(repOff.blockedOfflineResources)}`
+      );
+      console.log('  ok - C7 LOW-3 (--offline reports blocked (offline) separately and exits 0)');
+    }
+
+    // 10. C7 MEDIUM-3: responsive srcset with non-routable/broken remote URL settles deterministically in --verify
+    {
+      const { verifyPairWithBrowser } = require('../../bin/ohc-compile.cjs');
+      const srcsetHtml = `<!doctype html><html><head><meta charset="utf-8"><style>
+        body { margin: 0; font-family: sans-serif; }
+        .card { max-width: 720px; padding: 16px; }
+      </style></head><body><section class="card"><img src="https://aida-public.example/tmp/hero.png?Expires=60" srcset="https://aida-public.example/tmp/hero-small.png?Expires=60 640w, /wp-content/uploads/hero-large.png 1280w" sizes="100vw" alt="Hero"></section></body></html>`;
+      const resSrcset = await compileHtmlWithBrowser(browser, srcsetHtml, { scripts: 'none', hostReset: 'modern', offline: true });
+      for (let runIdx = 0; runIdx < 3; runIdx++) {
+        const vRes = await verifyPairWithBrowser(browser, srcsetHtml, resSrcset.compiledHtml, {
+          widths: [1440, 1100, 900, 600, 390],
+          offline: false
+        });
+        assert.strictEqual(
+          vRes.passed,
+          true,
+          `C7 MEDIUM-3: verify run ${runIdx + 1}/3 must pass deterministically, offenders: ${JSON.stringify(vRes.offenders)}`
+        );
+      }
+      console.log('  ok - C7 MEDIUM-3 (--verify responsive srcset broken-image settling deterministic 3/3)');
+    }
+
     console.log('PASS 12-c6-adversarial');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

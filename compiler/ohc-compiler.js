@@ -2124,6 +2124,19 @@ function recordFailedResource(reportData, kind, url, reason) {
   reportData.failedResources.push({ kind, url: u, reason: String(reason || 'Failed to load') });
 }
 
+function recordBlockedOfflineResource(reportData, kind, url, reason) {
+  if (!reportData) return;
+  if (!Array.isArray(reportData.blockedOfflineResources)) reportData.blockedOfflineResources = [];
+  const u = String(url || '').trim();
+  if (!u) return;
+  for (let i = 0; i < reportData.blockedOfflineResources.length; i++) {
+    if (reportData.blockedOfflineResources[i].kind === kind && reportData.blockedOfflineResources[i].url === u) {
+      return;
+    }
+  }
+  reportData.blockedOfflineResources.push({ kind, url: u, reason: String(reason || 'blocked (offline)') });
+}
+
 async function collectAllRules(options, reportData, urlTracker) {
   const scratchEl = SAFE_DOM.createElement(document, 'div');
   const scratchStyle = SAFE_DOM.style(scratchEl);
@@ -2210,6 +2223,10 @@ async function collectAllRules(options, reportData, urlTracker) {
       return;
     }
     if (!text) {
+      if (options && options.offline && /^https?:/i.test(normHref)) {
+        recordBlockedOfflineResource(reportData, isFontSheet ? 'font' : 'stylesheet', normHref, 'blocked (offline)');
+        return;
+      }
       if (!isFontSheet) {
         reportData.unreadableStylesheets.push(normHref);
         const reason = isDisallowedImport
@@ -2449,8 +2466,12 @@ async function collectAllRules(options, reportData, urlTracker) {
     if (isFontSheet) {
       addFontImport(resolvedHref);
       if (!linkEl.disabled && !linkEl.sheet) {
-        recordFailedResource(reportData, 'font', resolvedHref, 'Font stylesheet failed to load');
-        reportData.warnings.push('Font stylesheet failed to load: ' + resolvedHref);
+        if (options && options.offline && /^https?:/i.test(resolvedHref)) {
+          recordBlockedOfflineResource(reportData, 'font', resolvedHref, 'blocked (offline)');
+        } else {
+          recordFailedResource(reportData, 'font', resolvedHref, 'Font stylesheet failed to load');
+          reportData.warnings.push('Font stylesheet failed to load: ' + resolvedHref);
+        }
       }
     } else if (!linkEl.disabled && !linkEl.sheet) {
       const linkMedia = normalizeMediaCondition(SAFE_DOM.getAttr(linkEl, 'media') || '');
@@ -9419,8 +9440,14 @@ const PRESERVE_WS_RE = /^(?:pre|pre-wrap|pre-line|break-spaces)$/i;
 const PURE_INLINE_TEXT_TAGS = new Set([
   'span', 'strong', 'b', 'em', 'i', 'u', 's', 'small', 'mark', 'sub', 'sup', 'code', 'kbd', 'abbr', 'cite', 'q', 'time'
 ]);
-const BLOCK_INLINE_JOIN_CONTAINERS = new Set([
-  'div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'dt', 'dd', 'figcaption', 'blockquote'
+const NON_TEXT_BLOCK_JOIN_CONTAINERS = new Set([
+  'div', 'li', 'figcaption', 'section', 'article', 'header', 'footer', 'nav', 'aside', 'main'
+]);
+
+const NON_BLOCK_JOIN_DISPLAYS = new Set([
+  'flex', 'inline-flex', 'grid', 'inline-grid',
+  'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group',
+  'contents'
 ]);
 
 function isUnsafeSvgAnimationEl(el) {
@@ -9540,6 +9567,67 @@ const BLOCK_HTML_TAGS = new Set([
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hgroup', 'hr', 'li', 'main',
   'nav', 'ol', 'p', 'pre', 'section', 'table', 'tbody', 'thead', 'tfoot', 'tr', 'ul'
 ]);
+
+function finHasNonBlockJoinDisplay(fin) {
+  if (!fin) return false;
+  if (fin.bandMaps) {
+    for (let b = 0; b < fin.bandMaps.length; b++) {
+      const sm = fin.bandMaps[b].get('self');
+      const d = sm ? sm.get('display') : null;
+      if (d && d.value && NON_BLOCK_JOIN_DISPLAYS.has(d.value)) return true;
+    }
+  }
+  if (fin.compressedLeftover) {
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.targetKey === 'self' && it.prop === 'display' && it.value && NON_BLOCK_JOIN_DISPLAYS.has(it.value)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isPureInlineTextSubtree(el, finByEl) {
+  const tag = SAFE_DOM.tagName(el).toLowerCase();
+  if (!PURE_INLINE_TEXT_TAGS.has(tag)) return false;
+  if (childHasNonInlineDisplay(el, finByEl)) return false;
+  const kids = SAFE_DOM.childNodes(el);
+  for (let i = 0; i < kids.length; i++) {
+    const ch = kids[i];
+    if (SAFE_DOM.nodeType(ch) === 1 && !isPureInlineTextSubtree(ch, finByEl)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasDirectlyAdjacentPureInlinePair(childList) {
+  let prevInline = false;
+  for (let i = 0; i < childList.length; i++) {
+    const ch = childList[i];
+    const nt = SAFE_DOM.nodeType(ch);
+    if (nt === 8) continue;
+    if (nt === 1 && PURE_INLINE_TEXT_TAGS.has(SAFE_DOM.tagName(ch).toLowerCase())) {
+      if (prevInline) return true;
+      prevInline = true;
+    } else {
+      prevInline = false;
+    }
+  }
+  return false;
+}
+
+function hasDirectChildCtxRuleFrom(parentEl, childEls, finByEl) {
+  for (let i = 0; i < childEls.length; i++) {
+    const cfin = finByEl ? finByEl.get(childEls[i]) : null;
+    if (!cfin || !cfin.ctxMeta) continue;
+    for (const meta of cfin.ctxMeta.values()) {
+      if (meta && meta.comb === '>' && meta.ancEl === parentEl) return true;
+    }
+  }
+  return false;
+}
 
 function finHasFlexOrGridDisplay(fin) {
   if (!fin || !fin.bandMaps) return false;
@@ -9839,30 +9927,21 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, svgBox
         }
       } else if (
         !isFlexOrGrid &&
-        !hasNonWsText &&
-        BLOCK_INLINE_JOIN_CONTAINERS.has(tagLower) &&
+        !finHasNonBlockJoinDisplay(fin) &&
+        NON_TEXT_BLOCK_JOIN_CONTAINERS.has(tagLower) &&
         visibleElemChildren.length >= 2 &&
-        visibleElemChildren.every(c => PURE_INLINE_TEXT_TAGS.has(SAFE_DOM.tagName(c).toLowerCase()) && !childHasNonInlineDisplay(c, finByEl))
+        visibleElemChildren.every(c => isPureInlineTextSubtree(c, finByEl)) &&
+        hasDirectlyAdjacentPureInlinePair(childList) &&
+        !hasDirectChildCtxRuleFrom(node, visibleElemChildren, finByEl)
       ) {
-        // Live Oxygen Text-split guard (design3/design4 logo): when a non-flex block container holds
-        // directly adjacent pure-inline spans with zero characters between them (e.g. <span>KA</span><span>MIL</span>),
-        // Oxygen splits each <span> into a separate Text element whose template newlines inject a +7px space.
-        // Emitting a zero-width Word Joiner (&#8288;) between directly adjacent inline elements keeps the container
-        // as one Oxygen Text element with exact 0px spacing (even under letter-spacing).
-        for (let i = 0; i < childList.length; i++) {
-          const ch = childList[i];
-          const prev = i > 0 ? childList[i - 1] : null;
-          if (
-            prev &&
-            SAFE_DOM.nodeType(prev) === 1 &&
-            SAFE_DOM.nodeType(ch) === 1 &&
-            PURE_INLINE_TEXT_TAGS.has(SAFE_DOM.tagName(prev).toLowerCase()) &&
-            PURE_INLINE_TEXT_TAGS.has(SAFE_DOM.tagName(ch).toLowerCase())
-          ) {
-            inner += '&#8288;';
-          }
-          inner += walkNode(ch);
-        }
+        // Live Oxygen Text-split guard (design3/design4 logo): non-TEXT_TAGS containers (such as <div>)
+        // holding directly adjacent pure-inline spans (e.g. <span>KA</span><span>MIL</span>) would otherwise
+        // be split by Oxygen into separate Text elements whose template newlines inject a +7px space.
+        // Wrapping the inline run in a single bare <span> lets Oxygen collapse it into one Text element
+        // with verbatim inner_html (0px gap) and zero invisible characters (no U+2060) injected into content.
+        let rawInner = '';
+        for (let i = 0; i < childList.length; i++) rawInner += walkNode(childList[i]);
+        inner = rawInner ? '<span>' + rawInner + '</span>' : rawInner;
       } else {
         for (let i = 0; i < childList.length; i++) inner += walkNode(childList[i]);
       }
@@ -10161,7 +10240,9 @@ async function compile(userOptions) {
     scriptsPolicy: 'tailwind',
     hostResetCss: '',
     baseUrl: null,
+    offline: false,
     failedResources: [],
+    blockedOfflineResources: [],
     tailwindExpected: false,
     tailwindScriptUrl: '',
     setViewportWidth: null,
@@ -10202,6 +10283,7 @@ async function compile(userOptions) {
     hiddenElements: 0,
     unreadableStylesheets: [],
     failedResources: [],
+    blockedOfflineResources: [],
     externalAssets: {
       hosts: [],
       urls: [],
@@ -10225,6 +10307,14 @@ async function compile(userOptions) {
       const fr = options.failedResources[i];
       if (fr && fr.url) {
         recordFailedResource(reportData, fr.kind || 'resource', fr.url, fr.reason || 'Failed to load');
+      }
+    }
+  }
+  if (Array.isArray(options.blockedOfflineResources)) {
+    for (let i = 0; i < options.blockedOfflineResources.length; i++) {
+      const br = options.blockedOfflineResources[i];
+      if (br && br.url) {
+        recordBlockedOfflineResource(reportData, br.kind || 'resource', br.url, br.reason || 'blocked (offline)');
       }
     }
   }

@@ -105,6 +105,7 @@ $GLOBALS['__wp_send_json_last'] = null;
 $GLOBALS['__wp_check_ajax_referer'] = true;
 $GLOBALS['__wp_current_user_can'] = true;
 $GLOBALS['__wp_options'] = $GLOBALS['__wp_options'] ?? [];
+$GLOBALS['__wp_options_autoload'] = $GLOBALS['__wp_options_autoload'] ?? [];
 $GLOBALS['__wp_registered_settings'] = [];
 $GLOBALS['__wp_admin_pages'] = [];
 $GLOBALS['__wp_enqueued_scripts'] = [];
@@ -346,12 +347,16 @@ if (!function_exists('get_option')) {
 if (!function_exists('update_option')) {
     function update_option($option, $value, $autoload = null)
     {
-        unset($autoload);
         $option = (string) $option;
         $oldExists = array_key_exists($option, $GLOBALS['__wp_options']);
         $oldValue = $oldExists ? $GLOBALS['__wp_options'][$option] : null;
 
         $GLOBALS['__wp_options'][$option] = $value;
+        if ($autoload !== null) {
+            $GLOBALS['__wp_options_autoload'][$option] = (bool) $autoload;
+        } elseif (!$oldExists) {
+            $GLOBALS['__wp_options_autoload'][$option] = true;
+        }
 
         return !$oldExists || $oldValue !== $value;
     }
@@ -360,7 +365,35 @@ if (!function_exists('update_option')) {
 if (!function_exists('delete_option')) {
     function delete_option($option)
     {
-        unset($GLOBALS['__wp_options'][$option]);
+        unset($GLOBALS['__wp_options'][$option], $GLOBALS['__wp_options_autoload'][$option]);
+        return true;
+    }
+}
+
+if (!function_exists('wp_load_alloptions')) {
+    /**
+     * @return array<string, mixed>
+     */
+    function wp_load_alloptions()
+    {
+        $all = [];
+        foreach ($GLOBALS['__wp_options'] ?? [] as $key => $val) {
+            if (!isset($GLOBALS['__wp_options_autoload'][$key]) || $GLOBALS['__wp_options_autoload'][$key] === true) {
+                $all[$key] = $val;
+            }
+        }
+        return $all;
+    }
+}
+
+if (!function_exists('wp_set_option_autoload')) {
+    function wp_set_option_autoload($option, $autoload)
+    {
+        $option = (string) $option;
+        if (!array_key_exists($option, $GLOBALS['__wp_options'] ?? [])) {
+            return false;
+        }
+        $GLOBALS['__wp_options_autoload'][$option] = (bool) $autoload;
         return true;
     }
 }

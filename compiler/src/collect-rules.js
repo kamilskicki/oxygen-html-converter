@@ -328,6 +328,19 @@ function recordFailedResource(reportData, kind, url, reason) {
   reportData.failedResources.push({ kind, url: u, reason: String(reason || 'Failed to load') });
 }
 
+function recordBlockedOfflineResource(reportData, kind, url, reason) {
+  if (!reportData) return;
+  if (!Array.isArray(reportData.blockedOfflineResources)) reportData.blockedOfflineResources = [];
+  const u = String(url || '').trim();
+  if (!u) return;
+  for (let i = 0; i < reportData.blockedOfflineResources.length; i++) {
+    if (reportData.blockedOfflineResources[i].kind === kind && reportData.blockedOfflineResources[i].url === u) {
+      return;
+    }
+  }
+  reportData.blockedOfflineResources.push({ kind, url: u, reason: String(reason || 'blocked (offline)') });
+}
+
 async function collectAllRules(options, reportData, urlTracker) {
   const scratchEl = SAFE_DOM.createElement(document, 'div');
   const scratchStyle = SAFE_DOM.style(scratchEl);
@@ -414,6 +427,10 @@ async function collectAllRules(options, reportData, urlTracker) {
       return;
     }
     if (!text) {
+      if (options && options.offline && /^https?:/i.test(normHref)) {
+        recordBlockedOfflineResource(reportData, isFontSheet ? 'font' : 'stylesheet', normHref, 'blocked (offline)');
+        return;
+      }
       if (!isFontSheet) {
         reportData.unreadableStylesheets.push(normHref);
         const reason = isDisallowedImport
@@ -653,8 +670,12 @@ async function collectAllRules(options, reportData, urlTracker) {
     if (isFontSheet) {
       addFontImport(resolvedHref);
       if (!linkEl.disabled && !linkEl.sheet) {
-        recordFailedResource(reportData, 'font', resolvedHref, 'Font stylesheet failed to load');
-        reportData.warnings.push('Font stylesheet failed to load: ' + resolvedHref);
+        if (options && options.offline && /^https?:/i.test(resolvedHref)) {
+          recordBlockedOfflineResource(reportData, 'font', resolvedHref, 'blocked (offline)');
+        } else {
+          recordFailedResource(reportData, 'font', resolvedHref, 'Font stylesheet failed to load');
+          reportData.warnings.push('Font stylesheet failed to load: ' + resolvedHref);
+        }
       }
     } else if (!linkEl.disabled && !linkEl.sheet) {
       const linkMedia = normalizeMediaCondition(SAFE_DOM.getAttr(linkEl, 'media') || '');

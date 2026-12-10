@@ -150,6 +150,55 @@ async function run() {
       { key: 'u2', selector: '#u2', props: ['width', 'height'], rect: true }
     ], 'oxygen-roundtrip-unreset-btn');
 
+    // 3. C7 LOW-2: adjacent inline spans inside non-TEXT_TAGS containers (div) wrap in a single bare <span>
+    // instead of injecting U+2060 Word Joiner into content; TEXT_TAGS (<p>) stay unwrapped; CJK and search intact.
+    const adjacentSpansHtml = `<!doctype html><html><head><meta charset="utf-8"><style>
+      body { margin: 0; font-family: sans-serif; }
+      .logo { font-size: 28px; font-weight: 700; letter-spacing: 0.08em; }
+      .k-blue { color: rgb(20, 80, 220); }
+      .k-red { color: rgb(220, 30, 30); }
+      .cjk-box { width: 140px; font-size: 16px; line-height: 1.5; }
+    </style></head><body>
+      <div id="logo" class="logo"><span class="k-blue">KA</span><span class="k-red">MIL</span></div>
+      <div id="cjk-div" class="cjk-box" lang="ja"><span class="k-blue">日本語の</span><span class="k-red">テキストが</span><span>長く続きます</span></div>
+      <p id="cjk-p" class="cjk-box" lang="ja"><span class="k-blue">日本語の</span><span class="k-red">テキストが</span><span>長く続きます</span></p>
+    </body></html>`;
+    const resAdj = await compileHtmlWithBrowser(browser, adjacentSpansHtml, { scripts: 'none', hostReset: 'modern' });
+    assertDialectClean(resAdj.dialectHtml, 'adjacent-inline-spans');
+    assert(!resAdj.html.includes('&#8288;') && !resAdj.html.includes('\u2060'), 'LOW-2: must never insert U+2060 Word Joiner into HTML');
+    assert(!resAdj.compiledHtml.includes('&#8288;') && !resAdj.compiledHtml.includes('\u2060'), 'LOW-2: compiledHtml must contain zero U+2060 characters');
+    assert(/<div[^>]*id="logo"[^>]*><span><span[^>]*>KA<\/span><span[^>]*>MIL<\/span><\/span><\/div>/.test(resAdj.html),
+      'LOW-2: div with directly adjacent spans must wrap the inline run in a single bare <span>');
+    assert(/<p[^>]*id="cjk-p"[^>]*><span[^>]*>日本語の<\/span><span[^>]*>テキストが<\/span><span>長く続きます<\/span><\/p>/.test(resAdj.html),
+      'LOW-2: <p> (already an Oxygen TEXT_TAG) must not add a redundant bare <span> wrapper');
+
+    // Verify clean textContent (no hidden codepoints) and window.find across span boundaries
+    const pageCheck = await browser.newPage();
+    try {
+      await pageCheck.setContent(resAdj.compiledHtml, { waitUntil: 'load' });
+      const textStats = await pageCheck.evaluate(() => {
+        const logoText = document.querySelector('#logo').textContent;
+        const cjkDivText = document.querySelector('#cjk-div').textContent;
+        const foundLogo = typeof window.find === 'function' ? window.find('KAMIL') : true;
+        const sel = window.getSelection();
+        if (sel) sel.removeAllRanges();
+        const foundCjk = typeof window.find === 'function' ? window.find('テキストが長く') : true;
+        return { logoText, cjkDivText, foundLogo, foundCjk };
+      });
+      assert.strictEqual(textStats.logoText, 'KAMIL', 'LOW-2: logo textContent must be exact 5-char KAMIL');
+      assert.strictEqual(textStats.cjkDivText, '日本語のテキストが長く続きます', 'LOW-2: CJK textContent must have zero injected characters');
+      assert.strictEqual(textStats.foundLogo, true, 'LOW-2: window.find("KAMIL") must succeed');
+      assert.strictEqual(textStats.foundCjk, true, 'LOW-2: window.find across CJK span boundary must succeed');
+    } finally {
+      await pageCheck.close();
+    }
+
+    await assertRenderParity(browser, adjacentSpansHtml, resAdj.compiledHtml, [1440, 390], [
+      { key: 'logo', selector: '#logo', props: ['width', 'height'], rect: true },
+      { key: 'cjk-div', selector: '#cjk-div', props: ['width', 'height'], rect: true },
+      { key: 'cjk-p', selector: '#cjk-p', props: ['width', 'height'], rect: true }
+    ], 'oxygen-roundtrip-adjacent-inline-spans');
+
     console.log('PASS 11-oxygen-roundtrip');
   } finally {
     await browser.close();

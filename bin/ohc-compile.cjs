@@ -423,12 +423,24 @@ function normalizeCliUrl(raw) {
   return t;
 }
 
-async function fetchCssText(url, offline, failedOut) {
+function isNonRoutableExampleHost(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return h === 'example' || h === 'invalid' || h === 'test' ||
+      h.endsWith('.example') || h.endsWith('.invalid') || h.endsWith('.test');
+  } catch (e) {
+    return false;
+  }
+}
+
+async function fetchCssText(url, offline, failedOut, blockedOfflineOut) {
   const normUrl = normalizeCliUrl(url);
   if (!normUrl) return null;
   if (fetchCache.has(normUrl)) return fetchCache.get(normUrl);
   if (offline && /^https?:/i.test(normUrl)) {
-    if (failedOut) failedOut.push({ kind: 'stylesheet', url: normUrl, reason: 'Blocked by --offline mode' });
+    if (blockedOfflineOut) blockedOfflineOut.push({ kind: 'stylesheet', url: normUrl, reason: 'blocked (offline)' });
     return null;
   }
   if (normUrl.startsWith('file://')) {
@@ -489,11 +501,41 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
   });
 
   try {
+    const failedResources = [];
+    const seenFailed = new Set();
+    function recordFailed(kind, url, reason) {
+      const norm = normalizeCliUrl(url);
+      if (!norm || /^(?:about|data|blob):/i.test(norm)) return;
+      const key = kind + '|' + norm;
+      if (seenFailed.has(key)) return;
+      seenFailed.add(key);
+      failedResources.push({ kind, url: norm, reason: reason || 'Failed to load' });
+    }
+
+    const blockedOfflineResources = [];
+    const seenBlockedOffline = new Set();
+    const offlineAbortedUrls = new Set();
+    function recordBlockedOffline(kind, url, reason) {
+      const norm = normalizeCliUrl(url);
+      if (!norm || /^(?:about|data|blob):/i.test(norm)) return;
+      const key = kind + '|' + norm;
+      if (seenBlockedOffline.has(key)) return;
+      seenBlockedOffline.add(key);
+      blockedOfflineResources.push({ kind, url: norm, reason: reason || 'blocked (offline)' });
+    }
+
     if (offline) {
       await context.route('**/*', (route) => {
-        const reqUrl = route.request().url();
+        const req = route.request();
+        const reqUrl = req.url();
         if (reqUrl.startsWith('file:') || reqUrl.startsWith('data:') || reqUrl.startsWith('about:')) {
           return route.continue();
+        }
+        const norm = normalizeCliUrl(reqUrl);
+        if (norm) offlineAbortedUrls.add(norm);
+        const rType = req.resourceType();
+        if (rType === 'stylesheet' || rType === 'script' || rType === 'font') {
+          recordBlockedOffline(rType, reqUrl, 'blocked (offline)');
         }
         return route.abort('blockedbyclient');
       });
@@ -528,17 +570,6 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
       ? injectHeadScript(pre.html, FINAL_STATE_STUB_SCRIPT)
       : pre.html;
 
-    const failedResources = [];
-    const seenFailed = new Set();
-    function recordFailed(kind, url, reason) {
-      const norm = normalizeCliUrl(url);
-      if (!norm || /^(?:about|data|blob):/i.test(norm)) return;
-      const key = kind + '|' + norm;
-      if (seenFailed.has(key)) return;
-      seenFailed.add(key);
-      failedResources.push({ kind, url: norm, reason: reason || 'Failed to load' });
-    }
-
     let navigatedAwayUrl = null;
     let rejectNav = null;
     const navAbortPromise = new Promise((_, reject) => {
@@ -569,6 +600,11 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
     page.on('requestfailed', (req) => {
       const rType = req.resourceType();
       if (rType === 'stylesheet' || rType === 'script' || rType === 'font') {
+        const normUrl = normalizeCliUrl(req.url());
+        if (offline && normUrl && offlineAbortedUrls.has(normUrl)) {
+          recordBlockedOffline(rType, req.url(), 'blocked (offline)');
+          return;
+        }
         const failure = req.failure();
         recordFailed(rType, req.url(), (failure && failure.errorText) || 'Request failed');
       }
@@ -588,8 +624,10 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
     });
     await page.exposeFunction('__ohcFetchStylesheet', async (href) => {
       const localFails = [];
-      const txt = await fetchCssText(href, offline, localFails);
+      const localBlocked = [];
+      const txt = await fetchCssText(href, offline, localFails, localBlocked);
       for (const f of localFails) recordFailed(f.kind, f.url, f.reason);
+      for (const b of localBlocked) recordBlockedOffline(b.kind, b.url, b.reason);
       return txt;
     });
 
@@ -680,7 +718,9 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
         dependsOnScripts: compileOpts.dependsOnScripts,
         tailwindExpected: compileOpts.tailwindExpected,
         tailwindScriptUrl: compileOpts.tailwindScriptUrl,
+        offline: compileOpts.offline,
         failedResources: compileOpts.failedResources,
+        blockedOfflineResources: compileOpts.blockedOfflineResources,
         baseUrl: compileOpts.baseUrl,
         hostResetCss: compileOpts.hostResetCss,
         setViewportWidth: (w) => window.__ohcSetViewportWidth(w),
@@ -698,12 +738,14 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
       dependsOnScripts: pre.dependsOnScripts,
       tailwindExpected: pre.tailwindExpected,
       tailwindScriptUrl: pre.tailwindScriptUrl,
+      offline,
       failedResources,
+      blockedOfflineResources,
       baseUrl,
       hostResetCss
     });
 
-    // Merge any fetchStylesheet failures recorded during compile()
+    // Merge any fetchStylesheet failures or offline-blocked entries recorded during compile()
     if (result && result.report && Array.isArray(result.report.failedResources)) {
       const reportSeen = new Set(result.report.failedResources.map((f) => `${f.kind}|${f.url}`));
       for (const f of failedResources) {
@@ -711,6 +753,19 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
         if (!reportSeen.has(k)) {
           reportSeen.add(k);
           result.report.failedResources.push(f);
+        }
+      }
+    }
+    if (result && result.report) {
+      if (!Array.isArray(result.report.blockedOfflineResources)) {
+        result.report.blockedOfflineResources = [];
+      }
+      const blockedSeen = new Set(result.report.blockedOfflineResources.map((b) => `${b.kind}|${b.url}`));
+      for (const b of blockedOfflineResources) {
+        const k = `${b.kind}|${b.url}`;
+        if (!blockedSeen.has(k)) {
+          blockedSeen.add(k);
+          result.report.blockedOfflineResources.push(b);
         }
       }
     }
@@ -869,24 +924,80 @@ function swapCompiledHostReset(compiledHtml, hostResetCss) {
   );
 }
 
+async function waitForImagesToSettle(page, timeoutMs = 4000) {
+  // Force eager loading on lazy images and flush layout so srcset/<picture> switches initiate loads.
+  await page.evaluate(() => {
+    for (const img of Array.from(document.images)) {
+      if (img.loading === 'lazy') img.loading = 'eager';
+    }
+    void document.documentElement.offsetHeight;
+  }).catch(() => {});
+  // Drive polling from Node rather than page rAF/event listeners because compiled pages run with javaScriptEnabled:false.
+  await new Promise((r) => setTimeout(r, 30));
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const pending = await page.evaluate(() => {
+      let count = 0;
+      for (const img of Array.from(document.images)) {
+        if (!img.complete) count++;
+      }
+      return count;
+    }).catch(() => 0);
+    if (pending === 0) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  await Promise.race([
+    page.evaluate(() => {
+      const decodes = [];
+      for (const img of Array.from(document.images)) {
+        if (img.complete && img.naturalWidth > 0 && typeof img.decode === 'function') {
+          decodes.push(img.decode().catch(() => {}));
+        }
+      }
+      return Promise.all(decodes).then(() => true);
+    }).catch(() => false),
+    new Promise((r) => setTimeout(r, Math.min(1500, timeoutMs)))
+  ]);
+  await new Promise((r) => setTimeout(r, 20));
+  await page.evaluate(() => { void document.documentElement.offsetHeight; }).catch(() => {});
+}
+
 async function captureDocumentStylesAtWidths(browser, htmlOrPath, widths, opts = {}) {
-  const { javaScriptEnabled, offline, isCompiled, isFilePath, hostResetOverrideCss } = opts;
+  const { javaScriptEnabled, offline, isCompiled, isFilePath, hostResetOverrideCss, sharedFailedUrls } = opts;
   const ctx = await browser.newContext({
     viewport: { width: widths[0] || 1440, height: 900 },
     deviceScaleFactor: 1,
     javaScriptEnabled: Boolean(javaScriptEnabled)
   });
   try {
-    if (offline) {
-      await ctx.route('**/*', (route) => {
-        const reqUrl = route.request().url();
-        if (reqUrl.startsWith('file:') || reqUrl.startsWith('data:') || reqUrl.startsWith('about:')) {
-          return route.continue();
-        }
+    await ctx.route('**/*', (route) => {
+      const reqUrl = route.request().url();
+      if (reqUrl.startsWith('file:') || reqUrl.startsWith('data:') || reqUrl.startsWith('about:')) {
+        return route.continue();
+      }
+      if (offline || isNonRoutableExampleHost(reqUrl) || (sharedFailedUrls && sharedFailedUrls.has(reqUrl))) {
+        if (sharedFailedUrls) sharedFailedUrls.add(reqUrl);
         return route.abort('blockedbyclient');
+      }
+      return route.continue();
+    });
+    const page = await ctx.newPage();
+    if (sharedFailedUrls && !isCompiled) {
+      page.on('requestfailed', (req) => {
+        const u = req.url();
+        if (u && !u.startsWith('file:') && !u.startsWith('data:') && !u.startsWith('about:')) {
+          sharedFailedUrls.add(u);
+        }
+      });
+      page.on('response', (resp) => {
+        if (resp.status() >= 400) {
+          const u = resp.url();
+          if (u && !u.startsWith('file:') && !u.startsWith('data:') && !u.startsWith('about:')) {
+            sharedFailedUrls.add(u);
+          }
+        }
       });
     }
-    const page = await ctx.newPage();
     if (isFilePath && !hostResetOverrideCss) {
       const { pathToFileURL } = require('url');
       await page.goto(pathToFileURL(htmlOrPath).href, { waitUntil: 'domcontentloaded', timeout: 25000 });
@@ -905,10 +1016,17 @@ async function captureDocumentStylesAtWidths(browser, htmlOrPath, widths, opts =
       st.setAttribute('data-ohc-harness', '1');
       st.textContent = css;
       (document.head || document.documentElement).appendChild(st);
+      for (const img of Array.from(document.images)) {
+        if (img.loading === 'lazy') img.loading = 'eager';
+      }
     }, VERIFY_STABILIZE_CSS);
 
     await page.waitForLoadState('networkidle', { timeout: offline ? 800 : 8000 }).catch(() => {});
     await page.evaluate(() => (document.fonts ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]) : true)).catch(() => {});
+    const hasImages = await page.evaluate(() => document.images.length > 0).catch(() => false);
+    if (hasImages) {
+      await waitForImagesToSettle(page, offline ? 1000 : 4000);
+    }
     if (javaScriptEnabled) {
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
       await new Promise(r => setTimeout(r, 80));
@@ -931,7 +1049,11 @@ async function captureDocumentStylesAtWidths(browser, htmlOrPath, widths, opts =
     Object.defineProperty(byWidth, '__uaDefaultFont', { value: uaDefaultFont, enumerable: false });
     for (const w of widths) {
       await page.setViewportSize({ width: w, height: 900 });
-      await page.evaluate(() => { void document.documentElement.offsetHeight; }).catch(() => {});
+      if (hasImages) {
+        await waitForImagesToSettle(page, offline ? 1000 : 3000);
+      } else {
+        await page.evaluate(() => { void document.documentElement.offsetHeight; }).catch(() => {});
+      }
       const snap = await page.evaluate(({ props, skipTags, compiledMode }) => {
         const skip = new Set(skipTags);
         const out = [];
@@ -1013,7 +1135,7 @@ function alignVerifyElements(srcList, cmpList) {
           isCompilerBareSpanWrapper(cEl) &&
           j + 1 < cmpList.length &&
           cmpList[j + 1].tag === 'span' &&
-          ((sEl.cls || sEl.id) || (cEl.txt !== sEl.txt && cmpList[j + 1].txt === sEl.txt))
+          ((sEl.cls || sEl.id) || (cEl.kids > sEl.kids) || (cEl.txt !== sEl.txt && cmpList[j + 1].txt === sEl.txt))
         ) {
           j++;
           continue;
@@ -1092,18 +1214,21 @@ async function verifyPairWithBrowser(browser, sourceHtmlOrPath, compiledHtmlOrPa
   const maxOffenders = opts.maxOffenders || 25;
   const sourceJsEnabled = opts.sourceJavaScriptEnabled !== false;
 
+  const sharedFailedUrls = new Set();
   const srcByWidth = await captureDocumentStylesAtWidths(browser, sourceHtmlOrPath, widths, {
     javaScriptEnabled: sourceJsEnabled,
     offline,
     isCompiled: false,
-    isFilePath
+    isFilePath,
+    sharedFailedUrls
   });
   const cmpByWidth = await captureDocumentStylesAtWidths(browser, compiledHtmlOrPath, widths, {
     javaScriptEnabled: false,
     offline,
     isCompiled: true,
     isFilePath,
-    hostResetOverrideCss
+    hostResetOverrideCss,
+    sharedFailedUrls
   });
 
   let totalElPropsChecked = 0;
@@ -1423,6 +1548,7 @@ async function runCli() {
             const detail = blockingFails.map((f) => `${f.kind} ${f.url} (${f.reason})`).join('; ');
             throw new Error(`Failed to load ${blockingFails.length} required resource(s): ${detail}`);
           }
+          const blockedOfflineCount = (res.report.blockedOfflineResources || []).length;
           batchSummary.push({
             fixture: item.fixture,
             caseName,
@@ -1434,9 +1560,11 @@ async function runCli() {
             leftoverBytes: res.report.output.leftoverBytes,
             revealFixups: res.report.scripts.revealFixups,
             failedResources: (res.report.failedResources || []).length,
+            blockedOfflineResources: blockedOfflineCount,
             warnings: res.report.warnings.length
           });
-          console.log(`[${batchSummary.length}/${fixtures.length}] OK   ${caseName} (${elapsedMs}ms, ${res.report.input.elements} els, ${res.report.output.classes} cls, ${res.report.output.cssBytes}B css, ${res.report.output.leftoverBytes}B leftover)`);
+          const offlineSuffix = blockedOfflineCount > 0 ? `, ${blockedOfflineCount} blocked (offline)` : '';
+          console.log(`[${batchSummary.length}/${fixtures.length}] OK   ${caseName} (${elapsedMs}ms, ${res.report.input.elements} els, ${res.report.output.classes} cls, ${res.report.output.cssBytes}B css, ${res.report.output.leftoverBytes}B leftover${offlineSuffix})`);
         } catch (err) {
           const elapsedMs = Date.now() - t0;
           batchSummary.push({
@@ -1469,7 +1597,9 @@ async function runCli() {
         process.exitCode = 1;
         return;
       }
-      console.log(`Compiled ${opts.input} -> ${opts.outDir} (${res.report.output.classes} classes, ${res.report.output.cssBytes}B css, ${res.report.output.leftoverBytes}B leftover, ${res.report.timings.totalMs}ms)`);
+      const blockedOfflineCount = (res.report.blockedOfflineResources || []).length;
+      const offlineSuffix = blockedOfflineCount > 0 ? `, ${blockedOfflineCount} blocked (offline)` : '';
+      console.log(`Compiled ${opts.input} -> ${opts.outDir} (${res.report.output.classes} classes, ${res.report.output.cssBytes}B css, ${res.report.output.leftoverBytes}B leftover, ${res.report.timings.totalMs}ms${offlineSuffix})`);
     }
   } finally {
     await browser.close();

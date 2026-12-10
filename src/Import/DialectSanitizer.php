@@ -99,12 +99,32 @@ final class DialectSanitizer
     private const UNSAFE_CSS_IDENTS = [
         'expression' => 1,
         'url' => 1,
-        'src' => 1,
         'behavior' => 2,
         '-moz-binding' => 2,
         'javascript' => 3,
         'vbscript' => 3,
     ];
+
+    /** @var array<string, true> CSS functions whose bare string / var() arguments are image URLs. */
+    private const URL_IMAGE_FUNCTIONS = [
+        'image-set' => true,
+        '-webkit-image-set' => true,
+        'image' => true,
+        'cross-fade' => true,
+        'element' => true,
+    ];
+
+    /** @var array<string, true> Nested group at-rules that inherit enclosing style rule selector context in CSS Nesting. */
+    private const NESTING_INHERITING_AT_RULES = [
+        'media' => true,
+        'supports' => true,
+        'container' => true,
+        'layer' => true,
+        'starting-style' => true,
+    ];
+
+    private const MAX_EXPANDED_SELECTOR_TOKENS = 4096;
+    private const MAX_SELECTOR_RECURSION_DEPTH = 16;
 
     /** @var array<string, true> */
     private const SVG_DATA_BANNED_ELEMENTS = [
@@ -158,6 +178,10 @@ final class DialectSanitizer
     private ?string $runRequiredPrefix = self::DEFAULT_REQUIRED_PREFIX;
     /** @var array<string, true> */
     private array $prefixOffenders = [];
+    /** @var array<string, true> */
+    private array $runCustomPropFailed = [];
+    /** @var array<string, true> */
+    private array $runCustomPropExternal = [];
 
     /**
      * @param array<int, int>|null $allowedBreakpointMaxWidths
@@ -184,6 +208,8 @@ final class DialectSanitizer
     {
         $this->findings = [];
         $this->prefixOffenders = [];
+        $this->runCustomPropFailed = [];
+        $this->runCustomPropExternal = [];
         $this->runBreakpoints = isset($options['allowedBreakpoints']) && is_array($options['allowedBreakpoints'])
             ? $this->normalizeBreakpoints($options['allowedBreakpoints'])
             : $this->allowedBreakpoints;
@@ -207,6 +233,8 @@ final class DialectSanitizer
                 $this->collectHtmlClassPrefixOffenders($sanitizedHtml, $this->runRequiredPrefix);
             }
 
+            $this->indexCustomPropertiesInPayload($payload->css, $payload->leftoverCss);
+
             [$dialectRules, $movedImports, $movedOther] = $this->sanitizeCssInput($payload->css, true);
             [, $leftoverImports, $leftoverOther] = $this->sanitizeCssInput($payload->leftoverCss, false);
 
@@ -223,6 +251,8 @@ final class DialectSanitizer
         } finally {
             $this->findings = [];
             $this->prefixOffenders = [];
+            $this->runCustomPropFailed = [];
+            $this->runCustomPropExternal = [];
             $this->runRuleCount = 0;
             $this->runRequiredPrefix = self::DEFAULT_REQUIRED_PREFIX;
         }
@@ -698,18 +728,21 @@ final class DialectSanitizer
 
     private function normalizeProtocolRelativeUrl(string $rawUrl): string
     {
-        $decoded = $this->decodeHtmlEntitiesDeep($rawUrl);
-        $trimmed = trim($decoded);
+        $trimmed = trim($rawUrl);
         if (str_starts_with($trimmed, '//')) {
             return 'https:' . $trimmed;
         }
         return $rawUrl;
     }
 
-    private function isAllowedUrl(string $rawUrl, bool $allowHttp, bool $allowSafeSvgDataUrl = false): bool
-    {
+    private function isAllowedUrl(
+        string $rawUrl,
+        bool $allowHttp,
+        bool $allowSafeSvgDataUrl = false,
+        bool $decodeHtmlEntities = true
+    ): bool {
         $normalized = $this->normalizeProtocolRelativeUrl($rawUrl);
-        $decoded = $this->decodeHtmlEntitiesDeep($normalized);
+        $decoded = $decodeHtmlEntities ? $this->decodeHtmlEntitiesDeep($normalized) : $normalized;
         $trimmed = trim($decoded);
         if ($trimmed === '' || preg_match('/[\x00-\x1F\x7F]/', $trimmed) === 1) {
             return false;
@@ -792,8 +825,8 @@ final class DialectSanitizer
 
     private function isAllowedImportUrl(string $rawUrl): bool
     {
-        $normalized = trim($this->decodeHtmlEntitiesDeep($this->normalizeProtocolRelativeUrl($rawUrl)));
-        if (!$this->isStrictHttpsUrl($normalized)) {
+        $normalized = trim($this->normalizeProtocolRelativeUrl($rawUrl));
+        if (!$this->isStrictHttpsUrl($normalized, false)) {
             return false;
         }
         $parts = parse_url($normalized);
@@ -807,11 +840,11 @@ final class DialectSanitizer
         if ($host === '') {
             return false;
         }
-        $path = (string) ($parts['path'] ?? '');
-        if (str_contains($path, '\\') || preg_match('#(?:^|/)\\.\\.(?:/|$)#', $path) === 1) {
+        $normalizedPath = $this->normalizeAndValidateImportPath((string) ($parts['path'] ?? ''));
+        if ($normalizedPath === null) {
             return false;
         }
-        $lowerPath = strtolower($path);
+        $lowerPath = strtolower($normalizedPath);
 
         foreach ($this->getAllowedImportHosts() as $allowed) {
             $slashPos = strpos($allowed, '/');
@@ -828,6 +861,41 @@ final class DialectSanitizer
             }
         }
         return false;
+    }
+
+    /**
+     * Validate and normalise an `@import` URL path before matching against the host/path allowlist.
+     * Rejects literal and percent-encoded backslashes, encoded slashes, control bytes, and `.`/`..`
+     * dot segments (including multi-encoded forms such as `%2e%2e` or `%252e%252e`).
+     */
+    private function normalizeAndValidateImportPath(string $rawPath): ?string
+    {
+        $current = $rawPath;
+        for ($round = 0; $round < 3; $round++) {
+            if (
+                str_contains($current, '\\')
+                || preg_match('/[\x00-\x1F\x7F]/', $current) === 1
+                || preg_match('/%(?:2f|5c|00)/i', $current) === 1
+                || preg_match('#(?:^|/)\.\.?(?:/|$)#', $current) === 1
+            ) {
+                return null;
+            }
+            $decoded = rawurldecode($current);
+            if ($decoded === $current) {
+                break;
+            }
+            $current = $decoded;
+        }
+        if (
+            str_contains($current, '\\')
+            || preg_match('/[\x00-\x1F\x7F]/', $current) === 1
+            || preg_match('#(?:^|/)\.\.?(?:/|$)#', $current) === 1
+        ) {
+            return null;
+        }
+
+        $collapsed = preg_replace('#/+#', '/', $current);
+        return is_string($collapsed) ? $collapsed : null;
     }
 
     private function isAllowedDataUrl(string $lowerCompact): bool
@@ -1058,6 +1126,9 @@ final class DialectSanitizer
                 }
             } elseif ($type === CssTokenizer::T_FUNCTION) {
                 $fn = strtolower($tok['value']);
+                if ($fn === 'var' && $this->isInsideUrlImageFunction($fnStack)) {
+                    return false;
+                }
                 $fnStack[] = $fn;
                 if ($fn === 'expression') {
                     return false;
@@ -1073,8 +1144,7 @@ final class DialectSanitizer
             } elseif ($type === CssTokenizer::T_RPAREN) {
                 array_pop($fnStack);
             } elseif ($type === CssTokenizer::T_STRING) {
-                $currentFn = $fnStack !== [] ? $fnStack[count($fnStack) - 1] : '';
-                if ($currentFn === 'image-set' || $currentFn === '-webkit-image-set' || $currentFn === 'image') {
+                if ($this->isInsideUrlImageFunction($fnStack)) {
                     if (!$this->isSvgFragmentReference($tok['value'])) {
                         return false;
                     }
@@ -1082,7 +1152,7 @@ final class DialectSanitizer
             } elseif ($type === CssTokenizer::T_IDENT) {
                 $lower = strtolower($tok['value']);
                 $next = $this->nextNonWsToken($tokens, $i + 1);
-                if (($lower === 'expression' || $lower === 'url' || $lower === 'src') && ($next['type'] ?? null) === CssTokenizer::T_LPAREN) {
+                if (($lower === 'expression' || $lower === 'url') && ($next['type'] ?? null) === CssTokenizer::T_LPAREN) {
                     return false;
                 }
                 if (($lower === 'behavior' || $lower === '-moz-binding') && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
@@ -1097,9 +1167,9 @@ final class DialectSanitizer
         return true;
     }
 
-    private function isStrictHttpsUrl(string $rawUrl): bool
+    private function isStrictHttpsUrl(string $rawUrl, bool $decodeHtmlEntities = true): bool
     {
-        $trimmed = trim($this->decodeHtmlEntitiesDeep($rawUrl));
+        $trimmed = trim($decodeHtmlEntities ? $this->decodeHtmlEntitiesDeep($rawUrl) : $rawUrl);
         return $trimmed !== '' && preg_match('/[\x00-\x20\x7F]/', $trimmed) !== 1 && $this->hasSchemeWithHost($trimmed, 'https');
     }
 
@@ -1109,9 +1179,9 @@ final class DialectSanitizer
         return $decoded !== '' && preg_match('/[\x00-\x20\x7F]/', $decoded) !== 1 && preg_match('/^#[^\s#]+$/', $decoded) === 1;
     }
 
-    private function isExternalOriginUrl(string $rawUrl): bool
+    private function isExternalOriginUrl(string $rawUrl, bool $decodeHtmlEntities = true): bool
     {
-        $lower = strtolower(trim($this->decodeHtmlEntitiesDeep($rawUrl)));
+        $lower = strtolower(trim($decodeHtmlEntities ? $this->decodeHtmlEntitiesDeep($rawUrl) : $rawUrl));
         return str_starts_with($lower, 'https://') || str_starts_with($lower, 'http://') || str_starts_with($lower, '//');
     }
 
@@ -1168,12 +1238,327 @@ final class DialectSanitizer
                 return null;
             }
         }
-        $normalized = '';
-        $unusedExt = null;
-        if ($this->tokensContainUnsafeCss($tokens, true, false, $unusedExt, 0, $normalized)) {
+
+        $out = '';
+        $declTokens = [];
+        $paren = 0;
+        $bracket = 0;
+        $brace = 0;
+
+        $flushDecl = function (array $seg) use (&$out): bool {
+            if ($seg === []) {
+                return true;
+            }
+            $firstIdx = 0;
+            $segCount = count($seg);
+            while ($firstIdx < $segCount && $seg[$firstIdx]['type'] === CssTokenizer::T_WS) {
+                $firstIdx++;
+            }
+            $isCustomProp = false;
+            $valStart = 0;
+            if ($firstIdx < $segCount && $seg[$firstIdx]['type'] === CssTokenizer::T_IDENT && str_starts_with($seg[$firstIdx]['value'], '--')) {
+                $nextIdx = $firstIdx + 1;
+                while ($nextIdx < $segCount && $seg[$nextIdx]['type'] === CssTokenizer::T_WS) {
+                    $nextIdx++;
+                }
+                if ($nextIdx < $segCount && $seg[$nextIdx]['type'] === CssTokenizer::T_COLON) {
+                    $isCustomProp = true;
+                    $valStart = $nextIdx + 1;
+                }
+            }
+
+            $normalized = '';
+            $unusedExt = null;
+            if ($isCustomProp) {
+                if ($this->tokensContainUnsafeCss($seg, true, false, $unusedExt, $valStart, $normalized, true)) {
+                    return false;
+                }
+                $out .= $this->joinTokenSliceField($seg, 0, $valStart, 'raw') . $normalized;
+                return true;
+            }
+            if ($this->tokensContainUnsafeCss($seg, true, false, $unusedExt, 0, $normalized)) {
+                return false;
+            }
+            $out .= $normalized;
+            return true;
+        };
+
+        foreach ($tokens as $tok) {
+            $type = $tok['type'];
+            if ($paren === 0 && $bracket === 0 && $brace === 0 && $type === CssTokenizer::T_SEMI) {
+                if (!$flushDecl($declTokens)) {
+                    return null;
+                }
+                $declTokens = [];
+                $out .= $tok['raw'];
+                continue;
+            }
+            if ($type === CssTokenizer::T_LBRACE) {
+                $brace++;
+            } elseif ($type === CssTokenizer::T_RBRACE && $brace > 0) {
+                $brace--;
+            } else {
+                $this->trackDelimiters($type, $paren, $bracket);
+            }
+            $declTokens[] = $tok;
+        }
+        if (!$flushDecl($declTokens)) {
             return null;
         }
-        return $normalized;
+        return $out;
+    }
+
+    /**
+     * Pre-scan all CSS custom property definitions (`--*`) and `@property` `initial-value`
+     * descriptors across both dialect and leftover CSS so `var(--name)` inside `image-set()`,
+     * `-webkit-image-set()`, `image()`, `cross-fade()`, and `element()` can be validated
+     * regardless of declaration order across blocks or stylesheets.
+     */
+    private function indexCustomPropertiesInPayload(string $css, string $leftoverCss): void
+    {
+        // Fast bailout: pre-scan is only needed when the payload can both define a custom property
+        // (`--` or escaped ident) and invoke `var(` (or escaped function name) inside an image function.
+        $hasVarCandidate = stripos($css, 'var(') !== false
+            || stripos($leftoverCss, 'var(') !== false
+            || str_contains($css, '\\')
+            || str_contains($leftoverCss, '\\');
+        if (!$hasVarCandidate) {
+            return;
+        }
+        $hasCustomPropCandidate = str_contains($css, '--')
+            || str_contains($leftoverCss, '--')
+            || str_contains($css, '\\')
+            || str_contains($leftoverCss, '\\');
+        if (!$hasCustomPropCandidate) {
+            return;
+        }
+
+        /** @var array<string, array<string, true>> $deps */
+        $deps = [];
+
+        foreach ([$css, $leftoverCss] as $rawCss) {
+            if ($rawCss === '' || stripos($rawCss, '<![CDATA[') !== false || str_contains($rawCss, ']]>')) {
+                continue;
+            }
+            if (!str_contains($rawCss, '--') && !str_contains($rawCss, '\\')) {
+                continue;
+            }
+            $cleanCss = str_contains($rawCss, "\0") ? str_replace("\0", '', $rawCss) : $rawCss;
+            if (trim($cleanCss) === '') {
+                continue;
+            }
+
+            $tokenizer = new CssTokenizer($cleanCss);
+            /** @var list<string|null> $propertyBlockStack null for non-@property blocks, prop name for @property */
+            $propertyBlockStack = [];
+            $paren = 0;
+            $bracket = 0;
+            $atStatementStart = true;
+
+            while (($tok = $tokenizer->next()) !== null) {
+                $type = $tok['type'];
+
+                if ($type === CssTokenizer::T_WS) {
+                    continue;
+                }
+
+                if ($paren === 0 && $bracket === 0) {
+                    if ($type === CssTokenizer::T_AT && $tok['value'] === 'property') {
+                        $regPropName = '';
+                        while (($pTok = $tokenizer->next()) !== null) {
+                            $pt = $pTok['type'];
+                            if ($pt === CssTokenizer::T_LBRACE) {
+                                $propertyBlockStack[] = $regPropName !== '' ? $regPropName : null;
+                                $atStatementStart = true;
+                                break;
+                            }
+                            if ($pt === CssTokenizer::T_SEMI) {
+                                $atStatementStart = true;
+                                break;
+                            }
+                            if ($regPropName === '' && ($pt === CssTokenizer::T_IDENT || $pt === CssTokenizer::T_STRING)) {
+                                $regPropName = $pTok['value'];
+                            }
+                        }
+                        continue;
+                    }
+
+                    if ($type === CssTokenizer::T_LBRACE) {
+                        $propertyBlockStack[] = null;
+                        $atStatementStart = true;
+                        continue;
+                    }
+                    if ($type === CssTokenizer::T_RBRACE) {
+                        array_pop($propertyBlockStack);
+                        $atStatementStart = true;
+                        continue;
+                    }
+                    if ($type === CssTokenizer::T_SEMI) {
+                        $atStatementStart = true;
+                        continue;
+                    }
+
+                    if ($atStatementStart && $type === CssTokenizer::T_IDENT) {
+                        $identVal = $tok['value'];
+                        $currentRegProp = $propertyBlockStack !== [] ? $propertyBlockStack[count($propertyBlockStack) - 1] : null;
+                        $isCustomDecl = str_starts_with($identVal, '--');
+                        $isPropertyInitial = $currentRegProp !== null && strtolower($identVal) === 'initial-value';
+
+                        if ($isCustomDecl || $isPropertyInitial) {
+                            while (($ws = $tokenizer->peek()) !== null && $ws['type'] === CssTokenizer::T_WS) {
+                                $tokenizer->next();
+                            }
+                            $nextTok = $tokenizer->peek();
+                            if ($nextTok !== null && $nextTok['type'] === CssTokenizer::T_COLON) {
+                                $tokenizer->next();
+                                $valTokens = [];
+                                $vBrace = 0;
+                                $vParen = 0;
+                                $vBracket = 0;
+                                while (($vTok = $tokenizer->peek()) !== null) {
+                                    $vt = $vTok['type'];
+                                    if ($vBrace === 0 && $vParen === 0 && $vBracket === 0) {
+                                        if ($vt === CssTokenizer::T_SEMI) {
+                                            $tokenizer->next();
+                                            break;
+                                        }
+                                        if ($vt === CssTokenizer::T_RBRACE) {
+                                            break;
+                                        }
+                                    }
+                                    $tokenizer->next();
+                                    if ($vt === CssTokenizer::T_LBRACE) {
+                                        $vBrace++;
+                                    } elseif ($vt === CssTokenizer::T_RBRACE && $vBrace > 0) {
+                                        $vBrace--;
+                                    } else {
+                                        $this->trackDelimiters($vt, $vParen, $vBracket);
+                                    }
+                                    $valTokens[] = $vTok;
+                                }
+
+                                $targetPropName = $isCustomDecl ? $identVal : (string) $currentRegProp;
+                                $propHasExt = false;
+                                $unusedRaw = null;
+                                if ($this->tokensContainUnsafeCss($valTokens, true, false, $propHasExt, 0, $unusedRaw, true, false)) {
+                                    $this->runCustomPropFailed[$targetPropName] = true;
+                                }
+                                if ($propHasExt) {
+                                    $this->runCustomPropExternal[$targetPropName] = true;
+                                }
+                                foreach ($this->extractVarReferences($valTokens) as $depName) {
+                                    $deps[$targetPropName][$depName] = true;
+                                }
+
+                                $atStatementStart = true;
+                                continue;
+                            }
+                        }
+                    }
+
+                    $atStatementStart = false;
+                }
+
+                $this->trackDelimiters($type, $paren, $bracket);
+            }
+        }
+
+        // Propagate failure and external-URL flags transitively across `var(--other)` chains.
+        $changed = true;
+        while ($changed) {
+            $changed = false;
+            foreach ($deps as $propName => $depMap) {
+                foreach ($depMap as $depName => $_) {
+                    if (isset($this->runCustomPropFailed[$depName]) && !isset($this->runCustomPropFailed[$propName])) {
+                        $this->runCustomPropFailed[$propName] = true;
+                        $changed = true;
+                    }
+                    if (isset($this->runCustomPropExternal[$depName]) && !isset($this->runCustomPropExternal[$propName])) {
+                        $this->runCustomPropExternal[$propName] = true;
+                        $changed = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @return list<string>
+     */
+    private function extractVarReferences(array $tokens): array
+    {
+        $refs = [];
+        for ($i = 0, $count = count($tokens); $i < $count; $i++) {
+            if ($tokens[$i]['type'] === CssTokenizer::T_FUNCTION && strtolower($tokens[$i]['value']) === 'var') {
+                $name = $this->extractVarFunctionPropName($tokens, $i);
+                if ($name !== null) {
+                    $refs[] = $name;
+                }
+            }
+        }
+        return $refs;
+    }
+
+    /**
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     */
+    private function extractVarFunctionPropName(array $tokens, int $funcIdx): ?string
+    {
+        $next = $this->nextNonWsToken($tokens, $funcIdx + 1);
+        if ($next === null || $next['type'] !== CssTokenizer::T_IDENT || !str_starts_with($next['value'], '--')) {
+            return null;
+        }
+        return $next['value'];
+    }
+
+    /**
+     * @param list<string> $fnStack
+     */
+    private function isInsideUrlImageFunction(array $fnStack): bool
+    {
+        if ($fnStack === []) {
+            return false;
+        }
+        $top = $fnStack[count($fnStack) - 1];
+        if ($top === 'type') {
+            return false;
+        }
+        foreach ($fnStack as $fn) {
+            if (isset(self::URL_IMAGE_FUNCTIONS[$fn])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function stringLooksLikeUrlWithSchemeOrProtoRel(string $raw): bool
+    {
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            return false;
+        }
+        if (
+            str_starts_with($trimmed, '//')
+            || str_starts_with($trimmed, '/\\')
+            || str_starts_with($trimmed, '\\\\')
+            || str_starts_with($trimmed, '\\/')
+        ) {
+            return true;
+        }
+        $compact = preg_replace('/[\x00-\x20\x7F]+/', '', $raw);
+        if (!is_string($compact) || $compact === '') {
+            return false;
+        }
+        if (
+            str_starts_with($compact, '//')
+            || str_starts_with($compact, '/\\')
+            || str_starts_with($compact, '\\\\')
+            || str_starts_with($compact, '\\/')
+        ) {
+            return true;
+        }
+        return preg_match('/^[a-z][a-z0-9+.-]*:/i', $compact) === 1;
     }
 
     /**
@@ -1206,16 +1591,17 @@ final class DialectSanitizer
                 $this->recordFinding('stripped_malformed_css', '}');
                 continue;
             }
-            $this->parseStatement($tokenizer, $isDialect, 0, $dialectOut, $importsOut, $leftoverOut, false);
+            $this->parseStatement($tokenizer, $isDialect, 0, $dialectOut, $importsOut, $leftoverOut, null);
         }
 
         return [$dialectOut, $importsOut, $leftoverOut];
     }
 
     /**
-     * @param list<string> $dialectOut
-     * @param list<string> $importsOut
-     * @param list<string> $leftoverOut
+     * @param list<string>                                                 $dialectOut
+     * @param list<string>                                                 $importsOut
+     * @param list<string>                                                 $leftoverOut
+     * @param list<array{type: string, raw: string, value: string}>|null   $parentSelectorTokens
      */
     private function parseStatement(
         CssTokenizer $tokenizer,
@@ -1224,7 +1610,7 @@ final class DialectSanitizer
         array &$dialectOut,
         array &$importsOut,
         array &$leftoverOut,
-        bool $insideScopedRule = false
+        ?array $parentSelectorTokens = null
     ): void {
         $this->incrementRuleCount();
         $first = $tokenizer->peek();
@@ -1232,7 +1618,7 @@ final class DialectSanitizer
             return;
         }
         if ($first['type'] === CssTokenizer::T_AT) {
-            $this->parseAtRule($tokenizer, $isDialect, $depth, $dialectOut, $importsOut, $leftoverOut, $insideScopedRule);
+            $this->parseAtRule($tokenizer, $isDialect, $depth, $dialectOut, $importsOut, $leftoverOut, $parentSelectorTokens);
             return;
         }
 
@@ -1251,10 +1637,11 @@ final class DialectSanitizer
         $tokenizer->next();
         $selectorText = trim($this->joinTokenField($selectorTokens, 'raw'));
         $selectorUnsafe = $selectorText === '' || $this->isUnsafeSelectorTokens($selectorTokens);
+        $resolvedParent = null;
         if (!$selectorUnsafe && $this->runRequiredPrefix !== null) {
-            $this->validateSelectorListPrefix($selectorTokens, $this->runRequiredPrefix, $insideScopedRule);
+            $resolvedParent = $this->validateSelectorListPrefix($selectorTokens, $this->runRequiredPrefix, $parentSelectorTokens);
         }
-        [$items, $hasNested, $hadDecls, $keptDecls, $hasExtUrl] = $this->parseRuleBody($tokenizer, $depth, true);
+        [$items, $hasNested, $hadDecls, $keptDecls, $hasExtUrl] = $this->parseRuleBody($tokenizer, $depth, $resolvedParent);
 
         if ($selectorUnsafe) {
             if ($selectorText !== '') {
@@ -1284,9 +1671,10 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<string> $dialectOut
-     * @param list<string> $importsOut
-     * @param list<string> $leftoverOut
+     * @param list<string>                                                 $dialectOut
+     * @param list<string>                                                 $importsOut
+     * @param list<string>                                                 $leftoverOut
+     * @param list<array{type: string, raw: string, value: string}>|null   $parentSelectorTokens
      */
     private function parseAtRule(
         CssTokenizer $tokenizer,
@@ -1295,7 +1683,7 @@ final class DialectSanitizer
         array &$dialectOut,
         array &$importsOut,
         array &$leftoverOut,
-        bool $insideScopedRule = false
+        ?array $parentSelectorTokens = null
     ): void {
         $atToken = $tokenizer->next();
         if ($atToken === null) {
@@ -1320,7 +1708,7 @@ final class DialectSanitizer
                     return;
                 }
                 $normalizedUrl = $this->normalizeProtocolRelativeUrl($url);
-                if (!$this->isAllowedUrl($normalizedUrl, false)) {
+                if (!$this->isAllowedUrl($normalizedUrl, false, false, false)) {
                     $this->recordFinding('stripped_unsafe_css', $label);
                     return;
                 }
@@ -1378,7 +1766,7 @@ final class DialectSanitizer
         }
 
         if (isset(self::DECLARATION_AT_RULES[$atName])) {
-            [$items, , , $keptDecls] = $this->parseRuleBody($tokenizer, $depth + 1, false);
+            [$items, , , $keptDecls] = $this->parseRuleBody($tokenizer, $depth + 1, null, $atName === 'property');
             if ($headerUnsafe) {
                 $this->recordFinding('stripped_unsafe_css', $label);
                 return;
@@ -1414,7 +1802,9 @@ final class DialectSanitizer
         }
 
         $matchedBp = ($isDialect && $depth === 0 && $atName === 'media' && !$headerUnsafe) ? $this->matchAllowedMediaBreakpoint($preludeText) : null;
-        $childInsideScoped = $insideScopedRule && in_array($atName, ['media', 'supports', 'container'], true);
+        $childParentTokens = ($parentSelectorTokens !== null && isset(self::NESTING_INHERITING_AT_RULES[$atName]))
+            ? $parentSelectorTokens
+            : null;
         $innerDialect = [];
         $innerImports = [];
         $innerLeftover = [];
@@ -1427,7 +1817,7 @@ final class DialectSanitizer
             if ($this->consumeTrivia($tokenizer)) {
                 continue;
             }
-            $this->parseStatement($tokenizer, $matchedBp !== null, $depth + 1, $innerDialect, $innerImports, $innerLeftover, $childInsideScoped);
+            $this->parseStatement($tokenizer, $matchedBp !== null, $depth + 1, $innerDialect, $innerImports, $innerLeftover, $childParentTokens);
         }
 
         if ($headerUnsafe) {
@@ -1453,10 +1843,15 @@ final class DialectSanitizer
     }
 
     /**
+     * @param list<array{type: string, raw: string, value: string}>|null $parentSelectorTokens
      * @return array{0: list<string>, 1: bool, 2: bool, 3: int, 4: bool}
      */
-    private function parseRuleBody(CssTokenizer $tokenizer, int $depth, bool $insideScopedRule = false): array
-    {
+    private function parseRuleBody(
+        CssTokenizer $tokenizer,
+        int $depth,
+        ?array $parentSelectorTokens = null,
+        bool $isPropertyAtRule = false
+    ): array {
         $items = [];
         $hasNested = false;
         $hadDecls = false;
@@ -1481,7 +1876,7 @@ final class DialectSanitizer
                 $uD = [];
                 $uI = [];
                 $nestedOut = [];
-                $this->parseStatement($tokenizer, false, $depth, $uD, $uI, $nestedOut, $insideScopedRule);
+                $this->parseStatement($tokenizer, false, $depth, $uD, $uI, $nestedOut, $parentSelectorTokens);
                 array_push($items, ...$nestedOut);
                 continue;
             }
@@ -1501,7 +1896,7 @@ final class DialectSanitizer
                     $propName = trim($propToken['raw']);
                     $propHasExtUrl = false;
                     $valRawBuf = '';
-                    if ($this->tokensContainUnsafeCss($valTokens, true, false, $propHasExtUrl, 0, $valRawBuf)) {
+                    if ($this->tokensContainUnsafeCss($valTokens, true, false, $propHasExtUrl, 0, $valRawBuf, true)) {
                         $valText = trim($this->joinTokenField($valTokens, 'raw'));
                         $this->recordFinding('stripped_unsafe_css', $propName . ': ' . $valText);
                         continue;
@@ -1527,10 +1922,11 @@ final class DialectSanitizer
 
                 $nestedSel = trim($this->joinTokenField($allTokens, 'raw'));
                 $nestedUnsafe = $nestedSel === '' || $this->isUnsafeSelectorTokens($allTokens);
+                $childParentTokens = null;
                 if (!$nestedUnsafe && $this->runRequiredPrefix !== null) {
-                    $this->validateSelectorListPrefix($allTokens, $this->runRequiredPrefix, $insideScopedRule);
+                    $childParentTokens = $this->validateSelectorListPrefix($allTokens, $this->runRequiredPrefix, $parentSelectorTokens);
                 }
-                [$nItems, $nNested, $nHad, $nKept, $nExt] = $this->parseRuleBody($tokenizer, $depth + 1, $insideScopedRule);
+                [$nItems, $nNested, $nHad, $nKept, $nExt] = $this->parseRuleBody($tokenizer, $depth + 1, $childParentTokens);
 
                 if ($nestedUnsafe) {
                     if ($nestedSel !== '') {
@@ -1548,7 +1944,7 @@ final class DialectSanitizer
             if ($delim === CssTokenizer::T_SEMI) {
                 $tokenizer->next();
             }
-            $decl = $this->scrubDeclarationTokens($allTokens, $hadDecls, $hasExtUrl);
+            $decl = $this->scrubDeclarationTokens($allTokens, $hadDecls, $hasExtUrl, $isPropertyAtRule);
             if ($decl !== null) {
                 $items[] = $decl;
                 $keptDecls++;
@@ -1586,7 +1982,7 @@ final class DialectSanitizer
             }
             $tokenizer->next();
             $stepSelector = trim($this->joinTokenField($stepTokens, 'raw'));
-            [$items, $hasNested, $hadDecls, $keptDecls] = $this->parseRuleBody($tokenizer, $depth, true);
+            [$items, $hasNested, $hadDecls, $keptDecls] = $this->parseRuleBody($tokenizer, $depth, null);
 
             if ($hasNested || !$this->isValidKeyframeSelector($stepSelector)) {
                 $this->recordFinding('stripped_malformed_css', $stepSelector);
@@ -1711,8 +2107,12 @@ final class DialectSanitizer
     /**
      * @param list<array{type: string, raw: string, value: string}> $tokens
      */
-    private function scrubDeclarationTokens(array $tokens, bool &$hadDecls, bool &$hasExtUrl): ?string
-    {
+    private function scrubDeclarationTokens(
+        array $tokens,
+        bool &$hadDecls,
+        bool &$hasExtUrl,
+        bool $isPropertyAtRule = false
+    ): ?string {
         $colonIdx = null;
         $count = count($tokens);
         // Fast path: standard `prop: value` declaration (99%+ of CSS declarations).
@@ -1764,6 +2164,8 @@ final class DialectSanitizer
         $hadDecls = true;
         $valStart = $colonIdx + 1;
         $allowSafeSvgDataUrl = isset(self::SVG_DATA_URL_IMAGE_PROPERTIES[$propDecoded]);
+        $isCustomPropValue = str_starts_with($propDecoded, '--')
+            || ($isPropertyAtRule && $propDecoded === 'initial-value');
         $valHasExtUrl = false;
         $valRawBuf = '';
 
@@ -1771,7 +2173,7 @@ final class DialectSanitizer
             $propDecoded === 'behavior'
             || $propDecoded === '-moz-binding'
             || $propUnsafe
-            || $this->tokensContainUnsafeCss($tokens, true, $allowSafeSvgDataUrl, $valHasExtUrl, $valStart, $valRawBuf)
+            || $this->tokensContainUnsafeCss($tokens, true, $allowSafeSvgDataUrl, $valHasExtUrl, $valStart, $valRawBuf, $isCustomPropValue)
         ) {
             $valRaw = trim($this->joinTokenSliceField($tokens, $valStart, $count, 'raw'));
             $this->recordFinding('stripped_unsafe_css', $propRaw . ': ' . $valRaw);
@@ -1793,7 +2195,9 @@ final class DialectSanitizer
         bool $allowSafeSvgDataUrl = false,
         ?bool &$hasExternalUrl = null,
         int $startIdx = 0,
-        ?string &$rawOut = null
+        ?string &$rawOut = null,
+        bool $isCustomPropValue = false,
+        bool $checkVarRefs = true
     ): bool {
         $collectRaw = $rawOut !== null;
         $buf = '';
@@ -1829,10 +2233,10 @@ final class DialectSanitizer
             }
             if ($type === CssTokenizer::T_URL) {
                 $norm = $this->normalizeProtocolRelativeUrl($tok['value']);
-                if (str_contains($norm, '/*') || !$this->isAllowedUrl($norm, false, $allowSafeSvgDataUrl)) {
+                if (str_contains($norm, '/*') || !$this->isAllowedUrl($norm, false, $allowSafeSvgDataUrl, false)) {
                     return true;
                 }
-                if ($hasExternalUrl !== null && !$hasExternalUrl && $this->isExternalOriginUrl($norm)) {
+                if ($hasExternalUrl !== null && !$hasExternalUrl && $this->isExternalOriginUrl($norm, false)) {
                     $hasExternalUrl = true;
                 }
                 if ($collectRaw && $norm !== $tok['value']) {
@@ -1840,6 +2244,15 @@ final class DialectSanitizer
                 }
             } elseif ($type === CssTokenizer::T_FUNCTION) {
                 $fnName = strtolower($tok['value']);
+                if ($fnName === 'var' && $checkVarRefs && $this->isInsideUrlImageFunction($fnStack)) {
+                    $varName = $this->extractVarFunctionPropName($tokens, $i);
+                    if ($varName === null || isset($this->runCustomPropFailed[$varName])) {
+                        return true;
+                    }
+                    if ($hasExternalUrl !== null && !$hasExternalUrl && isset($this->runCustomPropExternal[$varName])) {
+                        $hasExternalUrl = true;
+                    }
+                }
                 $fnStack[] = $fnName;
                 if ($fnName === 'expression') {
                     return true;
@@ -1850,10 +2263,10 @@ final class DialectSanitizer
                         return true;
                     }
                     $norm = $this->normalizeProtocolRelativeUrl($url);
-                    if (str_contains($norm, '/*') || !$this->isAllowedUrl($norm, false, $allowSafeSvgDataUrl)) {
+                    if (str_contains($norm, '/*') || !$this->isAllowedUrl($norm, false, $allowSafeSvgDataUrl, false)) {
                         return true;
                     }
-                    if ($hasExternalUrl !== null && !$hasExternalUrl && $this->isExternalOriginUrl($norm)) {
+                    if ($hasExternalUrl !== null && !$hasExternalUrl && $this->isExternalOriginUrl($norm, false)) {
                         $hasExternalUrl = true;
                     }
                 }
@@ -1868,12 +2281,23 @@ final class DialectSanitizer
                     if ($collectRaw && $norm !== $tok['value']) {
                         $emittedRaw = $this->formatNormalizedCssStringToken($norm, $tok['raw']);
                     }
-                } elseif ($currentFn === 'image-set' || $currentFn === '-webkit-image-set' || $currentFn === 'image') {
+                } elseif ($this->isInsideUrlImageFunction($fnStack)) {
                     $norm = $this->normalizeProtocolRelativeUrl($tok['value']);
-                    if (str_contains($norm, '/*') || !$this->isAllowedUrl($norm, false, $allowSafeSvgDataUrl)) {
+                    if (str_contains($norm, '/*') || !$this->isAllowedUrl($norm, false, $allowSafeSvgDataUrl, false)) {
                         return true;
                     }
-                    if ($hasExternalUrl !== null && !$hasExternalUrl && $this->isExternalOriginUrl($norm)) {
+                    if ($hasExternalUrl !== null && !$hasExternalUrl && $this->isExternalOriginUrl($norm, false)) {
+                        $hasExternalUrl = true;
+                    }
+                    if ($collectRaw && $norm !== $tok['value']) {
+                        $emittedRaw = $this->formatNormalizedCssStringToken($norm, $tok['raw']);
+                    }
+                } elseif ($isCustomPropValue && $this->stringLooksLikeUrlWithSchemeOrProtoRel($tok['value'])) {
+                    $norm = $this->normalizeProtocolRelativeUrl($tok['value']);
+                    if (str_contains($norm, '/*') || !$this->isAllowedUrl($norm, false, false, false)) {
+                        return true;
+                    }
+                    if ($hasExternalUrl !== null && !$hasExternalUrl && $this->isExternalOriginUrl($norm, false)) {
                         $hasExternalUrl = true;
                     }
                     if ($collectRaw && $norm !== $tok['value']) {
@@ -2095,22 +2519,23 @@ final class DialectSanitizer
     }
 
     /**
-     * Validate that every class in a CSS selector list starts with `$prefix`, and
-     * that every complex selector is anchored inside a prefixed class (descendant/child
-     * of a prefixed class is allowed; sibling combinators `~`/`+` require a prefixed
-     * class on the subject compound; `:is()`/`:where()` grant scope only when every
-     * branch is scoped; `:not()`/`:has()` never grant scope).
+     * Validate that every class in a CSS selector list starts with `$prefix`, resolve CSS nesting
+     * (`&`, implicit descendant nesting, and leading-combinator relative selectors) into flat
+     * absolute selectors, and apply ONE recursive scoping predicate to every flat complex selector
+     * and selector-list branch. Fails closed on any construct the resolver cannot fully parse.
      *
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string}>      $tokens
+     * @param list<array{type: string, raw: string, value: string}>|null $parentSelectorTokens
+     * @return list<array{type: string, raw: string, value: string}>|null Flat resolved selector list for nested children, or null if invalid.
      */
-    private function validateSelectorListPrefix(array $tokens, string $prefix, bool $insideScopedRule): void
+    private function validateSelectorListPrefix(array $tokens, string $prefix, ?array $parentSelectorTokens): ?array
     {
         $count = count($tokens);
         if ($count === 0) {
-            return;
+            return null;
         }
 
-        // Fast path for single class selector `.ohc-...` (with optional surrounding whitespace).
+        // Fast path for top-level single class selector `.ohc-...` (with optional surrounding whitespace).
         $start = 0;
         $end = $count - 1;
         while ($start <= $end && $tokens[$start]['type'] === CssTokenizer::T_WS) {
@@ -2120,14 +2545,14 @@ final class DialectSanitizer
             $end--;
         }
         if (
-            !$insideScopedRule
+            $parentSelectorTokens === null
             && ($end - $start) === 1
             && $tokens[$start]['type'] === CssTokenizer::T_DELIM
             && $tokens[$start]['raw'] === '.'
             && $tokens[$end]['type'] === CssTokenizer::T_IDENT
             && str_starts_with($tokens[$end]['value'], $prefix)
         ) {
-            return;
+            return [$tokens[$start], $tokens[$end]];
         }
 
         // Check unbalanced delimiters across the whole selector list first.
@@ -2137,19 +2562,199 @@ final class DialectSanitizer
             if ($rawSel !== '') {
                 $this->prefixOffenders['CSS selector "' . $rawSel . '"'] = true;
             }
-            return;
+            return null;
         }
 
-        foreach ($this->splitTopLevelComma($tokens) as $partTokens) {
-            $rawPart = trim($this->joinTokenField($partTokens, 'raw'));
-            if ($rawPart === '') {
+        $rawBranches = $this->splitTopLevelComma($tokens);
+        $resolved = $this->resolveNestedSelectorList($rawBranches, $parentSelectorTokens);
+        if ($resolved === null) {
+            $hasBadClass = $this->collectUnprefixedClassesInTokens($tokens, $prefix);
+            if (!$hasBadClass) {
+                $rawSel = trim($this->joinTokenField($tokens, 'raw'));
+                if ($rawSel !== '') {
+                    $this->prefixOffenders['CSS selector "' . $rawSel . '"'] = true;
+                }
+            }
+            return null;
+        }
+
+        $allScoped = true;
+        foreach ($resolved['branches'] as $idx => $flatBranch) {
+            $origPart = $rawBranches[$idx];
+            $rawPart = trim($this->joinTokenField($origPart, 'raw'));
+            $hasBadClass = $this->collectUnprefixedClassesInTokens($origPart, $prefix);
+            if ($hasBadClass) {
+                $allScoped = false;
                 continue;
             }
-            $hasBadClass = $this->collectUnprefixedClassesInTokens($partTokens, $prefix);
-            if (!$this->isComplexSelectorScoped($partTokens, $prefix, $insideScopedRule) && !$hasBadClass) {
-                $this->prefixOffenders['CSS selector "' . $rawPart . '"'] = true;
+            if (!$this->isFlatComplexSelectorScoped($flatBranch, $prefix, 0)) {
+                $allScoped = false;
+                if ($rawPart !== '') {
+                    $this->prefixOffenders['CSS selector "' . $rawPart . '"'] = true;
+                }
             }
         }
+
+        return $allScoped ? $resolved['combinedTokens'] : null;
+    }
+
+    /**
+     * Resolve a top-level or nested selector list into flat absolute complex selectors
+     * (no `&`, no implicit relative nesting). Returns null on any malformed or unbounded input.
+     *
+     * @param list<list<array{type: string, raw: string, value: string}>> $rawBranches
+     * @param list<array{type: string, raw: string, value: string}>|null  $parentSelectorTokens
+     * @return array{
+     *     branches: list<list<array{type: string, raw: string, value: string}>>,
+     *     combinedTokens: list<array{type: string, raw: string, value: string}>
+     * }|null
+     */
+    private function resolveNestedSelectorList(array $rawBranches, ?array $parentSelectorTokens): ?array
+    {
+        if ($rawBranches === []) {
+            return null;
+        }
+
+        $parentWrapped = $parentSelectorTokens !== null ? $this->wrapParentSelectorAsIs($parentSelectorTokens) : null;
+        $flatBranches = [];
+        $combinedTokens = [];
+        $totalTokens = 0;
+
+        foreach ($rawBranches as $branch) {
+            $trimmed = $this->trimWsTokens($branch);
+            if ($trimmed === []) {
+                return null;
+            }
+
+            $hasAmp = $this->selectorContainsNestingAmp($trimmed);
+            $firstTok = $trimmed[0];
+            $startsWithComb = $firstTok['type'] === CssTokenizer::T_DELIM
+                && ($firstTok['raw'] === '>' || $firstTok['raw'] === '+' || $firstTok['raw'] === '~');
+
+            if ($parentWrapped === null) {
+                if ($hasAmp || $startsWithComb) {
+                    return null;
+                }
+                $flatBranch = $trimmed;
+            } elseif ($hasAmp) {
+                $substituted = $this->substituteNestingAmp($trimmed, $parentWrapped);
+                if ($substituted === null) {
+                    return null;
+                }
+                $flatBranch = $startsWithComb ? array_merge($parentWrapped, $substituted) : $substituted;
+            } elseif ($startsWithComb) {
+                $flatBranch = array_merge($parentWrapped, $trimmed);
+            } else {
+                $flatBranch = array_merge(
+                    $parentWrapped,
+                    [['type' => CssTokenizer::T_WS, 'raw' => ' ', 'value' => ' ']],
+                    $trimmed
+                );
+            }
+
+            $totalTokens += count($flatBranch);
+            if ($totalTokens > self::MAX_EXPANDED_SELECTOR_TOKENS) {
+                return null;
+            }
+
+            $flatBranches[] = $flatBranch;
+            if ($combinedTokens !== []) {
+                $combinedTokens[] = ['type' => CssTokenizer::T_COMMA, 'raw' => ',', 'value' => ','];
+            }
+            array_push($combinedTokens, ...$flatBranch);
+        }
+
+        return [
+            'branches' => $flatBranches,
+            'combinedTokens' => $combinedTokens,
+        ];
+    }
+
+    /**
+     * Wrap a flat parent selector list in `:is(...)` unless it is already a single `:is(...)` wrapper.
+     *
+     * @param list<array{type: string, raw: string, value: string}> $parentTokens
+     * @return list<array{type: string, raw: string, value: string}>
+     */
+    private function wrapParentSelectorAsIs(array $parentTokens): array
+    {
+        $count = count($parentTokens);
+        if (
+            $count >= 3
+            && $parentTokens[0]['type'] === CssTokenizer::T_COLON
+            && $parentTokens[1]['type'] === CssTokenizer::T_FUNCTION
+            && strtolower($parentTokens[1]['value']) === 'is'
+            && $parentTokens[$count - 1]['type'] === CssTokenizer::T_RPAREN
+        ) {
+            $inner = $this->extractFunctionInnerTokens($parentTokens, 1);
+            if ($inner !== null && count($inner) === $count - 3) {
+                return $parentTokens;
+            }
+        }
+
+        return array_merge(
+            [
+                ['type' => CssTokenizer::T_COLON, 'raw' => ':', 'value' => ':'],
+                ['type' => CssTokenizer::T_FUNCTION, 'raw' => 'is(', 'value' => 'is'],
+            ],
+            $parentTokens,
+            [['type' => CssTokenizer::T_RPAREN, 'raw' => ')', 'value' => ')']]
+        );
+    }
+
+    /**
+     * Replace every CSS nesting `&` delimiter token outside `[...]` with `$replacement`.
+     *
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string}> $replacement
+     * @return list<array{type: string, raw: string, value: string}>|null
+     */
+    private function substituteNestingAmp(array $tokens, array $replacement): ?array
+    {
+        $out = [];
+        $bracket = 0;
+        $repLen = count($replacement);
+        $outCount = 0;
+
+        foreach ($tokens as $tok) {
+            $type = $tok['type'];
+            if ($type === CssTokenizer::T_LBRACKET) {
+                $bracket++;
+            } elseif ($type === CssTokenizer::T_RBRACKET && $bracket > 0) {
+                $bracket--;
+            } elseif ($bracket === 0 && $type === CssTokenizer::T_DELIM && $tok['raw'] === '&') {
+                $outCount += $repLen;
+                if ($outCount > self::MAX_EXPANDED_SELECTOR_TOKENS) {
+                    return null;
+                }
+                array_push($out, ...$replacement);
+                continue;
+            }
+
+            if (++$outCount > self::MAX_EXPANDED_SELECTOR_TOKENS) {
+                return null;
+            }
+            $out[] = $tok;
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @return list<array{type: string, raw: string, value: string}>
+     */
+    private function trimWsTokens(array $tokens): array
+    {
+        $start = 0;
+        $end = count($tokens) - 1;
+        while ($start <= $end && $tokens[$start]['type'] === CssTokenizer::T_WS) {
+            $start++;
+        }
+        while ($end >= $start && $tokens[$end]['type'] === CssTokenizer::T_WS) {
+            $end--;
+        }
+        return $start > $end ? [] : array_slice($tokens, $start, $end - $start + 1);
     }
 
     /**
@@ -2256,71 +2861,26 @@ final class DialectSanitizer
     }
 
     /**
+     * ONE flat scoping predicate applied to every resolved complex selector and recursively
+     * to every branch of `:is()` / `:where()`. Fails closed on any unrecognized syntax,
+     * unexpanded `&`, empty branch, unbalanced delimiters, or depth overflow.
+     *
      * @param list<array{type: string, raw: string, value: string}> $tokens
      */
-    private function isComplexSelectorScoped(array $tokens, string $prefix, bool $insideScopedRule): bool
+    private function isFlatComplexSelectorScoped(array $tokens, string $prefix, int $recursionDepth): bool
     {
-        if ($this->hasUnbalancedDelimiters($tokens)) {
+        if ($recursionDepth > self::MAX_SELECTOR_RECURSION_DEPTH || $tokens === [] || $this->hasUnbalancedDelimiters($tokens)) {
             return false;
         }
-        return $this->evaluateComplexSelectorScope($tokens, $prefix, $insideScopedRule);
-    }
-
-    /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
-     */
-    private function evaluateComplexSelectorScope(array $tokens, string $prefix, bool $insideScopedRule): bool
-    {
-        /** @var list<array{combinator: ?string, tokens: list<array{type: string, raw: string, value: string}>}> $segments */
-        $segments = [];
-        $curTokens = [];
-        $curComb = null;
-        $nextComb = null;
-        $paren = 0;
-        $bracket = 0;
-
-        foreach ($tokens as $tok) {
-            $type = $tok['type'];
-            if ($paren === 0 && $bracket === 0) {
-                if ($type === CssTokenizer::T_WS) {
-                    if ($curTokens !== [] && $nextComb === null) {
-                        $nextComb = ' ';
-                    }
-                    continue;
-                }
-                if ($type === CssTokenizer::T_DELIM && ($tok['raw'] === '>' || $tok['raw'] === '+' || $tok['raw'] === '~')) {
-                    if ($curTokens !== []) {
-                        $segments[] = ['combinator' => $curComb, 'tokens' => $curTokens];
-                        $curTokens = [];
-                        $curComb = null;
-                    }
-                    $nextComb = $tok['raw'];
-                    continue;
-                }
-                if ($nextComb !== null) {
-                    if ($curTokens !== []) {
-                        $segments[] = ['combinator' => $curComb, 'tokens' => $curTokens];
-                        $curTokens = [];
-                    }
-                    $curComb = $nextComb;
-                    $nextComb = null;
-                }
-            }
-            $this->trackDelimiters($type, $paren, $bracket);
-            $curTokens[] = $tok;
-        }
-
-        if ($curTokens !== []) {
-            $segments[] = ['combinator' => $curComb, 'tokens' => $curTokens];
-        } elseif ($nextComb === '>' || $nextComb === '+' || $nextComb === '~') {
+        if ($this->selectorContainsNestingAmp($tokens)) {
             return false;
         }
 
-        if ($segments === []) {
+        $segments = $this->parseComplexSelectorSegments($tokens, false, $recursionDepth);
+        if ($segments === null || $segments === []) {
             return false;
         }
 
-        $hasAmp = $insideScopedRule && $this->selectorContainsNestingAmp($tokens);
         $scoped = false;
         $lastCompScoped = false;
         $lastCompTokens = [];
@@ -2328,21 +2888,13 @@ final class DialectSanitizer
         foreach ($segments as $idx => $seg) {
             $comb = $seg['combinator'];
             $compTokens = $seg['tokens'];
-            $compScoped = $this->isCompoundSelectorScoped($compTokens, $prefix, $insideScopedRule);
+            $compScoped = $this->isFlatCompoundSelectorScoped($compTokens, $prefix, $recursionDepth);
 
             if ($idx === 0) {
-                if ($insideScopedRule && !$hasAmp) {
-                    if ($comb === '+' || $comb === '~') {
-                        $scoped = $compScoped;
-                    } else {
-                        $scoped = true;
-                    }
-                } else {
-                    if ($comb === '+' || $comb === '~' || $comb === '>') {
-                        return false;
-                    }
-                    $scoped = $compScoped;
+                if ($comb !== null) {
+                    return false;
                 }
+                $scoped = $compScoped;
             } elseif ($comb === '+' || $comb === '~') {
                 // Sibling combinators can escape the import root; subject MUST be explicitly scoped.
                 $scoped = $compScoped;
@@ -2356,7 +2908,7 @@ final class DialectSanitizer
         }
 
         // Document root elements (`html`, `body`, `:root`) can never be scoped descendants of an import class.
-        if (!$lastCompScoped && $this->compoundTargetsDocumentRoot($lastCompTokens)) {
+        if (!$lastCompScoped && $this->compoundTargetsDocumentRoot($lastCompTokens, $prefix, $recursionDepth)) {
             return false;
         }
 
@@ -2364,10 +2916,241 @@ final class DialectSanitizer
     }
 
     /**
+     * Parse a single complex selector into validated compound segments and combinators.
+     * Returns null (fail closed) on empty input, stray commas, consecutive/trailing combinators,
+     * disallowed leading combinators, forbidden tokens, or invalid compound syntax.
+     *
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @return list<array{combinator: ?string, tokens: list<array{type: string, raw: string, value: string}>}>|null
+     */
+    private function parseComplexSelectorSegments(array $tokens, bool $allowLeadingCombinator, int $recursionDepth): ?array
+    {
+        if ($recursionDepth > self::MAX_SELECTOR_RECURSION_DEPTH || $tokens === [] || $this->hasUnbalancedDelimiters($tokens)) {
+            return null;
+        }
+
+        /** @var list<array{combinator: ?string, tokens: list<array{type: string, raw: string, value: string}>}> $segments */
+        $segments = [];
+        $curTokens = [];
+        $curComb = null;
+        $nextComb = null;
+        $paren = 0;
+        $bracket = 0;
+
+        foreach ($tokens as $tok) {
+            $type = $tok['type'];
+            if (
+                $type === CssTokenizer::T_BAD_STRING
+                || $type === CssTokenizer::T_BAD_URL
+                || $type === CssTokenizer::T_CDO
+                || $type === CssTokenizer::T_CDC
+                || $type === CssTokenizer::T_AT
+                || $type === CssTokenizer::T_LBRACE
+                || $type === CssTokenizer::T_RBRACE
+                || $type === CssTokenizer::T_SEMI
+            ) {
+                return null;
+            }
+
+            if ($paren === 0 && $bracket === 0) {
+                if ($type === CssTokenizer::T_COMMA) {
+                    return null;
+                }
+                if ($type === CssTokenizer::T_WS) {
+                    if ($curTokens !== [] && $nextComb === null) {
+                        $nextComb = ' ';
+                    }
+                    continue;
+                }
+                if ($type === CssTokenizer::T_DELIM && ($tok['raw'] === '>' || $tok['raw'] === '+' || $tok['raw'] === '~')) {
+                    if ($curTokens === []) {
+                        if ($segments === [] && $nextComb === null && $allowLeadingCombinator) {
+                            $nextComb = $tok['raw'];
+                            continue;
+                        }
+                        return null;
+                    }
+                    $segments[] = ['combinator' => $curComb, 'tokens' => $curTokens];
+                    $curTokens = [];
+                    $curComb = null;
+                    $nextComb = $tok['raw'];
+                    continue;
+                }
+                if ($nextComb !== null) {
+                    if ($curTokens !== []) {
+                        $segments[] = ['combinator' => $curComb, 'tokens' => $curTokens];
+                        $curTokens = [];
+                    }
+                    $curComb = $nextComb;
+                    $nextComb = null;
+                }
+            }
+
+            $this->trackDelimiters($type, $paren, $bracket);
+            $curTokens[] = $tok;
+        }
+
+        if ($curTokens !== []) {
+            $segments[] = ['combinator' => $curComb, 'tokens' => $curTokens];
+        } elseif ($nextComb === '>' || $nextComb === '+' || $nextComb === '~') {
+            return null;
+        }
+
+        if ($segments === []) {
+            return null;
+        }
+
+        foreach ($segments as $seg) {
+            if (!$this->isValidCompoundTokens($seg['tokens'], $recursionDepth)) {
+                return null;
+            }
+        }
+
+        return $segments;
+    }
+
+    /**
+     * Validate compound selector token grammar (fail closed on unknown/forgiving-list garbage).
+     *
      * @param list<array{type: string, raw: string, value: string}> $tokens
      */
-    private function isCompoundSelectorScoped(array $tokens, string $prefix, bool $insideScopedRule): bool
+    private function isValidCompoundTokens(array $tokens, int $recursionDepth): bool
     {
+        if ($recursionDepth > self::MAX_SELECTOR_RECURSION_DEPTH) {
+            return false;
+        }
+        $count = count($tokens);
+        if ($count === 0) {
+            return false;
+        }
+
+        $i = 0;
+
+        // Optional leading type / universal selector (with optional CSS namespace prefix `ns|tag` / `*|*` / `|tag`).
+        $t0 = $tokens[0];
+        if (
+            $t0['type'] === CssTokenizer::T_IDENT
+            || ($t0['type'] === CssTokenizer::T_DELIM && $t0['raw'] === '*')
+        ) {
+            $i = 1;
+            if ($i < $count && $tokens[$i]['type'] === CssTokenizer::T_DELIM && $tokens[$i]['raw'] === '|') {
+                if (
+                    $i + 1 >= $count
+                    || (
+                        $tokens[$i + 1]['type'] !== CssTokenizer::T_IDENT
+                        && !($tokens[$i + 1]['type'] === CssTokenizer::T_DELIM && $tokens[$i + 1]['raw'] === '*')
+                    )
+                ) {
+                    return false;
+                }
+                $i += 2;
+            }
+        } elseif ($t0['type'] === CssTokenizer::T_DELIM && $t0['raw'] === '|') {
+            if (
+                $count < 2
+                || (
+                    $tokens[1]['type'] !== CssTokenizer::T_IDENT
+                    && !($tokens[1]['type'] === CssTokenizer::T_DELIM && $tokens[1]['raw'] === '*')
+                )
+            ) {
+                return false;
+            }
+            $i = 2;
+        }
+
+        while ($i < $count) {
+            $tok = $tokens[$i];
+            $type = $tok['type'];
+
+            if ($type === CssTokenizer::T_DELIM && ($tok['raw'] === '.' || $tok['raw'] === '#')) {
+                if ($i + 1 >= $count || $tokens[$i + 1]['type'] !== CssTokenizer::T_IDENT) {
+                    return false;
+                }
+                $i += 2;
+                continue;
+            }
+
+            if ($type === CssTokenizer::T_LBRACKET) {
+                $depth = 1;
+                $i++;
+                while ($i < $count && $depth > 0) {
+                    $at = $tokens[$i]['type'];
+                    if ($at === CssTokenizer::T_BAD_STRING || $at === CssTokenizer::T_BAD_URL) {
+                        return false;
+                    }
+                    if ($at === CssTokenizer::T_LBRACKET) {
+                        $depth++;
+                    } elseif ($at === CssTokenizer::T_RBRACKET) {
+                        $depth--;
+                    }
+                    $i++;
+                }
+                if ($depth !== 0) {
+                    return false;
+                }
+                continue;
+            }
+
+            if ($type === CssTokenizer::T_COLON) {
+                $isDoubleColon = ($i + 1 < $count && $tokens[$i + 1]['type'] === CssTokenizer::T_COLON);
+                $nextIdx = $isDoubleColon ? $i + 2 : $i + 1;
+                if ($nextIdx >= $count) {
+                    return false;
+                }
+                $nextTok = $tokens[$nextIdx];
+                if ($nextTok['type'] === CssTokenizer::T_IDENT) {
+                    $i = $nextIdx + 1;
+                    continue;
+                }
+                if ($nextTok['type'] === CssTokenizer::T_FUNCTION) {
+                    $inner = $this->extractFunctionInnerTokens($tokens, $nextIdx);
+                    if ($inner === null) {
+                        return false;
+                    }
+                    foreach ($inner as $innerTok) {
+                        if ($innerTok['type'] === CssTokenizer::T_BAD_STRING || $innerTok['type'] === CssTokenizer::T_BAD_URL) {
+                            return false;
+                        }
+                    }
+                    if (!$isDoubleColon) {
+                        $fn = strtolower($nextTok['value']);
+                        if (in_array($fn, ['is', 'where', 'not', 'has', 'matches', '-webkit-any', '-moz-any'], true)) {
+                            $branches = $this->splitTopLevelComma($inner);
+                            if ($branches === []) {
+                                return false;
+                            }
+                            $allowLeadComb = ($fn === 'has');
+                            foreach ($branches as $branch) {
+                                $bTrimmed = $this->trimWsTokens($branch);
+                                if ($bTrimmed === []) {
+                                    return false;
+                                }
+                                if ($this->parseComplexSelectorSegments($bTrimmed, $allowLeadComb, $recursionDepth + 1) === null) {
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                    $i = $nextIdx + count($inner) + 2;
+                    continue;
+                }
+                return false;
+            }
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     */
+    private function isFlatCompoundSelectorScoped(array $tokens, string $prefix, int $recursionDepth): bool
+    {
+        if ($recursionDepth > self::MAX_SELECTOR_RECURSION_DEPTH) {
+            return false;
+        }
         $count = count($tokens);
         $paren = 0;
         $bracket = 0;
@@ -2382,10 +3165,12 @@ final class DialectSanitizer
                         return true;
                     }
                 }
-                if ($insideScopedRule && $type === CssTokenizer::T_DELIM && $tok['raw'] === '&') {
-                    return true;
-                }
-                if ($type === CssTokenizer::T_COLON && $i + 1 < $count && $tokens[$i + 1]['type'] === CssTokenizer::T_FUNCTION) {
+                if (
+                    $type === CssTokenizer::T_COLON
+                    && ($i === 0 || $tokens[$i - 1]['type'] !== CssTokenizer::T_COLON)
+                    && $i + 1 < $count
+                    && $tokens[$i + 1]['type'] === CssTokenizer::T_FUNCTION
+                ) {
                     $fn = strtolower($tokens[$i + 1]['value']);
                     if ($fn === 'is' || $fn === 'where') {
                         $inner = $this->extractFunctionInnerTokens($tokens, $i + 1);
@@ -2394,11 +3179,13 @@ final class DialectSanitizer
                             $allScoped = true;
                             $nonEmptyBranches = 0;
                             foreach ($branches as $branch) {
-                                if (trim($this->joinTokenField($branch, 'raw')) === '') {
-                                    continue;
+                                $bTrimmed = $this->trimWsTokens($branch);
+                                if ($bTrimmed === []) {
+                                    $allScoped = false;
+                                    break;
                                 }
                                 $nonEmptyBranches++;
-                                if (!$this->isComplexSelectorScoped($branch, $prefix, $insideScopedRule)) {
+                                if (!$this->isFlatComplexSelectorScoped($bTrimmed, $prefix, $recursionDepth + 1)) {
                                     $allScoped = false;
                                     break;
                                 }
@@ -2444,8 +3231,11 @@ final class DialectSanitizer
     /**
      * @param list<array{type: string, raw: string, value: string}> $tokens
      */
-    private function compoundTargetsDocumentRoot(array $tokens): bool
+    private function compoundTargetsDocumentRoot(array $tokens, string $prefix, int $recursionDepth): bool
     {
+        if ($recursionDepth > self::MAX_SELECTOR_RECURSION_DEPTH) {
+            return true;
+        }
         $count = count($tokens);
         $paren = 0;
         $bracket = 0;
@@ -2456,6 +3246,7 @@ final class DialectSanitizer
                 if ($type === CssTokenizer::T_IDENT) {
                     $prev = $i > 0 ? $tokens[$i - 1] : null;
                     $isTypeSelector = $prev === null
+                        || ($prev['type'] === CssTokenizer::T_DELIM && $prev['raw'] === '|')
                         || ($prev['type'] !== CssTokenizer::T_COLON && !($prev['type'] === CssTokenizer::T_DELIM && ($prev['raw'] === '.' || $prev['raw'] === '#')));
                     if ($isTypeSelector) {
                         $lower = strtolower($tok['value']);
@@ -2466,6 +3257,35 @@ final class DialectSanitizer
                 } elseif ($type === CssTokenizer::T_COLON && $i + 1 < $count && $tokens[$i + 1]['type'] === CssTokenizer::T_IDENT) {
                     if (strtolower($tokens[$i + 1]['value']) === 'root') {
                         return true;
+                    }
+                } elseif (
+                    $type === CssTokenizer::T_COLON
+                    && ($i === 0 || $tokens[$i - 1]['type'] !== CssTokenizer::T_COLON)
+                    && $i + 1 < $count
+                    && $tokens[$i + 1]['type'] === CssTokenizer::T_FUNCTION
+                ) {
+                    $fn = strtolower($tokens[$i + 1]['value']);
+                    if (in_array($fn, ['is', 'where', 'matches', '-webkit-any', '-moz-any'], true)) {
+                        $inner = $this->extractFunctionInnerTokens($tokens, $i + 1);
+                        if ($inner !== null) {
+                            foreach ($this->splitTopLevelComma($inner) as $branch) {
+                                $bTrimmed = $this->trimWsTokens($branch);
+                                if ($bTrimmed === []) {
+                                    continue;
+                                }
+                                $bSegs = $this->parseComplexSelectorSegments($bTrimmed, false, $recursionDepth + 1);
+                                if ($bSegs === null || $bSegs === []) {
+                                    return true;
+                                }
+                                $bLast = $bSegs[count($bSegs) - 1]['tokens'];
+                                if (
+                                    !$this->isFlatCompoundSelectorScoped($bLast, $prefix, $recursionDepth + 1)
+                                    && $this->compoundTargetsDocumentRoot($bLast, $prefix, $recursionDepth + 1)
+                                ) {
+                                    return true;
+                                }
+                            }
+                        }
                     }
                 }
             }

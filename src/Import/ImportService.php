@@ -776,6 +776,7 @@ final class ImportService
             : null;
 
         $beforeStore = $this->runtime->readDesignStore();
+        $this->pruneRegistriesAgainstStore($beforeStore);
         $beforeRegistry = $this->journal->readSelectorRegistry();
         $beforeVarRegistry = $this->journal->readVariableRegistry();
         $allJournals = $this->journal->readAllCompleted();
@@ -1069,19 +1070,6 @@ final class ImportService
                 }
             }
 
-            $this->journal->saveCompleted($postId, array_merge([
-                'importId' => $importId,
-                'createdByImport' => $createdDraft,
-                'hadTreeBefore' => $hadTreeBefore,
-                'cssCodeElementId' => $cssCodeElementId,
-                'subtreeHash' => $markedLoc !== null ? ImportJournal::hashValue($markedLoc['node']) : null,
-                'parentId' => $markedLoc['parentId'] ?? null,
-                'position' => $markedLoc['index'] ?? null,
-                'usedSelectors' => $used['selectors'],
-                'usedVariables' => $used['variables'],
-                'legacyPageStylesSnapshot' => $legacyPageStylesSnapshot,
-            ], $diff));
-
             $registryUpdates = [];
             foreach ($diff['createdSelectors'] as $createdEntry) {
                 if ($createdEntry['name'] !== '') {
@@ -1165,6 +1153,19 @@ final class ImportService
                     $this->journal->removeVariablesFromRegistry($prunedVarNames);
                 }
             }
+
+            $this->journal->saveCompleted($postId, array_merge([
+                'importId' => $importId,
+                'createdByImport' => $createdDraft,
+                'hadTreeBefore' => $hadTreeBefore,
+                'cssCodeElementId' => $cssCodeElementId,
+                'subtreeHash' => $markedLoc !== null ? ImportJournal::hashValue($markedLoc['node']) : null,
+                'parentId' => $markedLoc['parentId'] ?? null,
+                'position' => $markedLoc['index'] ?? null,
+                'usedSelectors' => $used['selectors'],
+                'usedVariables' => $used['variables'],
+                'legacyPageStylesSnapshot' => $legacyPageStylesSnapshot,
+            ], $diff));
 
             $succeededResult = ImportResult::succeeded(
                 $postId,
@@ -1303,6 +1304,7 @@ final class ImportService
         if ($removedVariableNames !== []) {
             $this->journal->removeVariablesFromRegistry($removedVariableNames);
         }
+        $this->pruneRegistriesAgainstStore($this->runtime->readDesignStore());
 
         $restoredLegacyPageStyles = 0;
         if (
@@ -3464,7 +3466,7 @@ final class ImportService
         if ($pruneMissingRegistry) {
             $danglingSelKeys = [];
             foreach ($selRegistry as $regName => $regEntry) {
-                if (!isset($liveSelIdxById[$regEntry['id']]) && !isset($liveSelIdxByName[$regName])) {
+                if (!isset($liveSelIdxById[$regEntry['id']])) {
                     $danglingSelKeys[] = $regName;
                 }
             }
@@ -3478,7 +3480,7 @@ final class ImportService
 
             $danglingVarKeys = [];
             foreach ($varRegistry as $regName => $regEntry) {
-                if (!isset($liveVarIdxById[$regEntry['id']]) && !isset($liveVarIdxByName[$regName])) {
+                if (!isset($liveVarIdxById[$regEntry['id']])) {
                     $danglingVarKeys[] = $regName;
                 }
             }
@@ -4246,6 +4248,37 @@ final class ImportService
             }
         }
         return $fallback;
+    }
+
+    /**
+     * Prune selector and variable registry entries whose IDs no longer exist in Oxygen's store.
+     *
+     * @param array{
+     *     selectors: list<array<string, mixed>>,
+     *     selectorCollections: list<string>,
+     *     variables: list<array<string, mixed>>,
+     *     variableCollections: list<string>
+     * } $store
+     */
+    private function pruneRegistriesAgainstStore(array $store): void
+    {
+        $liveSelIds = [];
+        foreach ($store['selectors'] as $rec) {
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            if ($id !== '') {
+                $liveSelIds[$id] = true;
+            }
+        }
+        $liveVarIds = [];
+        foreach ($store['variables'] as $rec) {
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            if ($id !== '') {
+                $liveVarIds[$id] = true;
+            }
+        }
+
+        $this->journal->pruneSelectorsMissingIds($liveSelIds);
+        $this->journal->pruneVariablesMissingIds($liveVarIds);
     }
 
     private function elapsedMs(int $startNs): float

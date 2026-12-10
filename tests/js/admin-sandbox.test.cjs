@@ -157,7 +157,17 @@ module.exports = async function run() {
     'C6 L4: relativeUrls must list relative paths while ignoring #anchor and mailto:'
   );
 
-  // C6 M2(a): Chromium-only beta browser detector
+  // C7 MEDIUM-1: client computePayloadFacts reports hosts inside cross-fade(), element(), custom property strings, and @property initial-value
+  const c7Facts = sandbox.computePayloadFacts({
+    html: '<div class="ohc-c">Test</div>',
+    css: '.ohc-c{--u:"https://var-host.example/a.png";background-image:cross-fade("https://cf-host.example/b.png", url("https://cf-host2.example/c.png"), 50%);}',
+    leftoverCss: '@property --ohc-bg{syntax:"*";inherits:false;initial-value:"https://prop-host.example/d.png";}'
+  }, 'ohc-');
+  for (const h of ['var-host.example', 'cf-host.example', 'cf-host2.example', 'prop-host.example']) {
+    assert.ok(c7Facts.externalHosts.includes(h), `C7 MEDIUM-1: missing external host ${h} in ${JSON.stringify(c7Facts.externalHosts)}`);
+  }
+
+  // C6 M2(a) + C7 LOW-4: Chromium-only beta browser detector (iOS WebKit rejection + sandbox feature checks)
   const adminApp = require('../../assets/js/admin-app.js');
   assert.equal(adminApp.isSupportedChromiumBrowser({
     userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
@@ -175,4 +185,46 @@ module.exports = async function run() {
   assert.equal(adminApp.isSupportedChromiumBrowser({
     userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
   }, {}), false, 'Safari must be rejected');
+
+  // C7 LOW-4: all iOS/iPadOS browsers (WebKit) must be rejected regardless of UA brand or Client Hints
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 EdgiOS/131.0.2903.50 Mobile/15E148 Safari/605.1.15'
+  }, {}), false, 'Edge on iOS (EdgiOS) must be rejected');
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1'
+  }, {}), false, 'Chrome on iOS (CriOS) must be rejected');
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) OPiOS/16.0.0 Mobile/15E148 Safari/605.1.15'
+  }, {}), false, 'Opera on iOS (OPiOS) must be rejected');
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Safari/605.1.15',
+    maxTouchPoints: 5
+  }, {}), false, 'iPadOS desktop-mode Safari must be rejected');
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    userAgentData: { platform: 'iOS', brands: [{ brand: 'Chromium', version: '131' }] }
+  }, { chrome: {} }), false, 'iOS platform via Client Hints must be rejected even with Chromium brand');
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+  }, {}), false, 'Desktop Chrome UA without window.chrome or userAgentData must be rejected');
+
+  // C7 LOW-4: missing required sandbox DOM/CSS primitives must fail the gate even on Chromium
+  const mockCssSheet = function () {};
+  mockCssSheet.prototype.replaceSync = function () {};
+  const goodWin = {
+    chrome: {},
+    DOMParser: function () {},
+    MessageChannel: function () {},
+    Promise: Promise,
+    CSSStyleSheet: mockCssSheet,
+    document: { createElement: () => ({ srcdoc: '' }) }
+  };
+  const chromeNav = {
+    userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    userAgentData: { brands: [{ brand: 'Chromium', version: '131' }] }
+  };
+  assert.equal(adminApp.isSupportedChromiumBrowser(chromeNav, goodWin), true, 'Chromium with all sandbox features passes');
+  assert.equal(adminApp.isSupportedChromiumBrowser(chromeNav, { ...goodWin, MessageChannel: undefined }), false, 'Missing MessageChannel must be rejected');
+  assert.equal(adminApp.isSupportedChromiumBrowser(chromeNav, { ...goodWin, CSSStyleSheet: function () {} }), false, 'Missing CSSStyleSheet.replaceSync must be rejected');
+  assert.equal(adminApp.isSupportedChromiumBrowser(chromeNav, { ...goodWin, document: { createElement: () => ({}) } }), false, 'Missing iframe.srcdoc must be rejected');
 };

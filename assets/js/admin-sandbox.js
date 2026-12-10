@@ -1334,7 +1334,7 @@
     }
 
     function parseImageSetArgs(cssText, urlsSet, hostsSet, relativeSet) {
-        var re = /(?:^|[^a-zA-Z0-9_-])(?:-webkit-image-set|image-set|image)\s*\(/gi;
+        var re = /(?:^|[^a-zA-Z0-9_-])(?:-webkit-image-set|image-set|image|cross-fade|element)\s*\(/gi;
         var m;
         while ((m = re.exec(cssText)) !== null) {
             var start = re.lastIndex;
@@ -1368,6 +1368,23 @@
         }
     }
 
+    function collectCustomPropStringUrls(cssText, urlsSet, hostsSet) {
+        // Report external http(s) / protocol-relative // URLs held in quoted custom property or @property initial-value strings.
+        var propRe = /(?:--[a-zA-Z0-9_-]+|\binitial-value)\s*:\s*([^;{}]+)/gi;
+        var pm;
+        while ((pm = propRe.exec(cssText)) !== null) {
+            var val = pm[1] || '';
+            var strRe = /"((?:\\.|[^"\\])+)"|'((?:\\.|[^'\\])+)'/g;
+            var sm;
+            while ((sm = strRe.exec(val)) !== null) {
+                var candidate = (sm[1] || sm[2] || '').trim();
+                if (/^(?:https?:\/\/|\/\/)/i.test(candidate)) {
+                    classifyUrlCandidate(candidate, urlsSet, hostsSet, null);
+                }
+            }
+        }
+    }
+
     function collectCssExternalUrls(cssText, urlsSet, hostsSet, relativeSet) {
         var text = String(cssText || '');
         var re = /(?:url|src)\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s"']+))\s*\)|@import\s+(?:"([^"]+)"|'([^']+)')/gi;
@@ -1377,6 +1394,7 @@
             classifyUrlCandidate(candidate, urlsSet, hostsSet, relativeSet);
         }
         parseImageSetArgs(text, urlsSet, hostsSet, relativeSet);
+        collectCustomPropStringUrls(text, urlsSet, hostsSet);
     }
 
     function collectSrcsetUrls(srcset, urlsSet, hostsSet, relativeSet) {

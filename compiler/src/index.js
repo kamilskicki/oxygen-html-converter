@@ -270,7 +270,9 @@ async function compile(userOptions) {
     scriptsPolicy: 'tailwind',
     hostResetCss: '',
     baseUrl: null,
+    offline: false,
     failedResources: [],
+    blockedOfflineResources: [],
     tailwindExpected: false,
     tailwindScriptUrl: '',
     setViewportWidth: null,
@@ -311,6 +313,7 @@ async function compile(userOptions) {
     hiddenElements: 0,
     unreadableStylesheets: [],
     failedResources: [],
+    blockedOfflineResources: [],
     externalAssets: {
       hosts: [],
       urls: [],
@@ -334,6 +337,14 @@ async function compile(userOptions) {
       const fr = options.failedResources[i];
       if (fr && fr.url) {
         recordFailedResource(reportData, fr.kind || 'resource', fr.url, fr.reason || 'Failed to load');
+      }
+    }
+  }
+  if (Array.isArray(options.blockedOfflineResources)) {
+    for (let i = 0; i < options.blockedOfflineResources.length; i++) {
+      const br = options.blockedOfflineResources[i];
+      if (br && br.url) {
+        recordBlockedOfflineResource(reportData, br.kind || 'resource', br.url, br.reason || 'blocked (offline)');
       }
     }
   }

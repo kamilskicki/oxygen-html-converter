@@ -1473,6 +1473,112 @@ final class ImportServiceTest extends TestCase
         $this->assertSame('selector_conflict', $foreignConflict->errorCode);
     }
 
+    /**
+     * Regression for C7 mutant M9:
+     * When a failure happens AFTER registry updates have been written, both selector and variable
+     * registries MUST be rolled back to their exact pre-import snapshots.
+     */
+    public function testC7M9FailedImportAfterRegistryWriteRollsBackSelectorAndVariableRegistries(): void
+    {
+        // Pre-seed a live selector + registry entry that MUST survive the failed import.
+        $this->runtime->designStore['selectors'][] = [
+            'id' => 'sel-pre',
+            'name' => 'ohc-pre-existing',
+            'type' => 'class',
+            'collection' => 'Imported HTML',
+            'properties' => ['breakpoint_base' => ['typography' => ['color' => '#111']]],
+        ];
+        $this->journal->recordSelectorsInRegistry([
+            'ohc-pre-existing' => ['id' => 'sel-pre', 'hash' => 'h-pre', 'cssHash' => 'ch-pre', 'createdByPostId' => 1],
+        ]);
+        $expectedBeforeSelReg = $this->journal->readSelectorRegistry();
+
+        // Journal byte cap large enough for savePending (~240B) but too small for saveCompleted (~700B),
+        // so recordSelectorsInRegistry / recordVariablesInRegistry run and then saveCompleted throws.
+        $tightJournal = new ImportJournal(maxJournalBytes: 340);
+        $service = new ImportService($this->runtime, new DialectSanitizer(), $tightJournal);
+
+        $this->runtime->nextVariablesToCreate = [[
+            'id' => 'var-new-fail',
+            'cssVariableName' => 'ohc-fail-var',
+            'type' => 'color',
+            'value' => '#abc',
+        ]];
+
+        $res = $service->import(
+            new DialectPayload('<div class="ohc-will-fail">Fail</div>', '.ohc-will-fail { color: red; }'),
+            ImportTarget::createDraft('Should Roll Back', 'page')
+        );
+
+        $this->assertFalse($res->success);
+        $this->assertTrue($res->rolledBack);
+        $this->assertCount(1, $this->runtime->htmlToPageCalls, 'htmlToPage and registry writes must have run before saveCompleted threw.');
+        $this->assertSame($expectedBeforeSelReg, $tightJournal->readSelectorRegistry());
+        $this->assertSame([], $tightJournal->readVariableRegistry());
+    }
+
+    /**
+     * Regression for C7 mutant M10 + LOW-6:
+     * Undo removes undone selectors/variables from registries, and both import and undo prune
+     * dangling registry entries whose IDs were deleted outside the plugin (preventing stale-name reuse).
+     */
+    public function testC7M10AndLow6UndoCleansRegistriesAndImportUndoPruneDanglingEntries(): void
+    {
+        $this->runtime->nextVariablesToCreate = [[
+            'id' => 'var-undo-1',
+            'cssVariableName' => 'ohc-undo-var',
+            'type' => 'color',
+            'value' => '#333',
+        ]];
+
+        $res = $this->service->import(
+            new DialectPayload('<div class="ohc-live">Hi</div>', '.ohc-live { color: red; }'),
+            ImportTarget::createDraft('Undo Registry Test', 'page')
+        );
+        $this->assertTrue($res->success);
+        $this->assertCount(1, $this->journal->readSelectorRegistry());
+        $this->assertArrayHasKey('ohc-undo-var', $this->journal->readVariableRegistry());
+
+        // Plant dangling registry entries (IDs absent from designStore) before undo.
+        $this->journal->recordSelectorsInRegistry([
+            'ohc-ghost-sel' => ['id' => 'sel-deleted-in-builder', 'hash' => 'hg', 'cssHash' => 'chg'],
+        ]);
+        $this->journal->recordVariablesInRegistry([
+            'ohc-ghost-var' => ['id' => 'var-deleted-in-builder', 'hash' => 'hvg'],
+        ]);
+
+        $undo = $this->service->undo((int) $res->postId);
+        $this->assertTrue($undo->success);
+        $this->assertSame([], $this->journal->readSelectorRegistry(), 'Undo must clean undone and dangling selector registry entries.');
+        $this->assertSame([], $this->journal->readVariableRegistry(), 'Undo must clean undone and dangling variable registry entries.');
+
+        // Plant a stale registry entry for ohc-recreated (old ID deleted in builder), then a user
+        // creates a brand-new manual selector with the same name and a different ID.
+        // Import must prune the stale entry first and reject the foreign selector as selector_conflict.
+        $this->journal->recordSelectorsInRegistry([
+            'ohc-recreated' => [
+                'id' => 'sel-old-deleted',
+                'hash' => 'old-hash',
+                'cssHash' => hash('sha256', '.ohc-recreated { color: green; }'),
+            ],
+        ]);
+        $this->runtime->designStore['selectors'][] = [
+            'id' => 'sel-user-new',
+            'name' => 'ohc-recreated',
+            'type' => 'class',
+            'collection' => 'Default',
+            'properties' => ['breakpoint_base' => ['custom_css' => 'color: blue;']],
+        ];
+
+        $conflict = $this->service->import(
+            new DialectPayload('<div class="ohc-recreated">X</div>', '.ohc-recreated { color: green; }'),
+            ImportTarget::createDraft('Stale Name Check', 'page')
+        );
+        $this->assertFalse($conflict->success);
+        $this->assertSame('selector_conflict', $conflict->errorCode);
+        $this->assertArrayNotHasKey('ohc-recreated', $this->journal->readSelectorRegistry());
+    }
+
     private function createExistingPostWithUserSections(): int
     {
         $postId = (int) wp_insert_post([

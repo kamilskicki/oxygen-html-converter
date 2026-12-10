@@ -557,6 +557,18 @@ final class OxygenRuntime implements OxygenRuntimeInterface
         ];
     }
 
+    /**
+     * Scan all other posts' Oxygen trees for references to candidate selector/variable tokens.
+     *
+     * Policy: only revisions (including autosaves, which have `post_type = 'revision'`) and
+     * `auto-draft` posts are ignored for any post, because revisions are not rendered. Trashed
+     * posts and all other post types (`page`, `post`, templates, headers, footers, popups, CPTs)
+     * remain counted so restoring from Trash keeps styles intact.
+     *
+     * @param list<string> $selectorNeedles
+     * @param list<string> $variableNeedles
+     * @return array{selectors: array<string, true>, variables: array<string, true>}
+     */
     public function findReferencedDesignTokensInOtherTrees(
         int $excludePostId,
         array $selectorNeedles,
@@ -585,7 +597,7 @@ final class OxygenRuntime implements OxygenRuntimeInterface
         $metaKey = $this->metaPrefix() . 'data';
 
         global $wpdb;
-        if (is_object($wpdb) && isset($wpdb->postmeta) && method_exists($wpdb, 'prepare') && method_exists($wpdb, 'get_results')) {
+        if (is_object($wpdb) && isset($wpdb->postmeta) && isset($wpdb->posts) && method_exists($wpdb, 'prepare') && method_exists($wpdb, 'get_results')) {
             $chunkSize = 100;
             $lastMetaId = 0;
 
@@ -639,10 +651,14 @@ final class OxygenRuntime implements OxygenRuntimeInterface
                 if ($pid < 1 || $pid === $excludePostId || !is_array($meta)) {
                     continue;
                 }
-                if (isset($GLOBALS['__wp_posts'][$pid]) && is_object($GLOBALS['__wp_posts'][$pid])) {
-                    $postObj = $GLOBALS['__wp_posts'][$pid];
-                    $postType = is_string($postObj->post_type ?? null) ? $postObj->post_type : '';
-                    $postStatus = is_string($postObj->post_status ?? null) ? $postObj->post_status : '';
+                if (isset($GLOBALS['__wp_posts'][$pid])) {
+                    $postRec = $GLOBALS['__wp_posts'][$pid];
+                    $postType = is_object($postRec)
+                        ? (is_string($postRec->post_type ?? null) ? $postRec->post_type : '')
+                        : (is_array($postRec) && is_string($postRec['post_type'] ?? null) ? $postRec['post_type'] : '');
+                    $postStatus = is_object($postRec)
+                        ? (is_string($postRec->post_status ?? null) ? $postRec->post_status : '')
+                        : (is_array($postRec) && is_string($postRec['post_status'] ?? null) ? $postRec['post_status'] : '');
                     if ($postType === 'revision' || $postStatus === 'auto-draft') {
                         continue;
                     }

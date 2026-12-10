@@ -11,7 +11,7 @@ Import HTML, CSS, and Tailwind pages natively into Oxygen Builder 6.2+ using a s
 
 == Description ==
 
-**Requirements:** WordPress 6.9+, PHP 8.2+ (with `dom` and `libxml`), Oxygen Builder 6.2+ in Oxygen mode with **Oxygen > Settings > Agents & MCP** enabled, and a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for the admin screen during the beta. **Oxygen 6.1 and older are not supported** (use the `0.9.x` release line there).
+**Requirements:** WordPress 6.9+, PHP 8.2+ (with `dom` and `libxml`), Oxygen Builder 6.2+ in Oxygen mode with **Oxygen > Settings > Agents & MCP** enabled, and a Chromium-based browser (desktop/Android Chrome, Edge, Brave, Opera, or Chromium; all iOS/iPadOS browsers run WebKit and are unsupported during the beta) for the admin screen. **Oxygen 6.1 and older are not supported** (use the `0.9.x` release line there).
 
 HTML Importer for Oxygen compiles pasted or uploaded HTML pages (plain CSS, inline styles, or Tailwind CDN markup) inside a sandboxed browser iframe into Oxygen 6.2 dialect HTML and CSS, then sanitises and imports them through Oxygen Builder's first-party `html-to-page` importer.
 
@@ -25,7 +25,7 @@ Not affiliated with or endorsed by Oxygen Builder / Soflyy.
 * PHP 8.2 or newer with the `dom` and `libxml` extensions.
 * Oxygen Builder 6.2 or newer running in Oxygen mode with **Oxygen > Settings > Agents & MCP** enabled.
 * Oxygen 6.1 and older (and Breakdance mode) are not supported — use the `0.9.x` release line there.
-* A Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for the **Tools > HTML Importer for Oxygen** admin screen during the beta.
+* A Chromium-based browser (desktop/Android Chrome, Edge, Brave, Opera, or Chromium; iOS/iPadOS browsers use WebKit and are unsupported) for the **Tools > HTML Importer for Oxygen** admin screen during the beta.
 
 = What it does =
 
@@ -39,9 +39,9 @@ Not affiliated with or endorsed by Oxygen Builder / Soflyy.
 
 = Known limits =
 
-* Chromium-based browsers only are supported in the admin UI during the 1.0 beta.
+* Chromium-based browsers only are supported in the admin UI during the 1.0 beta (Firefox, Safari, and all iOS/iPadOS WebKit browsers are unsupported).
 * JavaScript is stripped before import; interactive behaviors do not carry over. Admin analysis supports Tailwind + icon libraries (default) and None.
-* External images and web fonts remain remote URLs (protocol-relative URLs normalize to `https://`; `@import` is restricted to web-font hosts, filterable via `oxy_html_converter_allowed_import_hosts`). Relative URLs are listed in the report; failed stylesheets/scripts require explicit confirmation before import.
+* External images and web fonts remain remote URLs (protocol-relative URLs normalize to `https://`; `@import` is restricted to web-font hosts `fonts.googleapis.com`, `fonts.bunny.net`, `use.typekit.net`, and `rsms.me/inter`, filterable via `oxy_html_converter_allowed_import_hosts`). **Privacy / GDPR note:** allowlisted remote `@import` web fonts (such as Google Fonts) and remote images are fetched directly by every visitor's browser when viewing an imported page; self-host those assets or restrict `oxy_html_converter_allowed_import_hosts` if your site avoids third-party requests. Static external hosts and relative URLs are listed in the analysis report; failed stylesheets/scripts require explicit confirmation before import.
 * Breakpoints within 1px of Oxygen's registered widths snap to Oxygen bands unless Strict breakpoints is enabled.
 * Oxygen 6.1 and older (use 0.9.x there) and Breakdance mode are not supported.
 
@@ -72,7 +72,7 @@ No. Analysis uses a two-stage opaque-origin `sandbox="allow-scripts"` iframe arc
 
 = What happens to imported classes if I delete an imported page? =
 
-Deleting an imported page does not delete its classes; use **Maintenance > Find unused imported classes** at the bottom of **Tools > HTML Importer for Oxygen**. It scans for plugin-created classes and variables that are not referenced by any post's import journal, any non-revision/non-auto-draft Oxygen tree (trashed posts still count as references), or active selector rules. Classes edited since import are flagged and unselected by default, and removals can be undone immediately via **Undo removal**.
+Deleting an imported page does not delete its classes; use **Maintenance > Find unused imported classes** at the bottom of **Tools > HTML Importer for Oxygen**. It scans for plugin-created classes and variables that are not referenced by any post's import journal, any non-revision/non-auto-draft Oxygen tree (revisions/autosaves and auto-drafts of any post are ignored because revisions are not rendered, while trashed posts still count as references), or active selector rules. Classes edited since import are flagged and unselected by default, and removals can be undone immediately via **Undo removal**.
 
 == Screenshots ==
 

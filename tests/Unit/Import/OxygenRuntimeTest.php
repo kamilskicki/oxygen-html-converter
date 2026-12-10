@@ -245,4 +245,172 @@ final class OxygenRuntimeTest extends TestCase
             $this->assertStringContainsString('locked by another request', $e->getMessage());
         }
     }
+
+    /**
+     * Regression for C7 MEDIUM-2 (f2df2e2):
+     * Exercises the REAL `$wpdb` query path of OxygenRuntime::findReferencedDesignTokensInOtherTrees()
+     * with a fake `$wpdb` that records SQL and evaluates row filtering per post_type/post_status,
+     * and asserts the in-memory fallback agrees identically.
+     */
+    public function testFindReferencedDesignTokensInOtherTreesWpdbAndFallbackAgreeOnPostTypesAndStatuses(): void
+    {
+        $postsTable = [
+            10 => (object) ['ID' => 10, 'post_type' => 'page', 'post_status' => 'publish', 'post_parent' => 0],
+            11 => (object) ['ID' => 11, 'post_type' => 'revision', 'post_status' => 'inherit', 'post_parent' => 10],
+            12 => (object) ['ID' => 12, 'post_type' => 'revision', 'post_status' => 'inherit', 'post_parent' => 10, 'post_name' => '10-autosave-v1'],
+            13 => (object) ['ID' => 13, 'post_type' => 'revision', 'post_status' => 'inherit', 'post_parent' => 20],
+            14 => (object) ['ID' => 14, 'post_type' => 'page', 'post_status' => 'auto-draft', 'post_parent' => 0],
+            15 => (object) ['ID' => 15, 'post_type' => 'page', 'post_status' => 'trash', 'post_parent' => 0],
+            16 => (object) ['ID' => 16, 'post_type' => 'oxygen_template', 'post_status' => 'publish', 'post_parent' => 0],
+            17 => (object) ['ID' => 17, 'post_type' => 'post', 'post_status' => 'draft', 'post_parent' => 0],
+        ];
+
+        $metaRows = [
+            ['meta_id' => 1, 'post_id' => 10, 'meta_key' => '_oxygen_data', 'meta_value' => '{"classes":["ohc-excluded-self"],"vars":"{var-v-self}"}'],
+            ['meta_id' => 2, 'post_id' => 11, 'meta_key' => '_oxygen_data', 'meta_value' => '{"classes":["ohc-own-rev"],"vars":"{var-v-own-rev}"}'],
+            ['meta_id' => 3, 'post_id' => 12, 'meta_key' => '_oxygen_data', 'meta_value' => '{"classes":["ohc-autosave"],"vars":"{var-v-autosave}"}'],
+            ['meta_id' => 4, 'post_id' => 13, 'meta_key' => '_oxygen_data', 'meta_value' => '{"classes":["ohc-other-rev"],"vars":"{var-v-other-rev}"}'],
+            ['meta_id' => 5, 'post_id' => 14, 'meta_key' => '_oxygen_data', 'meta_value' => '{"classes":["ohc-autodraft"],"vars":"{var-v-autodraft}"}'],
+            ['meta_id' => 6, 'post_id' => 15, 'meta_key' => '_oxygen_data', 'meta_value' => '{"classes":["ohc-trashed"],"vars":"{var-v-trashed}"}'],
+            ['meta_id' => 7, 'post_id' => 16, 'meta_key' => '_oxygen_data', 'meta_value' => '{"classes":["ohc-template"],"vars":"{var-v-template}"}'],
+            ['meta_id' => 8, 'post_id' => 17, 'meta_key' => '_oxygen_data', 'meta_value' => '{"classes":["ohc-draft-post"],"vars":"{var-v-draft-post}"}'],
+            ['meta_id' => 9, 'post_id' => 17, 'meta_key' => '_other_meta', 'meta_value' => '{"classes":["ohc-wrong-meta"]}'],
+        ];
+
+        $fakeWpdb = new class ($postsTable, $metaRows) {
+            public string $postmeta = 'wp_postmeta';
+            public string $posts = 'wp_posts';
+            /** @var list<string> */
+            public array $recordedSql = [];
+
+            /**
+             * @param array<int, object> $postsTable
+             * @param list<array{meta_id: int, post_id: int, meta_key: string, meta_value: string}> $metaRows
+             */
+            public function __construct(
+                private readonly array $postsTable,
+                private readonly array $metaRows
+            ) {
+            }
+
+            public function prepare(string $query, mixed ...$args): string
+            {
+                $idx = 0;
+                return (string) preg_replace_callback('/%[sd]/', static function (array $m) use ($args, &$idx): string {
+                    $val = $args[$idx++] ?? '';
+                    return $m[0] === '%d' ? (string) (int) $val : "'" . str_replace("'", "\\'", (string) $val) . "'";
+                }, $query);
+            }
+
+            /**
+             * Evaluate the query's actual JOIN and WHERE clauses against the synthetic tables
+             * so removing the revision/auto-draft SQL filter causes this fake to return revision rows.
+             *
+             * @return list<array{meta_id: int, meta_value: string}>
+             */
+            public function get_results(string $sql, string $output = 'OBJECT'): array
+            {
+                $this->recordedSql[] = $sql;
+                $hasPostsJoin = preg_match('/INNER\s+JOIN\s+wp_posts\s+p\s+ON\s+p\.ID\s*=\s*pm\.post_id/i', $sql) === 1;
+                $excludesRevisions = preg_match("/p\.post_type\s*!=\s*'revision'/i", $sql) === 1;
+                $excludesAutoDraft = preg_match("/p\.post_status\s*!=\s*'auto-draft'/i", $sql) === 1;
+                $excludesTrash = preg_match("/p\.post_status\s*!=\s*'trash'/i", $sql) === 1;
+                $metaKey = preg_match("/meta_key\s*=\s*'([^']+)'/i", $sql, $km) === 1 ? $km[1] : '';
+                $excludePostId = preg_match('/post_id\s*!=\s*(\d+)/i', $sql, $em) === 1 ? (int) $em[1] : -1;
+                $afterMetaId = preg_match('/meta_id\s*>\s*(\d+)/i', $sql, $mm) === 1 ? (int) $mm[1] : 0;
+                $limit = preg_match('/LIMIT\s+(\d+)/i', $sql, $lm) === 1 ? (int) $lm[1] : 100;
+
+                $out = [];
+                foreach ($this->metaRows as $row) {
+                    if ($row['meta_key'] !== $metaKey || $row['post_id'] === $excludePostId || $row['meta_id'] <= $afterMetaId) {
+                        continue;
+                    }
+                    $post = $this->postsTable[$row['post_id']] ?? null;
+                    if ($hasPostsJoin) {
+                        if ($post === null) {
+                            continue;
+                        }
+                        if ($excludesRevisions && $post->post_type === 'revision') {
+                            continue;
+                        }
+                        if ($excludesAutoDraft && $post->post_status === 'auto-draft') {
+                            continue;
+                        }
+                        if ($excludesTrash && $post->post_status === 'trash') {
+                            continue;
+                        }
+                    }
+                    $out[] = ['meta_id' => $row['meta_id'], 'meta_value' => $row['meta_value']];
+                    if (count($out) >= $limit) {
+                        break;
+                    }
+                }
+                return $out;
+            }
+        };
+
+        $selectorNeedles = [
+            'ohc-excluded-self',
+            'ohc-own-rev',
+            'ohc-autosave',
+            'ohc-other-rev',
+            'ohc-autodraft',
+            'ohc-trashed',
+            'ohc-template',
+            'ohc-draft-post',
+            'ohc-wrong-meta',
+        ];
+        $variableNeedles = [
+            'v-self',
+            'v-own-rev',
+            'v-autosave',
+            'v-other-rev',
+            'v-autodraft',
+            'v-trashed',
+            'v-template',
+            'v-draft-post',
+        ];
+
+        $prevWpdb = $GLOBALS['wpdb'] ?? null;
+        try {
+            // 1. Exercise REAL $wpdb SQL path.
+            $GLOBALS['wpdb'] = $fakeWpdb;
+            $wpdbResult = $this->runtime->findReferencedDesignTokensInOtherTrees(10, $selectorNeedles, $variableNeedles);
+
+            $this->assertNotEmpty($fakeWpdb->recordedSql);
+            $sql = $fakeWpdb->recordedSql[0];
+            $this->assertStringContainsString('INNER JOIN wp_posts p ON p.ID = pm.post_id', $sql);
+            $this->assertStringContainsString("p.post_type != 'revision'", $sql);
+            $this->assertStringContainsString("p.post_status != 'auto-draft'", $sql);
+            $this->assertStringNotContainsString("'trash'", $sql);
+
+            $expected = [
+                'selectors' => [
+                    'ohc-trashed' => true,
+                    'ohc-template' => true,
+                    'ohc-draft-post' => true,
+                ],
+                'variables' => [
+                    'v-trashed' => true,
+                    'v-template' => true,
+                    'v-draft-post' => true,
+                ],
+            ];
+            $this->assertSame($expected, $wpdbResult);
+
+            // 2. Exercise in-memory fallback path and assert exact agreement.
+            $GLOBALS['wpdb'] = null;
+            $GLOBALS['__wp_posts'] = $postsTable;
+            $GLOBALS['__wp_post_meta'] = [];
+            foreach ($metaRows as $row) {
+                $GLOBALS['__wp_post_meta'][$row['post_id']][$row['meta_key']] = $row['meta_value'];
+            }
+            $fallbackResult = $this->runtime->findReferencedDesignTokensInOtherTrees(10, $selectorNeedles, $variableNeedles);
+            $this->assertSame($wpdbResult, $fallbackResult);
+        } finally {
+            $GLOBALS['wpdb'] = $prevWpdb;
+            $GLOBALS['__wp_posts'] = [];
+            $GLOBALS['__wp_post_meta'] = [];
+        }
+    }
 }

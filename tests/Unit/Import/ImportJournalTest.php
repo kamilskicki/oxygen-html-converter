@@ -136,4 +136,52 @@ final class ImportJournalTest extends TestCase
         $this->assertArrayNotHasKey(ImportJournal::PENDING_OPTION_KEY, $GLOBALS['__wp_options']);
         $this->assertArrayNotHasKey(ImportJournal::legacySnapshotOptionKey(99), $GLOBALS['__wp_options']);
     }
+
+    public function testRegistriesCapGrowthPruneMissingIdsAndMigrateAutoloadToFalse(): void
+    {
+        $GLOBALS['__wp_options_autoload'] = [];
+        $journal = new ImportJournal(maxRegistryEntries: 3);
+
+        // Simulate legacy autoload=true rows in wp_options before read/write.
+        $GLOBALS['__wp_options'][ImportJournal::SELECTOR_REGISTRY_OPTION_KEY] = wp_json_encode([
+            'ohc-legacy' => ['id' => 'sel-0', 'hash' => 'h0', 'cssHash' => 'ch0'],
+        ]);
+        $GLOBALS['__wp_options_autoload'][ImportJournal::SELECTOR_REGISTRY_OPTION_KEY] = true;
+
+        $GLOBALS['__wp_options'][ImportJournal::VARIABLE_REGISTRY_OPTION_KEY] = wp_json_encode([
+            'ohc-var-legacy' => ['id' => 'var-0', 'hash' => 'hv0'],
+        ]);
+        $GLOBALS['__wp_options_autoload'][ImportJournal::VARIABLE_REGISTRY_OPTION_KEY] = true;
+
+        // Reading migrates existing autoload=true rows to autoload=false.
+        $this->assertArrayHasKey('ohc-legacy', $journal->readSelectorRegistry());
+        $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::SELECTOR_REGISTRY_OPTION_KEY]);
+        $this->assertArrayHasKey('ohc-var-legacy', $journal->readVariableRegistry());
+        $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::VARIABLE_REGISTRY_OPTION_KEY]);
+
+        // Recording more entries than maxRegistryEntries evicts the oldest entries and stays non-autoloaded.
+        $journal->recordSelectorsInRegistry([
+            'ohc-1' => ['id' => 'sel-1', 'hash' => 'h1', 'cssHash' => 'ch1'],
+            'ohc-2' => ['id' => 'sel-2', 'hash' => 'h2', 'cssHash' => 'ch2'],
+            'ohc-3' => ['id' => 'sel-3', 'hash' => 'h3', 'cssHash' => 'ch3'],
+        ]);
+        $selReg = $journal->readSelectorRegistry();
+        $this->assertSame(['ohc-1', 'ohc-2', 'ohc-3'], array_keys($selReg));
+        $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::SELECTOR_REGISTRY_OPTION_KEY]);
+
+        $journal->recordVariablesInRegistry([
+            'ohc-v1' => ['id' => 'var-1', 'hash' => 'hv1'],
+            'ohc-v2' => ['id' => 'var-2', 'hash' => 'hv2'],
+            'ohc-v3' => ['id' => 'var-3', 'hash' => 'hv3'],
+        ]);
+        $varReg = $journal->readVariableRegistry();
+        $this->assertSame(['ohc-v1', 'ohc-v2', 'ohc-v3'], array_keys($varReg));
+        $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::VARIABLE_REGISTRY_OPTION_KEY]);
+
+        // Pruning drops any entry whose ID is absent from Oxygen's design store.
+        $this->assertSame(2, $journal->pruneSelectorsMissingIds(['sel-2' => true]));
+        $this->assertSame(['ohc-2'], array_keys($journal->readSelectorRegistry()));
+        $this->assertSame(2, $journal->pruneVariablesMissingIds(['var-3' => true]));
+        $this->assertSame(['ohc-v3'], array_keys($journal->readVariableRegistry()));
+    }
 }

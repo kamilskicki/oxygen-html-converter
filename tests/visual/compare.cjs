@@ -197,6 +197,24 @@ function delay(ms) {
 const DEFAULT_HIDE_SELECTORS = ['.oxygen-built-with-badge', '.oxy-skip-link'];
 const MAX_LCS_CELLS = 25_000_000;
 
+function isNonRoutableExampleHost(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    return (
+      h === 'example' ||
+      h === 'invalid' ||
+      h === 'test' ||
+      h.endsWith('.example') ||
+      h.endsWith('.invalid') ||
+      h.endsWith('.test')
+    );
+  } catch (e) {
+    return false;
+  }
+}
+
 async function renderPage(browser, target, width, options) {
   const {
     javaScriptEnabled,
@@ -205,6 +223,7 @@ async function renderPage(browser, target, width, options) {
     compiledRoot = null,
     hideSelectors = null,
     isCompiled = false,
+    sharedFailedUrls = null,
   } = options;
 
   const context = await browser.newContext({
@@ -216,17 +235,35 @@ async function renderPage(browser, target, width, options) {
   });
 
   try {
-    if (offline) {
-      await context.route('**/*', (route) => {
-        const reqUrl = route.request().url();
-        if (reqUrl.startsWith('file:') || reqUrl.startsWith('data:') || reqUrl.startsWith('about:')) {
-          return route.continue();
-        }
+    await context.route('**/*', (route) => {
+      const reqUrl = route.request().url();
+      if (reqUrl.startsWith('file:') || reqUrl.startsWith('data:') || reqUrl.startsWith('about:')) {
+        return route.continue();
+      }
+      if (offline || isNonRoutableExampleHost(reqUrl) || (sharedFailedUrls && sharedFailedUrls.has(reqUrl))) {
+        if (sharedFailedUrls) sharedFailedUrls.add(reqUrl);
         return route.abort('blockedbyclient');
-      });
-    }
+      }
+      return route.continue();
+    });
 
     const page = await context.newPage();
+    if (sharedFailedUrls && !isCompiled) {
+      page.on('requestfailed', (req) => {
+        const u = req.url();
+        if (u && !u.startsWith('file:') && !u.startsWith('data:') && !u.startsWith('about:')) {
+          sharedFailedUrls.add(u);
+        }
+      });
+      page.on('response', (resp) => {
+        if (resp.status() >= 400) {
+          const u = resp.url();
+          if (u && !u.startsWith('file:') && !u.startsWith('data:') && !u.startsWith('about:')) {
+            sharedFailedUrls.add(u);
+          }
+        }
+      });
+    }
     const pageUrl = isUrl ? target : pathToFileURL(target).href;
 
     await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -291,28 +328,32 @@ async function renderPage(browser, target, width, options) {
     );
 
     // Wait for loaded images (including newly eager-loaded lazy images) to finish & decode.
+    // Poll from Node so waiting also works cleanly when javaScriptEnabled is false (compiled side).
+    const imgDeadline = Date.now() + 4000;
+    while (Date.now() < imgDeadline) {
+      const pendingCount = await page
+        .evaluate(() => {
+          let count = 0;
+          for (const img of Array.from(document.images)) {
+            if (!img.complete) count++;
+          }
+          return count;
+        })
+        .catch(() => 0);
+      if (pendingCount === 0) break;
+      await delay(25);
+    }
     await raceTimeout(
       page.evaluate(() => {
         const pending = [];
         for (const img of Array.from(document.images)) {
-          if (!img.complete) {
-            pending.push(
-              new Promise((resolve) => {
-                img.addEventListener('load', () => resolve(), { once: true });
-                img.addEventListener('error', () => resolve(), { once: true });
-              }).then(() => {
-                if (img.naturalWidth > 0 && typeof img.decode === 'function') {
-                  return img.decode().catch(() => {});
-                }
-              })
-            );
-          } else if (img.naturalWidth > 0 && typeof img.decode === 'function') {
+          if (img.complete && img.naturalWidth > 0 && typeof img.decode === 'function') {
             pending.push(img.decode().catch(() => {}));
           }
         }
         return Promise.all(pending).then(() => true);
       }),
-      4000,
+      2000,
       false
     );
 
@@ -732,6 +773,7 @@ async function runCompare(opts) {
       const caseOutDir = path.join(opts.outDir, caseInfo.name);
       fs.mkdirSync(caseOutDir, { recursive: true });
 
+      const sharedFailedUrls = new Set();
       const sourceRender = await renderPage(browser, caseInfo.sourcePath, width, {
         javaScriptEnabled: true,
         offline: opts.offline,
@@ -739,6 +781,7 @@ async function runCompare(opts) {
         compiledRoot: opts.compiledRoot,
         hideSelectors: null,
         isCompiled: false,
+        sharedFailedUrls,
       });
       const compiledRender = await renderPage(browser, caseInfo.compiledPath, width, {
         javaScriptEnabled: false,
@@ -747,6 +790,7 @@ async function runCompare(opts) {
         compiledRoot: opts.compiledRoot,
         hideSelectors: opts.hide,
         isCompiled: true,
+        sharedFailedUrls,
       });
 
       const srcDecoded = decodePng(sourceRender.pngBuffer);
