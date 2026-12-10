@@ -227,4 +227,67 @@ module.exports = async function run() {
   assert.equal(adminApp.isSupportedChromiumBrowser(chromeNav, { ...goodWin, MessageChannel: undefined }), false, 'Missing MessageChannel must be rejected');
   assert.equal(adminApp.isSupportedChromiumBrowser(chromeNav, { ...goodWin, CSSStyleSheet: function () {} }), false, 'Missing CSSStyleSheet.replaceSync must be rejected');
   assert.equal(adminApp.isSupportedChromiumBrowser(chromeNav, { ...goodWin, document: { createElement: () => ({}) } }), false, 'Missing iframe.srcdoc must be rejected');
+
+  // CodeQL #11/#12: centralised sandboxed iframe helper enforces sandbox before srcdoc and forbids allow-same-origin
+  {
+    const order = [];
+    const mockDoc = {
+      createElement(tag) {
+        assert.equal(tag, 'iframe');
+        const attrs = {};
+        const el = {
+          style: {},
+          setAttribute(k, v) {
+            attrs[k] = v;
+            if (k === 'sandbox') order.push('sandbox:' + v);
+          },
+          getAttribute(k) {
+            return k in attrs ? attrs[k] : null;
+          },
+          addEventListener() {}
+        };
+        Object.defineProperty(el, 'srcdoc', {
+          set(v) {
+            order.push('srcdoc:' + v.length);
+            this._srcdoc = v;
+          },
+          get() {
+            return this._srcdoc || '';
+          }
+        });
+        return el;
+      }
+    };
+
+    const frame = sandbox.createSandboxedIframe({
+      document: mockDoc,
+      sandbox: 'allow-scripts',
+      srcdoc: '<!doctype html><p>ok</p>'
+    });
+    assert.deepEqual(order, ['sandbox:allow-scripts', 'srcdoc:24'], 'sandbox must be set BEFORE srcdoc');
+    assert.equal(frame.getAttribute('sandbox'), 'allow-scripts');
+
+    const previewMock = mockDoc.createElement('iframe');
+    sandbox.setSandboxedIframeSrcdoc(previewMock, '<!doctype html><p>p</p>', '');
+    assert.equal(previewMock.getAttribute('sandbox'), '');
+    assert.equal(previewMock.srcdoc, '<!doctype html><p>p</p>');
+
+    for (const badTokens of [
+      'allow-same-origin allow-scripts',
+      'allow-scripts allow-same-origin',
+      'Allow-Same-Origin Allow-Scripts',
+      'allow-same-origin'
+    ]) {
+      assert.throws(
+        () => sandbox.createSandboxedIframe({ document: mockDoc, sandbox: badTokens, srcdoc: '<p>x</p>' }),
+        /allow-same-origin/,
+        `Must refuse unsafe sandbox token list: ${badTokens}`
+      );
+      assert.throws(
+        () => sandbox.setSandboxedIframeSrcdoc(previewMock, '<p>x</p>', badTokens),
+        /allow-same-origin/,
+        `setSandboxedIframeSrcdoc must refuse unsafe sandbox token list: ${badTokens}`
+      );
+    }
+  }
 };

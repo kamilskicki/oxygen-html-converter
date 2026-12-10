@@ -1018,6 +1018,58 @@
         ].join('\n');
     }
 
+    function normalizeSafeSandboxTokens(sandboxValue) {
+        if (typeof sandboxValue !== 'string') {
+            throw new Error('Sandboxed iframe requires an explicit string sandbox attribute.');
+        }
+        var tokens = sandboxValue.trim() ? sandboxValue.trim().toLowerCase().split(/\s+/) : [];
+        var hasSameOrigin = tokens.indexOf('allow-same-origin') !== -1;
+        var hasScripts = tokens.indexOf('allow-scripts') !== -1;
+        if (hasSameOrigin && hasScripts) {
+            throw new Error('Refusing to create iframe with both allow-same-origin and allow-scripts.');
+        }
+        if (hasSameOrigin) {
+            throw new Error('Refusing to create iframe with allow-same-origin.');
+        }
+        return tokens.join(' ');
+    }
+
+    function createSandboxedIframe(options) {
+        var opts = options && typeof options === 'object' ? options : {};
+        var doc = opts.document || document;
+        var safeSandbox = normalizeSafeSandboxTokens(typeof opts.sandbox === 'string' ? opts.sandbox : '');
+        var iframe = doc.createElement('iframe');
+        // Always set sandbox BEFORE srcdoc so the frame is guaranteed an opaque origin.
+        iframe.setAttribute('sandbox', safeSandbox);
+        if (opts.ariaHidden !== false) {
+            iframe.setAttribute('aria-hidden', 'true');
+        }
+        if (typeof opts.cssText === 'string') {
+            iframe.style.cssText = opts.cssText;
+        }
+        if (typeof opts.onLoad === 'function') {
+            iframe.addEventListener('load', opts.onLoad);
+        }
+        if (typeof opts.srcdoc === 'string') {
+            iframe.srcdoc = opts.srcdoc;
+        }
+        return iframe;
+    }
+
+    function setSandboxedIframeSrcdoc(iframe, srcdoc, expectedSandbox) {
+        if (!iframe) return;
+        var sandboxVal = typeof expectedSandbox === 'string'
+            ? expectedSandbox
+            : (typeof iframe.getAttribute === 'function' && iframe.getAttribute('sandbox') !== null
+                ? iframe.getAttribute('sandbox')
+                : '');
+        var safeSandbox = normalizeSafeSandboxTokens(sandboxVal);
+        iframe.setAttribute('sandbox', safeSandbox);
+        iframe.srcdoc = String(srcdoc || '');
+    }
+
+    var SANDBOX_IFRAME_CSS = 'position:fixed;left:0;top:0;width:1440px;height:900px;opacity:0;pointer-events:none;border:0;z-index:-1;';
+
     function runStage1Hydration(prepared, scriptPolicy, timeoutMs) {
         return new Promise(function (resolve, reject) {
             var doc = prepared.doc;
@@ -1050,11 +1102,7 @@
             SAFE_DOM.appendChild(docBody, collectorScript);
 
             var srcdoc = serializeDocument(doc);
-
-            var iframe = document.createElement('iframe');
-            iframe.setAttribute('sandbox', 'allow-scripts');
-            iframe.setAttribute('aria-hidden', 'true');
-            iframe.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px;opacity:0;pointer-events:none;border:0;z-index:-1;';
+            var iframe = null;
 
             var settled = false;
             var bootReceived = false;
@@ -1072,9 +1120,11 @@
                 clearTimeout(timer);
                 if (navCheckTimer) clearTimeout(navCheckTimer);
                 window.removeEventListener('message', onMessage);
-                iframe.removeEventListener('load', onLoad);
-                if (iframe.parentNode) {
-                    iframe.parentNode.removeChild(iframe);
+                if (iframe) {
+                    iframe.removeEventListener('load', onLoad);
+                    if (iframe.parentNode) {
+                        iframe.parentNode.removeChild(iframe);
+                    }
                 }
             }
 
@@ -1101,7 +1151,7 @@
             }
 
             function onMessage(event) {
-                if (settled || event.source !== iframe.contentWindow) {
+                if (settled || !iframe || event.source !== iframe.contentWindow) {
                     return;
                 }
                 var msg = event.data;
@@ -1129,9 +1179,13 @@
                 }
             }
 
+            iframe = createSandboxedIframe({
+                sandbox: 'allow-scripts',
+                cssText: SANDBOX_IFRAME_CSS,
+                onLoad: onLoad,
+                srcdoc: srcdoc
+            });
             window.addEventListener('message', onMessage);
-            iframe.addEventListener('load', onLoad);
-            iframe.srcdoc = srcdoc;
             document.body.appendChild(iframe);
         });
     }
@@ -1173,11 +1227,7 @@
             SAFE_DOM.appendChild(docBody, bootScript);
 
             var srcdoc = serializeDocument(doc);
-
-            var iframe = document.createElement('iframe');
-            iframe.setAttribute('sandbox', 'allow-scripts');
-            iframe.setAttribute('aria-hidden', 'true');
-            iframe.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px;opacity:0;pointer-events:none;border:0;z-index:-1;';
+            var iframe = null;
 
             var channel = new MessageChannel();
             var settled = false;
@@ -1196,10 +1246,12 @@
                 clearTimeout(timer);
                 if (navCheckTimer) clearTimeout(navCheckTimer);
                 window.removeEventListener('message', onSignal);
-                iframe.removeEventListener('load', onLoad);
                 try { channel.port1.close(); } catch (e) {}
-                if (iframe.parentNode) {
-                    iframe.parentNode.removeChild(iframe);
+                if (iframe) {
+                    iframe.removeEventListener('load', onLoad);
+                    if (iframe.parentNode) {
+                        iframe.parentNode.removeChild(iframe);
+                    }
                 }
             }
 
@@ -1232,7 +1284,7 @@
 
                 if (msg.type === 'resize') {
                     var width = Math.max(200, Math.min(3840, parseInt(msg.width, 10) || 1440));
-                    iframe.style.width = width + 'px';
+                    if (iframe) iframe.style.width = width + 'px';
                     requestAnimationFrame(function () {
                         requestAnimationFrame(function () {
                             if (!settled) {
@@ -1255,7 +1307,7 @@
             };
 
             function onSignal(event) {
-                if (settled || event.source !== iframe.contentWindow) {
+                if (settled || !iframe || event.source !== iframe.contentWindow) {
                     return;
                 }
                 var msg = event.data;
@@ -1275,9 +1327,13 @@
                 }
             }
 
+            iframe = createSandboxedIframe({
+                sandbox: 'allow-scripts',
+                cssText: SANDBOX_IFRAME_CSS,
+                onLoad: onLoad,
+                srcdoc: srcdoc
+            });
             window.addEventListener('message', onSignal);
-            iframe.addEventListener('load', onLoad);
-            iframe.srcdoc = srcdoc;
             document.body.appendChild(iframe);
         });
     }
@@ -1661,6 +1717,9 @@
         buildStage2Csp: buildStage2Csp,
         buildCompilerCsp: buildCompilerCsp,
         buildPreviewCsp: buildPreviewCsp,
+        normalizeSafeSandboxTokens: normalizeSafeSandboxTokens,
+        createSandboxedIframe: createSandboxedIframe,
+        setSandboxedIframeSrcdoc: setSandboxedIframeSrcdoc,
         stripNavigationHazardsInRoot: stripNavigationHazardsInRoot,
         stripUnsafeAttributesInRoot: stripUnsafeAttributesInRoot,
         serializeDocument: serializeDocument,
