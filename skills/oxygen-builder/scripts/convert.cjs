@@ -261,92 +261,149 @@ function convertRemToPx(cssText, htmlPx) {
   });
 }
 
-function splitTopLevel(str, sep) {
-  const out = [];
-  let depth = 0;
-  let quote = null;
-  let cur = '';
-  for (let i = 0; i < str.length; i += 1) {
-    const ch = str[i];
-    if (quote) {
-      cur += ch;
-      if (ch === '\\' && i + 1 < str.length) {
-        cur += str[++i];
+function createFontHelpers() {
+  const SAFE_GENERIC_FONTS = new Set(['system-ui', 'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy']);
+  const CSS_WIDE_KEYWORDS = new Set(['inherit', 'initial', 'unset', 'revert', 'revert-layer']);
+  const EMOJI_SYMBOL_FONT_RE = /emoji|symbol|dingbat|wingding|webding/i;
+  const UI_FONT_MAP = {
+    'ui-sans-serif': 'system-ui, sans-serif',
+    'ui-rounded': 'system-ui, sans-serif',
+    'ui-serif': 'serif',
+    'ui-monospace': 'monospace',
+  };
+
+  function splitTopLevel(str, sep) {
+    const out = [];
+    let depth = 0;
+    let quote = null;
+    let cur = '';
+    for (let i = 0; i < str.length; i += 1) {
+      const ch = str[i];
+      if (quote) {
+        cur += ch;
+        if (ch === '\\' && i + 1 < str.length) {
+          cur += str[++i];
+          continue;
+        }
+        if (ch === quote) quote = null;
         continue;
       }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        cur += ch;
+        continue;
+      }
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth = Math.max(0, depth - 1);
+      if (ch === sep && depth === 0) {
+        out.push(cur);
+        cur = '';
+        continue;
+      }
       cur += ch;
-      continue;
     }
-    if (ch === '(') depth += 1;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-    if (ch === sep && depth === 0) {
-      out.push(cur);
-      cur = '';
-      continue;
-    }
-    cur += ch;
+    if (cur.trim()) out.push(cur);
+    return out;
   }
-  if (cur.trim()) out.push(cur);
-  return out;
+
+  function unquoteFont(name) {
+    return String(name || '').trim().replace(/^["']|["']$/g, '').trim();
+  }
+
+  function inferGenericFromNames(fams) {
+    for (const raw of fams) {
+      const clean = unquoteFont(raw).toLowerCase();
+      if (UI_FONT_MAP[clean]) return UI_FONT_MAP[clean];
+    }
+    const joined = fams.map((f) => unquoteFont(f).toLowerCase()).join(' ');
+    if (/\b(mono|monospace|consolas|menlo|monaco|courier|sfmono|code)\b/.test(joined)) {
+      return 'monospace';
+    }
+    if (/\b(serif|georgia|times|cambria|garamond|palatino|baskerville|didot|bodoni)\b/.test(joined)) {
+      return 'serif';
+    }
+    if (/\b(cursive|comic|brush|script|handwriting)\b/.test(joined)) {
+      return 'cursive';
+    }
+    return 'sans-serif';
+  }
+
+  /**
+   * Oxygen keeps only the FIRST family of a font-family stack and auto-loads it
+   * if it matches a Google Font.
+   *
+   * 1. Keep var(...) and CSS-wide keywords untouched.
+   * 2. Promote the first family in the stack that the reference actually loaded
+   *    as a webfont (@font-face / Google Fonts).
+   * 3. Otherwise never promote emoji/symbol fonts and never emit an unloaded
+   *    named family (which could trigger an unwanted Google Font load in Oxygen):
+   *    resolve to the stack's safe generic keyword(s), browser-measured generic,
+   *    or an inferred generic.
+   */
+  function normalizeFontFamily(value, loadedWebFonts = [], opts = {}) {
+    const trimmed = String(value || '').trim();
+    if (!trimmed) return '';
+    if (/^var\(/i.test(trimmed) || CSS_WIDE_KEYWORDS.has(trimmed.toLowerCase())) {
+      return trimmed;
+    }
+
+    const fams = splitTopLevel(trimmed, ',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (fams.length === 0) return '';
+
+    const webSet = new Set();
+    if (loadedWebFonts) {
+      for (const f of loadedWebFonts) {
+        const clean = unquoteFont(f).toLowerCase();
+        if (clean) webSet.add(clean);
+      }
+    }
+
+    // 1. If any family in the stack is a loaded webfont, promote the first one.
+    const webIdx = fams.findIndex((f) => webSet.has(unquoteFont(f).toLowerCase()));
+    if (webIdx >= 0) {
+      if (webIdx === 0) return fams.join(', ');
+      const out = fams.slice();
+      const chosen = out.splice(webIdx, 1)[0];
+      out.unshift(chosen);
+      return out.join(', ');
+    }
+
+    // 2. No loaded webfont in stack: resolve to safe generic keyword(s), skipping
+    //    emoji/symbol fonts and any unloaded named family.
+    const safeGenerics = [];
+    for (const raw of fams) {
+      const clean = unquoteFont(raw).toLowerCase();
+      if (EMOJI_SYMBOL_FONT_RE.test(clean)) continue;
+      if (SAFE_GENERIC_FONTS.has(clean) && !safeGenerics.includes(clean)) {
+        safeGenerics.push(clean);
+      }
+    }
+    if (safeGenerics.length > 0) {
+      return safeGenerics.join(', ');
+    }
+
+    // 3. No generic keyword present: prefer browser-measured rendered generic, else infer.
+    if (opts && opts.renderedGeneric && SAFE_GENERIC_FONTS.has(opts.renderedGeneric)) {
+      return opts.renderedGeneric;
+    }
+    return inferGenericFromNames(fams);
+  }
+
+  return {
+    SAFE_GENERIC_FONTS,
+    CSS_WIDE_KEYWORDS,
+    EMOJI_SYMBOL_FONT_RE,
+    UI_FONT_MAP,
+    splitTopLevel,
+    unquoteFont,
+    inferGenericFromNames,
+    normalizeFontFamily,
+  };
 }
 
-const LEADING_UNSAFE_FONTS_RE = /^(ui-sans-serif|ui-serif|ui-monospace|ui-rounded|-apple-system|blinkmacsystemfont|segoe ui|sfmono-regular|menlo|monaco|consolas)$/i;
-const GENERIC_FONTS_RE = /^(sans-serif|serif|monospace|cursive|fantasy|system-ui|ui-sans-serif|ui-serif|ui-monospace|ui-rounded|emoji|math|fangsong|inherit|initial|unset|revert)$/i;
-
-function unquoteFont(name) {
-  return String(name || '').trim().replace(/^["']|["']$/g, '').trim();
-}
-
-/**
- * Oxygen keeps only the FIRST family of a font-family stack and auto-loads it
- * if it matches a Google Font. Promote any detected webfont first; otherwise
- * skip leading ui-* / platform-only tokens without stripping real fonts or
- * cutting an authored stack down to system-ui.
- */
-function normalizeFontFamily(value, loadedWebFonts = []) {
-  const fams = splitTopLevel(String(value || ''), ',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (fams.length <= 1) return fams.join(', ');
-
-  const webSet = new Set(loadedWebFonts.map((f) => unquoteFont(f).toLowerCase()).filter(Boolean));
-  // 1. If any family in the stack is a detected webfont, move it first.
-  const webIdx = fams.findIndex((f) => webSet.has(unquoteFont(f).toLowerCase()));
-  if (webIdx > 0) {
-    const chosen = fams.splice(webIdx, 1)[0];
-    fams.unshift(chosen);
-    return fams.join(', ');
-  }
-  if (webIdx === 0) {
-    return fams.join(', ');
-  }
-
-  // 2. If first family is a ui-*/OS-only alias, shift past leading unsafe tokens.
-  const out = fams.slice();
-  while (out.length > 1 && LEADING_UNSAFE_FONTS_RE.test(unquoteFont(out[0]))) {
-    out.shift();
-  }
-
-  // 3. If a named non-generic font (e.g. "Inter", "Roboto", "Liberation Mono")
-  // follows system-ui, promote the named font ahead of system-ui so Oxygen
-  // doesn't lock onto bare system-ui.
-  if (out.length > 1 && unquoteFont(out[0]).toLowerCase() === 'system-ui') {
-    const realIdx = out.findIndex(
-      (f, idx) => idx > 0 && !GENERIC_FONTS_RE.test(unquoteFont(f)) && !LEADING_UNSAFE_FONTS_RE.test(unquoteFont(f))
-    );
-    if (realIdx > 0) {
-      const real = out.splice(realIdx, 1)[0];
-      out.unshift(real);
-    }
-  }
-
-  return out.join(', ');
-}
+const { splitTopLevel, unquoteFont, normalizeFontFamily } = createFontHelpers();
 
 function isUrl(target) {
   return /^https?:\/\//i.test(String(target || '').trim());
@@ -467,6 +524,28 @@ async function convertHtmlToOxygen(opts) {
       }
     }
 
+    // Ensure declared @font-face entries (including those only used in @media/:hover)
+    // have been given a chance to load so document.fonts.check() reflects true availability.
+    if (!opts.offline) {
+      await page
+        .evaluate(async () => {
+          if (!document.fonts) return;
+          const unloaded = new Set();
+          for (const f of document.fonts) {
+            if (f.family && f.status === 'unloaded') {
+              const clean = String(f.family).trim().replace(/^["']|["']$/g, '').trim();
+              if (clean) unloaded.add(clean);
+            }
+          }
+          if (unloaded.size === 0) return;
+          const loadAll = Promise.allSettled(
+            [...unloaded].slice(0, 24).map((fam) => document.fonts.load(`16px "${fam.replace(/"/g, '\\"')}"`))
+          );
+          await Promise.race([loadAll, new Promise((r) => setTimeout(r, 2500))]);
+        })
+        .catch(() => {});
+    }
+
     // Probe root html font-size at each breakpoint so responsive root font-size changes are captured.
     const rootPxByBand = [];
     for (const band of bands) {
@@ -481,7 +560,15 @@ async function convertHtmlToOxygen(opts) {
     // Run full conversion inside the rendered reference DOM so real CSSOM,
     // computed styles, fonts, Tailwind CDN sheets, and layout dimensions are available.
     const result = await page.evaluate(
-      ({ prefix: P, bands: BANDS, mode: REQUESTED_MODE, rootPxTarget, rootPxByBand: ROOT_PX_BY_BAND, opszMap }) => {
+      ({ prefix: P, bands: BANDS, mode: REQUESTED_MODE, rootPxTarget, rootPxByBand: ROOT_PX_BY_BAND, opszMap, isOffline: IS_OFFLINE, fontHelpersSrc }) => {
+        const fontHelpers = new Function(`return (${fontHelpersSrc})()`)();
+        const {
+          SAFE_GENERIC_FONTS,
+          splitTopLevel: splitTop,
+          unquoteFont,
+          normalizeFontFamily: normalizeFontFamilyShared,
+        } = fontHelpers;
+
         const quirks = {
           calc_simplified: 0,
           standalone_border_color_restated: 0,
@@ -498,6 +585,8 @@ async function convertHtmlToOxygen(opts) {
           background_none_expanded: 0,
           font_inherit_expanded: 0,
         };
+        const fontStackRewritesMap = new Map();
+        const breakpointRemapsMap = new Map();
         const warnings = [];
         const droppedMedia = [];
         const droppedAtRules = [];
@@ -599,42 +688,6 @@ async function convertHtmlToOxygen(opts) {
         };
 
         const LAYOUT_PROPS_RE = /^(align-items|align-content|justify-content|justify-items|flex-direction|flex-wrap|gap|row-gap|column-gap|grid-template-columns|grid-template-rows|grid-auto-flow|grid-auto-columns|grid-auto-rows|place-items|place-content)$/;
-        const LEADING_UNSAFE_FONTS_RE = /^(ui-sans-serif|ui-serif|ui-monospace|ui-rounded|-apple-system|blinkmacsystemfont|segoe ui|sfmono-regular|menlo|monaco|consolas)$/i;
-        const GENERIC_FONTS_RE = /^(sans-serif|serif|monospace|cursive|fantasy|system-ui|ui-sans-serif|ui-serif|ui-monospace|ui-rounded|emoji|math|fangsong|inherit|initial|unset|revert)$/i;
-
-        const splitTop = (s, sep) => {
-          const out = [];
-          let depth = 0;
-          let quote = null;
-          let cur = '';
-          for (let i = 0; i < s.length; i += 1) {
-            const ch = s[i];
-            if (quote) {
-              cur += ch;
-              if (ch === '\\' && i + 1 < s.length) {
-                cur += s[++i];
-                continue;
-              }
-              if (ch === quote) quote = null;
-              continue;
-            }
-            if (ch === '"' || ch === "'") {
-              quote = ch;
-              cur += ch;
-              continue;
-            }
-            if (ch === '(') depth += 1;
-            else if (ch === ')') depth = Math.max(0, depth - 1);
-            if (ch === sep && depth === 0) {
-              out.push(cur);
-              cur = '';
-              continue;
-            }
-            cur += ch;
-          }
-          if (cur.trim()) out.push(cur);
-          return out;
-        };
 
         const parseDecls = (cssText) =>
           splitTop(cssText, ';')
@@ -658,56 +711,123 @@ async function convertHtmlToOxygen(opts) {
             .map((d) => `${d.prop}: ${d.val}${d.imp ? ' !important' : ''};`)
             .join(' ');
 
-        const unquoteFont = (f) => String(f || '').trim().replace(/^["']|["']$/g, '').trim();
-
-        // Detect loaded/linked webfonts (Google Fonts <link>, @font-face, document.fonts)
-        const loadedWebFonts = new Set();
-        for (const link of document.querySelectorAll('link[rel="stylesheet"][href*="fonts.googleapis.com"]')) {
-          const href = link.getAttribute('href') || '';
+        // Detect loaded webfonts using document.fonts / document.fonts.check(),
+        // plus declared Google Fonts links/@imports when running --offline.
+        const parseGoogleFontsHref = (href, outSet) => {
+          if (!href || !href.includes('fonts.googleapis.com')) return;
           for (const m of href.matchAll(/family=([^&:]+)/gi)) {
             const fam = decodeURIComponent(m[1]).replace(/\+/g, ' ').split(':')[0].trim();
-            if (fam) loadedWebFonts.add(fam.toLowerCase());
+            if (fam) outSet.add(fam.toLowerCase());
           }
+        };
+
+        const declaredGoogleFonts = new Set();
+        for (const link of document.querySelectorAll('link[rel="stylesheet"][href*="fonts.googleapis.com"]')) {
+          parseGoogleFontsHref(link.getAttribute('href') || '', declaredGoogleFonts);
         }
-        if (document.fonts) {
-          for (const f of document.fonts) {
-            if (f.family && (f.status === 'loaded' || f.status === 'loading')) {
-              const clean = unquoteFont(f.family).toLowerCase();
-              if (clean && !GENERIC_FONTS_RE.test(clean)) loadedWebFonts.add(clean);
+        for (const sheet of document.styleSheets) {
+          let rlist;
+          try {
+            rlist = sheet.cssRules;
+          } catch {
+            continue;
+          }
+          if (!rlist) continue;
+          for (const r of rlist) {
+            if (r instanceof CSSImportRule && r.href) {
+              parseGoogleFontsHref(r.href, declaredGoogleFonts);
             }
           }
         }
 
-        const normalizeFontStack = (val) => {
-          const fams = splitTop(val, ',').map((x) => x.trim()).filter(Boolean);
-          if (fams.length <= 1) return val;
-          const orig = fams.join(', ');
-          const webIdx = fams.findIndex((f) => loadedWebFonts.has(unquoteFont(f).toLowerCase()));
-          let next;
-          if (webIdx > 0) {
-            const copy = fams.slice();
-            const chosen = copy.splice(webIdx, 1)[0];
-            copy.unshift(chosen);
-            next = copy.join(', ');
-          } else if (webIdx === 0) {
-            next = orig;
-          } else {
-            const copy = fams.slice();
-            while (copy.length > 1 && LEADING_UNSAFE_FONTS_RE.test(unquoteFont(copy[0]))) {
-              copy.shift();
+        const fontFaceStatuses = new Map();
+        if (document.fonts) {
+          for (const f of document.fonts) {
+            if (!f.family) continue;
+            const clean = unquoteFont(f.family).toLowerCase();
+            if (!clean) continue;
+            if (!fontFaceStatuses.has(clean)) fontFaceStatuses.set(clean, new Set());
+            fontFaceStatuses.get(clean).add(f.status);
+          }
+        }
+
+        const loadedWebFonts = new Set();
+        for (const [clean, statuses] of fontFaceStatuses) {
+          if (SAFE_GENERIC_FONTS.has(clean)) continue;
+          let isLoaded = statuses.has('loaded');
+          if (!isLoaded && document.fonts && typeof document.fonts.check === 'function') {
+            try {
+              isLoaded = document.fonts.check(`16px "${clean.replace(/"/g, '\\"')}"`);
+            } catch {
+              isLoaded = false;
             }
-            if (copy.length > 1 && unquoteFont(copy[0]).toLowerCase() === 'system-ui') {
-              const realIdx = copy.findIndex(
-                (f, idx) => idx > 0 && !GENERIC_FONTS_RE.test(unquoteFont(f)) && !LEADING_UNSAFE_FONTS_RE.test(unquoteFont(f))
-              );
-              if (realIdx > 0) {
-                const real = copy.splice(realIdx, 1)[0];
-                copy.unshift(real);
+          }
+          if (isLoaded) loadedWebFonts.add(clean);
+        }
+        if (IS_OFFLINE) {
+          for (const fam of declaredGoogleFonts) {
+            if (!fontFaceStatuses.has(fam)) loadedWebFonts.add(fam);
+          }
+        }
+
+        // Measure rendered generic fallback via canvas when a stack lacks any generic keyword.
+        const fontProbeCanvas = document.createElement('canvas');
+        const fontProbeCtx = fontProbeCanvas.getContext('2d');
+        const PROBE_STR = 'Hamburgefonstiv 0123456789 Il1| O0Q gaeftryWM @#%&';
+        const measureStack = (ff) => {
+          if (!fontProbeCtx) return null;
+          fontProbeCtx.font = `normal 400 72px ${ff}`;
+          const m1 = fontProbeCtx.measureText(PROBE_STR);
+          const mI = fontProbeCtx.measureText('iiiiiiiiii');
+          const mW = fontProbeCtx.measureText('WWWWWWWWWW');
+          return {
+            w1: m1.width,
+            wI: mI.width,
+            wW: mW.width,
+            asc: m1.fontBoundingBoxAscent || m1.actualBoundingBoxAscent || 0,
+            desc: m1.fontBoundingBoxDescent || m1.actualBoundingBoxDescent || 0,
+          };
+        };
+        const genericProbeMetrics = {
+          'system-ui': measureStack('system-ui'),
+          'sans-serif': measureStack('sans-serif'),
+          serif: measureStack('serif'),
+          monospace: measureStack('monospace'),
+        };
+        const renderedGenericCache = new Map();
+        const detectRenderedGeneric = (stackStr) => {
+          if (renderedGenericCache.has(stackStr)) return renderedGenericCache.get(stackStr);
+          const m = measureStack(stackStr);
+          let best = null;
+          if (m) {
+            let bestDist = Infinity;
+            for (const g of ['sans-serif', 'system-ui', 'serif', 'monospace']) {
+              const gm = genericProbeMetrics[g];
+              if (!gm) continue;
+              const d = Math.abs(m.w1 - gm.w1) + Math.abs(m.wI - gm.wI) + Math.abs(m.wW - gm.wW) + Math.abs(m.asc - gm.asc);
+              if (d < bestDist) {
+                bestDist = d;
+                best = g;
               }
             }
-            next = copy.join(', ');
+            if (bestDist > 20) best = null;
           }
-          if (next !== orig) quirks.font_stacks_reordered += 1;
+          renderedGenericCache.set(stackStr, best);
+          return best;
+        };
+
+        const normalizeFontStack = (val) => {
+          const orig = String(val || '').trim();
+          if (!orig) return orig;
+          const fams = splitTop(orig, ',').map((x) => x.trim()).filter(Boolean);
+          const hasGeneric = fams.some((f) => SAFE_GENERIC_FONTS.has(unquoteFont(f).toLowerCase()));
+          const hasWeb = fams.some((f) => loadedWebFonts.has(unquoteFont(f).toLowerCase()));
+          const renderedGeneric = !hasWeb && !hasGeneric ? detectRenderedGeneric(orig) : null;
+          const next = normalizeFontFamilyShared(orig, loadedWebFonts, { renderedGeneric });
+          if (next !== orig) {
+            quirks.font_stacks_reordered += 1;
+            if (!fontStackRewritesMap.has(orig)) fontStackRewritesMap.set(orig, next);
+          }
           return next;
         };
 
@@ -886,8 +1006,7 @@ async function convertHtmlToOxygen(opts) {
             } else if (typeof CSSKeyframesRule !== 'undefined' && r instanceof CSSKeyframesRule) {
               keyframesCss.push(r.cssText);
             } else if (r instanceof CSSFontFaceRule) {
-              const fam = unquoteFont(r.style.getPropertyValue('font-family')).toLowerCase();
-              if (fam) loadedWebFonts.add(fam);
+              // Availability already verified via document.fonts / document.fonts.check()
             } else if (r instanceof CSSImportRule) {
               // Ignored (Google Fonts are auto-loaded by Oxygen via font-family)
             } else if (typeof CSSLayerStatementRule !== 'undefined' && r instanceof CSSLayerStatementRule) {
@@ -946,6 +1065,191 @@ async function convertHtmlToOxygen(opts) {
             if (/^on[a-z]+$/i.test(attr.name)) strippedEventHandlers += 1;
           }
         }
+
+        // Shared UA default computation (derives un-authored UA defaults from reference computed styles
+        // so Oxygen's Modern Normalize zeroing of margin/padding/form-control typography doesn't break parity).
+        const UA_TAGS_SEL =
+          'h1,h2,h3,h4,h5,h6,p,pre,dl,dd,ul,ol,menu,blockquote,figure,hr,strong,b,small,td,th,details,summary,fieldset,legend,button,input,select,textarea';
+        const UA_EM_DEFAULTS = {
+          h1: { 'margin-top': '0.67em', 'margin-bottom': '0.67em', 'font-size': '2em', 'font-weight': 'bold' },
+          h2: { 'margin-top': '0.83em', 'margin-bottom': '0.83em', 'font-size': '1.5em', 'font-weight': 'bold' },
+          h3: { 'margin-top': '1em', 'margin-bottom': '1em', 'font-size': '1.17em', 'font-weight': 'bold' },
+          h4: { 'margin-top': '1.33em', 'margin-bottom': '1.33em', 'font-weight': 'bold' },
+          h5: { 'margin-top': '1.67em', 'margin-bottom': '1.67em', 'font-size': '0.83em', 'font-weight': 'bold' },
+          h6: { 'margin-top': '2.33em', 'margin-bottom': '2.33em', 'font-size': '0.67em', 'font-weight': 'bold' },
+          p: { 'margin-top': '1em', 'margin-bottom': '1em' },
+          pre: { 'margin-top': '1em', 'margin-bottom': '1em' },
+          dl: { 'margin-top': '1em', 'margin-bottom': '1em' },
+          ul: { 'margin-top': '1em', 'margin-bottom': '1em' },
+          ol: { 'margin-top': '1em', 'margin-bottom': '1em' },
+          menu: { 'margin-top': '1em', 'margin-bottom': '1em' },
+          blockquote: { 'margin-top': '1em', 'margin-bottom': '1em' },
+          figure: { 'margin-top': '1em', 'margin-bottom': '1em' },
+          hr: { 'margin-top': '0.5em', 'margin-bottom': '0.5em' },
+        };
+        const FORM_CONTROL_TAGS = new Set(['button', 'input', 'select', 'textarea']);
+        const UA_PADDING_TAGS = new Set(['button', 'input', 'select', 'textarea', 'td', 'th', 'fieldset', 'legend', 'summary', 'details']);
+        const UA_MARGIN_TAGS = new Set(['button', 'input', 'select', 'textarea', 'fieldset', 'summary', 'details']);
+        const UA_BORDER_TAGS = new Set(['button', 'input', 'select', 'textarea', 'hr', 'fieldset']);
+
+        const isNonZeroPxVal = (v) => {
+          if (!v || v === '0px' || v === 'none' || v === 'auto') return false;
+          const n = parseFloat(v);
+          return Number.isFinite(n) && Math.abs(n) > 0.001;
+        };
+        const isNonTransparentVal = (v) => Boolean(v && v !== 'rgba(0, 0, 0, 0)' && v !== 'transparent');
+
+        const computeUaDefaults = (el, aprops) => {
+          const tag = el.tagName.toLowerCase();
+          if (tag === 'input' && String(el.getAttribute('type') || '').toLowerCase() === 'hidden') return [];
+          const cs = getComputedStyle(el);
+          const pcs = getComputedStyle(el.parentElement || body);
+          const out = []; // Array<[prop, val]>
+
+          // 1. Headings: override Oxygen's built-in h1-h6 { line-height: 1.2 }
+          if (/^h[1-6]$/.test(tag) && !aprops.has('line-height')) {
+            out.push(['line-height', 'inherit']);
+          }
+
+          // 2. Em-relative margins & heading size/weight
+          const emMap = UA_EM_DEFAULTS[tag];
+          if (emMap) {
+            for (const [p, emVal] of Object.entries(emMap)) {
+              if (aprops.has(p)) continue;
+              const cv = cs.getPropertyValue(p);
+              if (p.startsWith('margin')) {
+                if (isNonZeroPxVal(cv)) out.push([p, emVal]);
+              } else if (p === 'font-size') {
+                if (cv !== pcs.fontSize) out.push([p, emVal]);
+              } else if (p === 'font-weight') {
+                if (cv !== pcs.fontWeight) out.push([p, emVal]);
+              }
+            }
+          }
+
+          // 3. Lists: logical padding-inline-start & explicit list-style-type: none when reset
+          if (tag === 'ul' || tag === 'ol' || tag === 'menu') {
+            if (!aprops.has('padding-left') && !aprops.has('padding-right') && !aprops.has('padding-inline-start')) {
+              const pis = cs.getPropertyValue('padding-inline-start');
+              if (isNonZeroPxVal(pis)) out.push(['padding-inline-start', pis]);
+            }
+            if (!aprops.has('list-style-type') && cs.listStyleType === 'none') {
+              out.push(['list-style-type', 'none']);
+            }
+          }
+
+          // 4. dd / blockquote / figure logical inline margins
+          if (tag === 'dd') {
+            if (!aprops.has('margin-left') && !aprops.has('margin-right') && !aprops.has('margin-inline-start')) {
+              const mis = cs.getPropertyValue('margin-inline-start');
+              if (isNonZeroPxVal(mis)) out.push(['margin-inline-start', mis]);
+            }
+          }
+          if (tag === 'blockquote' || tag === 'figure') {
+            if (!aprops.has('margin-left') && !aprops.has('margin-inline-start')) {
+              const mis = cs.getPropertyValue('margin-inline-start');
+              if (isNonZeroPxVal(mis)) out.push(['margin-inline-start', mis]);
+            }
+            if (!aprops.has('margin-right') && !aprops.has('margin-inline-end')) {
+              const mie = cs.getPropertyValue('margin-inline-end');
+              if (isNonZeroPxVal(mie)) out.push(['margin-inline-end', mie]);
+            }
+          }
+
+          // 5. strong / b / th / small / summary
+          if ((tag === 'strong' || tag === 'b' || tag === 'th') && !aprops.has('font-weight') && cs.fontWeight !== pcs.fontWeight) {
+            out.push(['font-weight', cs.fontWeight]);
+          }
+          if (tag === 'th' && !aprops.has('text-align') && cs.textAlign !== pcs.textAlign) {
+            out.push(['text-align', cs.textAlign]);
+          }
+          if (tag === 'small' && !aprops.has('font-size') && cs.fontSize !== pcs.fontSize) {
+            out.push(['font-size', cs.fontSize]);
+          }
+          if (tag === 'summary' && !aprops.has('display') && cs.display === 'list-item') {
+            out.push(['display', 'list-item']);
+          }
+          if ((tag === 'input' || tag === 'textarea' || tag === 'hr') && !aprops.has('box-sizing') && cs.boxSizing === 'content-box') {
+            out.push(['box-sizing', 'content-box']);
+          }
+          if (tag === 'pre' && !aprops.has('font-family') && cs.fontFamily !== pcs.fontFamily) {
+            const nf = normalizeFontStack(cs.fontFamily);
+            if (nf) out.push(['font-family', nf]);
+          }
+
+          // 6. Controls, table cells, fieldset, legend, summary/details: padding derived from computed styles
+          if (UA_PADDING_TAGS.has(tag)) {
+            for (const side of ['top', 'right', 'bottom', 'left']) {
+              const p = `padding-${side}`;
+              if (aprops.has(p)) continue;
+              const cv = cs.getPropertyValue(p);
+              if (isNonZeroPxVal(cv)) out.push([p, cv]);
+            }
+          }
+
+          // 7. Controls, fieldset, summary/details: non-zero UA margins derived from computed styles
+          if (UA_MARGIN_TAGS.has(tag)) {
+            for (const side of ['top', 'right', 'bottom', 'left']) {
+              const p = `margin-${side}`;
+              if (aprops.has(p)) continue;
+              const cv = cs.getPropertyValue(p);
+              if (isNonZeroPxVal(cv)) out.push([p, cv]);
+            }
+          }
+
+          // 8. Controls, hr, fieldset: UA borders derived from computed styles (full width style color)
+          if (UA_BORDER_TAGS.has(tag)) {
+            const sides = [];
+            for (const side of ['top', 'right', 'bottom', 'left']) {
+              if (
+                aprops.has(`border-${side}-width`) ||
+                aprops.has(`border-${side}-style`) ||
+                aprops.has(`border-${side}-color`)
+              ) {
+                continue;
+              }
+              const bw = cs.getPropertyValue(`border-${side}-width`);
+              const bs = cs.getPropertyValue(`border-${side}-style`);
+              const bc = cs.getPropertyValue(`border-${side}-color`);
+              if (bs && bs !== 'none' && isNonZeroPxVal(bw)) {
+                sides.push([side, `${bw} ${bs} ${bc}`]);
+              }
+            }
+            if (sides.length === 4 && sides.every((s) => s[1] === sides[0][1])) {
+              out.push(['border', sides[0][1]]);
+            } else {
+              for (const [side, val] of sides) out.push([`border-${side}`, val]);
+            }
+          }
+
+          // 9. Form controls: UA background, color, typography, button text-align
+          if (FORM_CONTROL_TAGS.has(tag)) {
+            if (!aprops.has('background-color') && !aprops.has('background-image') && isNonTransparentVal(cs.backgroundColor)) {
+              out.push(['background-color', cs.backgroundColor]);
+            }
+            if (!aprops.has('color') && cs.color !== pcs.color) {
+              out.push(['color', cs.color]);
+            }
+            if (!aprops.has('font-family') && cs.fontFamily !== pcs.fontFamily) {
+              const nf = normalizeFontStack(cs.fontFamily);
+              if (nf) out.push(['font-family', nf]);
+            }
+            if (!aprops.has('font-size') && cs.fontSize !== pcs.fontSize) {
+              out.push(['font-size', cs.fontSize]);
+            }
+            if (!aprops.has('font-weight') && cs.fontWeight !== pcs.fontWeight) {
+              out.push(['font-weight', cs.fontWeight]);
+            }
+            if (!aprops.has('line-height') && (cs.lineHeight !== pcs.lineHeight || cs.lineHeight === 'normal')) {
+              out.push(['line-height', cs.lineHeight]);
+            }
+            if (tag === 'button' && !aprops.has('text-align') && cs.textAlign !== pcs.textAlign) {
+              out.push(['text-align', cs.textAlign]);
+            }
+          }
+
+          return out;
+        };
 
         // Helper: strip layout props sitting next to display:none and move to showing breakpoint(s)
         const moveDisplayNoneLayoutProps = (ruleListBySel) => {
@@ -1038,6 +1342,25 @@ async function convertHtmlToOxygen(opts) {
           return { minW, maxW };
         };
 
+        const recordRemap = (origQuery, band, diffMin, diffMax) => {
+          const q = String(origQuery || '').trim();
+          if (!q) return;
+          if (diffMax !== null && diffMin > diffMax) return;
+          const oxyBp = band ? band.id : 'unmatched';
+          const oxyQuery = band ? band.mediaQuery || 'base (unconditional)' : 'none (outside probed range)';
+          const key = `${q}|${oxyBp}|${diffMin}|${diffMax}`;
+          if (breakpointRemapsMap.has(key)) return;
+          const probeWidth =
+            diffMax !== null ? Math.floor((diffMin + diffMax) / 2) : Math.min(2400, diffMin + 20);
+          breakpointRemapsMap.set(key, {
+            original_query: q,
+            oxygen_breakpoint: oxyBp,
+            oxygen_media_query: oxyQuery,
+            diff_range_px: [diffMin, diffMax],
+            probe_width: probeWidth,
+          });
+        };
+
         // ============================================================
         // MODE A: MERGED (Tailwind CDN, hybrid Tailwind, or min-width CSS)
         // ============================================================
@@ -1048,7 +1371,52 @@ async function convertHtmlToOxygen(opts) {
           ];
           const SKIP_STATES = new Set(['ANC', '::selection', '::backdrop', '::file-selector-button', '::marker']);
           const matches = new Map();
+          const checkedMergedMedia = new Set();
           let order = 0;
+
+          const checkMergedMediaRemap = (mediaConds, range) => {
+            if (!mediaConds || mediaConds.length === 0) return;
+            const origQuery = mediaConds.join(' and ').trim();
+            if (!origQuery || checkedMergedMedia.has(origQuery)) return;
+            checkedMergedMedia.add(origQuery);
+            const bandMin = (idx) => (idx + 1 < BANDS.length ? BANDS[idx + 1].maxWidth + 1 : 0);
+            const bandMax = (idx) => (idx === 0 ? Infinity : BANDS[idx].maxWidth);
+            const active = [];
+            for (let bi = 0; bi < BANDS.length; bi += 1) {
+              if (BANDS[bi].probeWidth >= range.minW && BANDS[bi].probeWidth <= range.maxW) active.push(bi);
+            }
+            if (active.length === 0) {
+              if (range.minW > 0 && range.maxW >= 1e8) {
+                recordRemap(origQuery, null, Math.ceil(range.minW), null);
+              } else if (range.maxW < 1e8) {
+                recordRemap(origQuery, null, Math.max(0, Math.ceil(range.minW)), Math.floor(range.maxW));
+              }
+              return;
+            }
+            const oxyMin = bandMin(active[active.length - 1]);
+            const oxyMax = bandMax(active[0]);
+            if (range.minW > 0 && Math.abs(range.minW - oxyMin) > 0.5) {
+              const transIdx = active[active.length - 1] + 1;
+              const transBand = transIdx < BANDS.length ? BANDS[transIdx] : BANDS[0];
+              if (range.minW < oxyMin) {
+                recordRemap(origQuery, transBand, Math.ceil(range.minW), Math.floor(oxyMin) - 1);
+              } else {
+                recordRemap(origQuery, transBand, Math.ceil(oxyMin), Math.floor(range.minW) - 1);
+              }
+            }
+            if (range.maxW < 1e8) {
+              const topBand = BANDS[active[0]];
+              if (oxyMax === Infinity) {
+                recordRemap(origQuery, topBand, Math.floor(range.maxW) + 1, null);
+              } else if (Math.abs(range.maxW - oxyMax) > 0.5) {
+                if (range.maxW > oxyMax) {
+                  recordRemap(origQuery, topBand, Math.floor(oxyMax) + 1, Math.floor(range.maxW));
+                } else {
+                  recordRemap(origQuery, topBand, Math.floor(range.maxW) + 1, Math.floor(oxyMax));
+                }
+              }
+            }
+          };
 
           for (const { rule, mediaConds } of allStyleRules) {
             const range = parseMediaRange(mediaConds);
@@ -1058,6 +1426,7 @@ async function convertHtmlToOxygen(opts) {
             }
             const decls = parseDecls(rule.style.cssText);
             if (!decls.length) continue;
+            let matchedAnyEl = false;
 
             for (let part of splitTop(rule.selectorText, ',')) {
               part = part.trim();
@@ -1098,6 +1467,7 @@ async function convertHtmlToOxygen(opts) {
                 if (!(el === body || body.contains(el))) continue;
                 if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') continue;
                 if (['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName)) continue;
+                matchedAnyEl = true;
                 if (!matches.has(el)) matches.set(el, []);
                 matches.get(el).push({
                   state,
@@ -1109,6 +1479,9 @@ async function convertHtmlToOxygen(opts) {
                   star: matchSel === '*',
                 });
               }
+            }
+            if (matchedAnyEl && mediaConds.length > 0) {
+              checkMergedMediaRemap(mediaConds, range);
             }
           }
 
@@ -1190,7 +1563,56 @@ async function convertHtmlToOxygen(opts) {
           };
 
           const scratch = document.createElement('div');
+          const uaScratch = document.createElement('div');
           const BORDER_TAGS = new Set(['button', 'input', 'select', 'textarea', 'hr', 'fieldset', 'img', 'table', 'iframe']);
+          const uaDefaultsCache = new Map();
+          const svgSizeCache = new Map();
+          const htmlBgColor = getComputedStyle(htmlEl).backgroundColor;
+          const bodyCsInit = getComputedStyle(body);
+          const bodyBgColor = bodyCsInit.backgroundColor;
+          const bodyFontFamily = normalizeFontStack(bodyCsInit.fontFamily);
+          const bodyMargins = {
+            top: bodyCsInit.marginTop,
+            right: bodyCsInit.marginRight,
+            bottom: bodyCsInit.marginBottom,
+            left: bodyCsInit.marginLeft,
+          };
+
+          const getMergedUaDefaults = (el, list) => {
+            if (uaDefaultsCache.has(el)) return uaDefaultsCache.get(el);
+            const tag = el === body ? 'body' : el.tagName.toLowerCase();
+            if (el === body || !el.matches(UA_TAGS_SEL)) {
+              uaDefaultsCache.set(el, []);
+              return [];
+            }
+            const w0 = BANDS[0].probeWidth;
+            const aprops = new Set();
+            for (const m of list) {
+              if (m.state !== '' || w0 < m.minW || w0 > m.maxW) continue;
+              for (const d of m.decls) {
+                if (d.prop.startsWith('--')) continue;
+                uaScratch.removeAttribute('style');
+                uaScratch.style.setProperty(d.prop, d.val);
+                for (let i = 0; i < uaScratch.style.length; i += 1) aprops.add(uaScratch.style[i]);
+                aprops.add(d.prop);
+              }
+            }
+            const res = computeUaDefaults(el, aprops);
+            if (res.length > 0) quirks.ua_defaults_restated += 1;
+            uaDefaultsCache.set(el, res);
+            return res;
+          };
+
+          const getSvgSize = (el) => {
+            if (svgSizeCache.has(el)) return svgSizeCache.get(el);
+            const rr = el.getBoundingClientRect();
+            const sw = parseFloat(el.getAttribute('width')) || rr.width;
+            const sh = parseFloat(el.getAttribute('height')) || rr.height;
+            const sz = sw > 0 && sh > 0 ? [Math.round(sw), Math.round(sh)] : null;
+            if (sz) quirks.svg_sizes_synthesized += 1;
+            svgSizeCache.set(el, sz);
+            return sz;
+          };
 
           const effectiveMap = (el, list, state, bandIdx) => {
             const w = BANDS[bandIdx].probeWidth;
@@ -1242,11 +1664,15 @@ async function convertHtmlToOxygen(opts) {
               }
             }
 
-            // Ensure h1-h6 override Oxygen's built-in 1.2 line-height
-            if (state === '' && /^h[1-6]$/.test(tag) && !scratch.style.getPropertyValue('line-height')) {
-              scratch.style.setProperty('line-height', 'inherit');
-              quirks.ua_defaults_restated += 1;
-              any = true;
+            // Apply computed UA defaults for any element/property not authored (consistent across bands)
+            if (state === '' && el !== body) {
+              const uaDecls = getMergedUaDefaults(el, list);
+              for (const [up, uv] of uaDecls) {
+                if (!scratch.style.getPropertyValue(up)) {
+                  scratch.style.setProperty(up, uv);
+                  any = true;
+                }
+              }
             }
 
             // Ensure ul/ol that had list-style stripped by Preflight emit list-style: none (Oxygen Modern Normalize keeps markers!)
@@ -1254,42 +1680,46 @@ async function convertHtmlToOxygen(opts) {
               const lst = getComputedStyle(el).listStyleType;
               if (lst === 'none') {
                 scratch.style.setProperty('list-style-type', 'none');
-                quirks.ua_defaults_restated += 1;
                 any = true;
               }
             }
 
-            // Ensure inline <svg> carries explicit rendered size (Oxygen wraps <svg> in a 1em div)
-            if (state === '' && tag === 'svg' && bandIdx === 0) {
+            // Ensure inline <svg> carries explicit rendered size across all bands (Oxygen wraps <svg> in a 1em div)
+            if (state === '' && tag === 'svg') {
               if (!scratch.style.getPropertyValue('width') && !scratch.style.getPropertyValue('height')) {
-                const rr = el.getBoundingClientRect();
-                const sw = parseFloat(el.getAttribute('width')) || rr.width;
-                const sh = parseFloat(el.getAttribute('height')) || rr.height;
-                if (sw > 0 && sh > 0) {
-                  scratch.style.setProperty('width', `${Math.round(sw)}px`);
-                  scratch.style.setProperty('height', `${Math.round(sh)}px`);
+                const sz = getSvgSize(el);
+                if (sz) {
+                  scratch.style.setProperty('width', `${sz[0]}px`);
+                  scratch.style.setProperty('height', `${sz[1]}px`);
                   scratch.style.setProperty('flex-shrink', '0');
-                  quirks.svg_sizes_synthesized += 1;
                   any = true;
                 }
               }
             }
 
             // Carry html background onto body wrapper if body background is transparent and html has one,
-            // and ensure body background fills full viewport height like <body> does.
-            if (el === body && state === '' && bandIdx === 0) {
-              if (!scratch.style.getPropertyValue('background-color')) {
-                const hBg = getComputedStyle(htmlEl).backgroundColor;
-                if (hBg && hBg !== 'rgba(0, 0, 0, 0)' && hBg !== 'transparent') {
-                  scratch.style.setProperty('background-color', hBg);
+            // restate un-authored body UA font-family/margin (Oxygen Modern Normalize overrides them),
+            // and ensure body background fills full viewport height like <body> does (consistent across bands).
+            if (el === body && state === '') {
+              if (!scratch.style.getPropertyValue('font-family') && bodyFontFamily) {
+                scratch.style.setProperty('font-family', bodyFontFamily);
+                any = true;
+              }
+              for (const side of ['top', 'right', 'bottom', 'left']) {
+                if (!scratch.style.getPropertyValue(`margin-${side}`) && isNonZeroPxVal(bodyMargins[side])) {
+                  scratch.style.setProperty(`margin-${side}`, bodyMargins[side]);
                   any = true;
                 }
               }
-              const bBg = scratch.style.getPropertyValue('background-color') || getComputedStyle(body).backgroundColor;
+              if (!scratch.style.getPropertyValue('background-color')) {
+                if (isNonTransparentVal(htmlBgColor)) {
+                  scratch.style.setProperty('background-color', htmlBgColor);
+                  any = true;
+                }
+              }
+              const bBg = scratch.style.getPropertyValue('background-color') || bodyBgColor;
               if (
-                bBg &&
-                bBg !== 'rgba(0, 0, 0, 0)' &&
-                bBg !== 'transparent' &&
+                isNonTransparentVal(bBg) &&
                 !scratch.style.getPropertyValue('min-height') &&
                 !scratch.style.getPropertyValue('height')
               ) {
@@ -1459,6 +1889,8 @@ async function convertHtmlToOxygen(opts) {
               root_px_by_band: ROOT_PX_BY_BAND,
             },
             quirks,
+            font_stack_rewrites: [...fontStackRewritesMap.entries()].map(([from, to]) => ({ from, to })),
+            breakpoint_remaps: [...breakpointRemapsMap.values()],
             raw_custom_css_props: [...rawCustomCssProps].sort(),
             warnings,
             dropped_media: [...new Set(droppedMedia)],
@@ -1480,10 +1912,12 @@ async function convertHtmlToOxygen(opts) {
         // ============================================================
         // MODE B: PRESERVE (authored CSS with max-width breakpoints)
         // ============================================================
-        const bpForCond = (conds) => {
-          if (!conds || conds.length === 0) return 0;
+        const bpInfoForCond = (conds) => {
+          if (!conds || conds.length === 0) return { bpIdx: 0, origMaxW: null, origQuery: '' };
           const joined = conds.join(' and ').trim();
-          if (/prefers-|print|orientation:|hover:|pointer:/i.test(joined)) return -1;
+          if (/prefers-|print|orientation:|hover:|pointer:/i.test(joined)) {
+            return { bpIdx: -1, origMaxW: null, origQuery: joined };
+          }
           // Extract tightest max-width in px/em/rem
           let maxW = Infinity;
           let found = false;
@@ -1493,17 +1927,44 @@ async function convertHtmlToOxygen(opts) {
             if (val < maxW) maxW = val;
             found = true;
           }
-          if (!found) return -1;
-          if (maxW >= BANDS[0].probeWidth) return 0;
-          for (let i = 1; i < BANDS.length; i += 1) {
-            if (maxW >= BANDS[i].probeWidth) return i;
+          if (!found) return { bpIdx: -1, origMaxW: null, origQuery: joined };
+          let bpIdx = BANDS.length - 1;
+          if (maxW >= BANDS[0].probeWidth) {
+            bpIdx = 0;
+          } else {
+            for (let i = 1; i < BANDS.length; i += 1) {
+              if (maxW >= BANDS[i].probeWidth) {
+                bpIdx = i;
+                break;
+              }
+            }
           }
-          return BANDS.length - 1;
+          return { bpIdx, origMaxW: maxW, origQuery: joined };
         };
 
-        // Discover declared custom properties so we prefix only page-declared variables
+        const recordPreserveRemap = (bpInfo) => {
+          if (!bpInfo || bpInfo.origMaxW === null || bpInfo.bpIdx < 0) return;
+          const targetBand = BANDS[bpInfo.bpIdx];
+          const targetMaxW = targetBand.maxWidth;
+          if (targetMaxW === null) {
+            recordRemap(bpInfo.origQuery, targetBand, Math.floor(bpInfo.origMaxW) + 1, null);
+          } else if (Math.abs(bpInfo.origMaxW - targetMaxW) > 0.5) {
+            if (bpInfo.origMaxW > targetMaxW) {
+              recordRemap(bpInfo.origQuery, targetBand, Math.floor(targetMaxW) + 1, Math.floor(bpInfo.origMaxW));
+            } else {
+              recordRemap(bpInfo.origQuery, targetBand, Math.floor(bpInfo.origMaxW) + 1, Math.floor(targetMaxW));
+            }
+          }
+        };
+
+        // Discover declared custom properties (and which ones are referenced by font-family)
         const varNames = new Set();
+        const fontVarNames = new Set();
         for (const { rule } of allStyleRules) {
+          const ff = rule.style.getPropertyValue('font-family');
+          if (ff && ff.includes('var(')) {
+            for (const m of ff.matchAll(/var\(\s*(--[\w-]+)/g)) fontVarNames.add(m[1]);
+          }
           for (let i = 0; i < rule.style.length; i += 1) {
             const prop = rule.style[i];
             if (prop.startsWith('--')) {
@@ -1562,12 +2023,14 @@ async function convertHtmlToOxygen(opts) {
         let srcOrder = 0;
 
         for (const { rule, mediaConds } of allStyleRules) {
-          const bpIdx = bpForCond(mediaConds);
+          const bpInfo = bpInfoForCond(mediaConds);
+          const bpIdx = bpInfo.bpIdx;
           if (bpIdx < 0) {
             droppedMedia.push(mediaConds.join(' and '));
             continue;
           }
           const htmlPx = ROOT_PX_BY_BAND[bpIdx] || 16;
+          if (bpInfo.origMaxW !== null) recordPreserveRemap(bpInfo);
 
           for (let sel of splitTop(rule.selectorText, ',')) {
             sel = sel.trim();
@@ -1581,9 +2044,17 @@ async function convertHtmlToOxygen(opts) {
                 const v = rule.style.getPropertyValue(p);
                 const imp = rule.style.getPropertyPriority(p) ? ' !important' : '';
                 if (p.startsWith('--')) {
-                  // Normalize Google Font values stored in :root variables too
-                  const normVal = /font/i.test(p) && v.includes(',') ? normalizeFontStack(v) : v;
-                  varDecls.push(`--${P}${p.slice(2)}: ${convertRemStr(simplifyCalcStr(renameVars(normVal)), htmlPx)}${imp};`);
+                  // Normalize font-family stacks stored in :root variables too
+                  const isFontVar =
+                    fontVarNames.has(p) ||
+                    /(?:^--font$|font[-_]?family|font[-_]?(?:sans|serif|mono|display|heading|body|text|code|ui|alt|primary|secondary))/i.test(p) ||
+                    (/font/i.test(p) &&
+                      !/font[-_]?(?:size|weight|style|stretch|variant|optical|feature|kerning|line)/i.test(p) &&
+                      v.includes(','));
+                  const normVal = isFontVar ? normalizeFontStack(v) : v;
+                  const finalVal = convertRemStr(simplifyCalcStr(renameVars(normVal)), htmlPx);
+                  rootVarValues.set(`--${P}${p.slice(2)}`, finalVal.trim());
+                  varDecls.push(`--${P}${p.slice(2)}: ${finalVal}${imp};`);
                 } else if (
                   p !== 'font-size' &&
                   !p.startsWith('-webkit-text-size') &&
@@ -1677,48 +2148,27 @@ async function convertHtmlToOxygen(opts) {
           }
         }
 
-        // Restate UA defaults that Oxygen's Modern Normalize strips + h1-h6 line-height:1.2 override
-        const UA = {
-          h1: { 'line-height': 'inherit', 'margin-top': '0.67em', 'margin-bottom': '0.67em', 'font-size': '2em', 'font-weight': 'bold' },
-          h2: { 'line-height': 'inherit', 'margin-top': '0.83em', 'margin-bottom': '0.83em', 'font-size': '1.5em', 'font-weight': 'bold' },
-          h3: { 'line-height': 'inherit', 'margin-top': '1em', 'margin-bottom': '1em', 'font-size': '1.17em', 'font-weight': 'bold' },
-          h4: { 'line-height': 'inherit', 'margin-top': '1.33em', 'margin-bottom': '1.33em', 'font-weight': 'bold' },
-          h5: { 'line-height': 'inherit', 'margin-top': '1.67em', 'margin-bottom': '1.67em', 'font-size': '0.83em', 'font-weight': 'bold' },
-          h6: { 'line-height': 'inherit', 'margin-top': '2.33em', 'margin-bottom': '2.33em', 'font-size': '0.67em', 'font-weight': 'bold' },
-          p: { 'margin-top': '1em', 'margin-bottom': '1em' },
-          dl: { 'margin-top': '1em', 'margin-bottom': '1em' },
-          ul: { 'margin-top': '1em', 'margin-bottom': '1em', 'padding-inline-start': '40px' },
-          ol: { 'margin-top': '1em', 'margin-bottom': '1em', 'padding-inline-start': '40px' },
-          dd: { 'margin-inline-start': '40px' },
-          blockquote: { 'margin-top': '1em', 'margin-bottom': '1em', 'margin-left': '40px', 'margin-right': '40px' },
-          figure: { 'margin-top': '1em', 'margin-bottom': '1em', 'margin-left': '40px', 'margin-right': '40px' },
-          strong: { 'font-weight': 'bold' },
-          b: { 'font-weight': 'bold' },
-          th: { 'font-weight': 'bold' },
-          hr: { 'border-top-width': '1px', 'border-style': 'inset', 'margin-top': '0.5em', 'margin-bottom': '0.5em' },
-          button: { 'font-family': '', 'font-size': '', 'line-height': '' },
-          input: { 'font-family': '', 'font-size': '', 'line-height': '' },
-          select: { 'font-family': '', 'font-size': '', 'line-height': '' },
-          textarea: { 'font-family': '', 'font-size': '', 'line-height': '' },
-          fieldset: { 'border-width': '2px', 'border-style': 'groove', 'padding': '0.35em 0.75em 0.625em' },
-        };
-
+        // Restate UA defaults that Oxygen's Modern Normalize or element mappings strip
+        const PSEUDO_SKIP_RE = /::?(hover|focus-visible|focus-within|focus|active|visited|before|after|placeholder|marker|selection|disabled|checked)/i;
+        const baseStyleRules = allStyleRules.filter(({ mediaConds }) => !mediaConds || mediaConds.length === 0);
         const uaRules = new Map();
-        for (const el of wrapper.querySelectorAll(Object.keys(UA).join(','))) {
+        for (const el of wrapper.querySelectorAll(UA_TAGS_SEL)) {
           if (el.closest('svg')) continue;
           const tag = el.tagName.toLowerCase();
-          const cs = getComputedStyle(el);
-          const pcs = getComputedStyle(el.parentElement || body);
-          const need = [];
           const aprops = new Set();
-          for (const { rule } of allStyleRules) {
+          for (const { rule } of baseStyleRules) {
             let matched = false;
-            try {
-              matched = el.matches(
-                rule.selectorText.replace(/::?(hover|focus-visible|focus-within|focus|active|visited|before|after|placeholder)/g, '')
-              );
-            } catch {
-              matched = false;
+            for (const rawPart of splitTop(rule.selectorText, ',')) {
+              const p = rawPart.trim();
+              if (!p || PSEUDO_SKIP_RE.test(p)) continue;
+              try {
+                if (el.matches(p.replace(/^body\b/, '[data-oxy-skill-wrap]'))) {
+                  matched = true;
+                  break;
+                }
+              } catch {
+                // ignore
+              }
             }
             if (matched) {
               for (let i = 0; i < rule.style.length; i += 1) aprops.add(rule.style[i]);
@@ -1726,32 +2176,9 @@ async function convertHtmlToOxygen(opts) {
           }
           for (let i = 0; i < el.style.length; i += 1) aprops.add(el.style[i]);
 
-          for (const [p, v] of Object.entries(UA[tag])) {
-            if (v === '') {
-              if (aprops.has(p)) continue;
-              const cv = cs.getPropertyValue(p);
-              if (cv !== pcs.getPropertyValue(p)) {
-                need.push(`${p}: ${p === 'font-family' ? normalizeFontStack(cv) : cv}`);
-              }
-              continue;
-            }
-            if (aprops.has(p) || (p === 'border-style' && aprops.has('border-top-style'))) continue;
-            const cv = cs.getPropertyValue(p);
-            let differs;
-            if (p.startsWith('margin') || p.startsWith('padding') || p.startsWith('border')) {
-              differs = cv !== '0px' && cv !== 'none';
-            } else if (p === 'font-size') {
-              differs = cv !== pcs.fontSize;
-            } else if (p === 'font-weight') {
-              differs = cv !== pcs.fontWeight;
-            } else {
-              differs = true;
-            }
-            if (p === 'line-height') differs = true;
-            if (p === 'border-style') differs = cs.borderTopStyle !== 'solid' && cs.borderTopStyle !== 'none';
-            if (differs) need.push(`${p}: ${v}`);
-          }
-          if (!need.length) continue;
+          const declPairs = computeUaDefaults(el, aprops);
+          if (!declPairs.length) continue;
+          const need = declPairs.map(([p, v]) => `${p}: ${v}`);
           quirks.ua_defaults_restated += 1;
           const key = `${tag}|${need.join(';')}`;
           if (!uaRules.has(key)) {
@@ -1947,10 +2374,30 @@ async function convertHtmlToOxygen(opts) {
           }
         }
 
-        // Ensure page wrapper with background fills viewport height just like <body>
+        // Restate un-authored body UA font-family & margin (Oxygen Modern Normalize forces system-ui & margin:0)
+        // and ensure page wrapper with background fills viewport height just like <body>.
         const baseWrapRule = rules.get(`0|.${WRAP}`);
         const baseWrapCss = baseWrapRule ? baseWrapRule.decls.join(' ') : '';
-        const refBodyBg = getComputedStyle(body).backgroundColor;
+        const bodyCsFinal = getComputedStyle(body);
+        if (!/(^|;\s*)font-family\s*:/i.test(baseWrapCss)) {
+          const bf = normalizeFontStack(bodyCsFinal.fontFamily);
+          if (bf) {
+            addRule('.' + WRAP, 0, `font-family: ${bf};`, true);
+            quirks.ua_defaults_restated += 1;
+          }
+        }
+        if (!/(^|;\s*)margin(?:-(?:top|right|bottom|left))?\s*:/i.test(baseWrapCss)) {
+          const bMargins = [];
+          for (const side of ['top', 'right', 'bottom', 'left']) {
+            const mv = bodyCsFinal.getPropertyValue(`margin-${side}`);
+            if (isNonZeroPxVal(mv)) bMargins.push(`margin-${side}: ${mv};`);
+          }
+          if (bMargins.length) {
+            addRule('.' + WRAP, 0, bMargins.join(' '), true);
+            quirks.ua_defaults_restated += 1;
+          }
+        }
+        const refBodyBg = bodyCsFinal.backgroundColor;
         if (
           refBodyBg &&
           refBodyBg !== 'rgba(0, 0, 0, 0)' &&
@@ -2003,6 +2450,8 @@ async function convertHtmlToOxygen(opts) {
             root_px_by_band: ROOT_PX_BY_BAND,
           },
           quirks,
+          font_stack_rewrites: [...fontStackRewritesMap.entries()].map(([from, to]) => ({ from, to })),
+          breakpoint_remaps: [...breakpointRemapsMap.values()],
           raw_custom_css_props: [...rawCustomCssProps].sort(),
           warnings,
           dropped_media: [...new Set(droppedMedia)],
@@ -2027,6 +2476,8 @@ async function convertHtmlToOxygen(opts) {
         rootPxByBand,
         opszMap: opts.opsz || DEFAULT_OPSZ_OVERRIDES,
         mode: opts.mode || 'auto',
+        isOffline: Boolean(opts.offline),
+        fontHelpersSrc: createFontHelpers.toString(),
       }
     );
 
@@ -2036,7 +2487,7 @@ async function convertHtmlToOxygen(opts) {
     const nonNativeNotes = [];
     if (result.limitations.buttons_converted_to_textlink > 0) {
       nonNativeNotes.push(
-        `${result.limitations.buttons_converted_to_textlink} <button> element(s): Oxygen html-to-page converts <button> to a TextLink without href.`
+        `${result.limitations.buttons_converted_to_textlink} <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler.`
       );
     }
     if (result.limitations.forms_plain_inputs_only > 0 || result.limitations.form_controls > 0) {
@@ -2072,6 +2523,8 @@ async function convertHtmlToOxygen(opts) {
         css_bytes: Buffer.byteLength(result.css, 'utf8'),
       },
       quirks_applied: result.quirks,
+      font_stack_rewrites: result.font_stack_rewrites || [],
+      breakpoint_remaps: result.breakpoint_remaps || [],
       raw_custom_css_props: result.raw_custom_css_props,
       non_native_notes: nonNativeNotes,
       limitations: result.limitations,
@@ -2116,6 +2569,16 @@ async function convertHtmlToOxygen(opts) {
   }
 }
 
+function formatBreakpointRemapWarning(r) {
+  const rangeLabel =
+    r.diff_range_px && r.diff_range_px[1] === null
+      ? `>=${r.diff_range_px[0]}px`
+      : r.diff_range_px
+        ? `${r.diff_range_px[0]}-${r.diff_range_px[1]}px`
+        : 'unknown';
+  return `Warning: remapped @media ${r.original_query} -> ${r.oxygen_media_query} (${r.oxygen_breakpoint}); layout may differ at ${rangeLabel} (probe: ${r.probe_width}px)`;
+}
+
 async function main(argv = process.argv.slice(2)) {
   const opts = parseArgs(argv);
   if (opts.help) {
@@ -2123,11 +2586,20 @@ async function main(argv = process.argv.slice(2)) {
     process.exit(0);
   }
   const res = await convertHtmlToOxygen(opts);
+  for (const r of res.report.breakpoint_remaps || []) {
+    console.error(formatBreakpointRemapWarning(r));
+  }
   const summary = {
     prefix: res.report.prefix,
     mode: res.report.mode,
     stats: res.report.stats,
     quirks_applied: res.report.quirks_applied,
+    ...(res.report.font_stack_rewrites && res.report.font_stack_rewrites.length
+      ? { font_stack_rewrites: res.report.font_stack_rewrites }
+      : {}),
+    ...(res.report.breakpoint_remaps && res.report.breakpoint_remaps.length
+      ? { breakpoint_remaps: res.report.breakpoint_remaps }
+      : {}),
     non_native_notes: res.report.non_native_notes,
     output: res.outputFiles,
   };
@@ -2144,6 +2616,7 @@ module.exports = {
   fixGridAuto,
   convertRemToPx,
   normalizeFontFamily,
+  formatBreakpointRemapWarning,
   convertHtmlToOxygen,
   usage,
 };

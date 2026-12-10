@@ -348,10 +348,34 @@ function colorsEqual(a, b, tol = 4) {
   );
 }
 
-const LEADING_FONT_ALIASES = new Set([
-  'ui-sans-serif', 'ui-serif', 'ui-monospace', 'ui-rounded',
-  '-apple-system', 'blinkmacsystemfont', 'segoe ui', 'sfmono-regular', 'menlo', 'monaco', 'consolas',
-]);
+const SAFE_GENERIC_FONTS = new Set(['system-ui', 'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy']);
+const EMOJI_SYMBOL_FONT_RE = /emoji|symbol|dingbat|wingding|webding/i;
+const SYS_SANS_ALIASES = new Set(['ui-sans-serif', 'system-ui', '-apple-system', 'blinkmacsystemfont', 'sans-serif']);
+
+function fontMetricsClose(a, b) {
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.w1 - b.w1) <= 2.0 &&
+    Math.abs(a.wI - b.wI) <= 2.0 &&
+    Math.abs(a.wW - b.wW) <= 2.0 &&
+    Math.abs(a.asc - b.asc) <= 1.5 &&
+    Math.abs(a.desc - b.desc) <= 1.5
+  );
+}
+
+function fontsEffectivelyMatch(rFont, lFont, sameWeightAndStyle = true) {
+  if (!rFont || !lFont) return true;
+  // Same loaded webfont family on both sides (subtle variable vs static cut drift is checked via pixel diff).
+  if (rFont.isWebFont && lFont.isWebFont && rFont.name && rFont.name === lFont.name) {
+    return true;
+  }
+  const rm = sameWeightAndStyle ? rFont.metrics : rFont.normMetrics || rFont.metrics;
+  const lm = sameWeightAndStyle ? lFont.metrics : lFont.normMetrics || lFont.metrics;
+  if (rm && lm) {
+    return fontMetricsClose(rm, lm);
+  }
+  return rFont.name === lFont.name || (SYS_SANS_ALIASES.has(rFont.name) && SYS_SANS_ALIASES.has(lFont.name));
+}
 
 function primaryFont(fontFamily) {
   if (!fontFamily) return '';
@@ -360,9 +384,11 @@ function primaryFont(fontFamily) {
     .map((x) => x.trim().replace(/^["']|["']$/g, '').toLowerCase())
     .filter(Boolean);
   if (fams.length === 0) return '';
-  let i = 0;
-  while (i < fams.length - 1 && LEADING_FONT_ALIASES.has(fams[i])) i += 1;
-  return fams[i];
+  for (const f of fams) {
+    if (EMOJI_SYMBOL_FONT_RE.test(f)) continue;
+    if (SAFE_GENERIC_FONTS.has(f)) return f;
+  }
+  return fams[0];
 }
 
 function normalizeTrackCount(val) {
@@ -382,6 +408,8 @@ function usage() {
     '',
     'Options:',
     '  --widths <list>            Comma-separated viewport widths (default: 1440,1100,900,600,390)',
+    '  --extra-widths <list>      Comma-separated extra viewport widths to verify alongside --widths',
+    '  --report <report.json>     Convert report.json (or convert dir); auto-probes breakpoint_remaps ranges',
     '  --pixel-threshold <pct>    Max pixel mismatch % to pass (default: 2.0)',
     '  --height-threshold <pct>   Max height diff % to pass (default: 2.0)',
     '  --root <selector>          Live content root CSS selector (default: auto-detect Oxygen root)',
@@ -399,6 +427,8 @@ function parseArgs(argv) {
     reference: null,
     live: null,
     widths: DEFAULT_WIDTHS.slice(),
+    extraWidths: [],
+    reportPath: null,
     pixelThresholdPct: DEFAULT_PIXEL_THRESHOLD_PCT,
     heightThresholdPct: DEFAULT_HEIGHT_THRESHOLD_PCT,
     rootSelector: null,
@@ -458,6 +488,18 @@ function parseArgs(argv) {
         opts.widths = ws;
         break;
       }
+      case '--extra-widths': {
+        const ws = val
+          .split(',')
+          .map((x) => Number.parseInt(x.trim(), 10))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        if (ws.length === 0) throw new Error(`Invalid --extra-widths "${val}"`);
+        opts.extraWidths.push(...ws);
+        break;
+      }
+      case '--report':
+        opts.reportPath = val.trim() || null;
+        break;
       case '--pixel-threshold': {
         const n = Number.parseFloat(val);
         if (!Number.isFinite(n) || n < 0 || n > 100) throw new Error(`Invalid --pixel-threshold "${val}"`);
@@ -701,6 +743,127 @@ async function captureSideAtWidth(browser, target, width, options) {
         };
 
         const normText = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+        // Effective rendered font detection: loaded @font-face families + canvas probe metrics
+        const loadedWebFonts = new Set();
+        if (document.fonts) {
+          for (const f of document.fonts) {
+            if (f.family && f.status === 'loaded') {
+              const clean = String(f.family).trim().replace(/^["']|["']$/g, '').trim().toLowerCase();
+              if (clean) loadedWebFonts.add(clean);
+            }
+          }
+        }
+        const fontCanvas = document.createElement('canvas');
+        const fontCtx = fontCanvas.getContext('2d');
+        const PROBE_1 = 'Hamburgefonstiv 0123456789 Il1| O0Q gaeftryWM @#%&';
+        const PROBE_I = 'iiiiiiiiii';
+        const PROBE_W = 'WWWWWWWWWW';
+        const SAFE_GEN = new Set(['system-ui', 'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy']);
+        const EMOJI_SYM_RE = /emoji|symbol|dingbat|wingding|webding/i;
+        const metricsCache = new Map();
+        const effFontCache = new Map();
+
+        const measureFont = (ff, weight, style) => {
+          const key = `${style}|${weight}|${ff}`;
+          if (metricsCache.has(key)) return metricsCache.get(key);
+          if (!fontCtx) return null;
+          fontCtx.font = `${style || 'normal'} ${weight || '400'} 72px ${ff}`;
+          const m1 = fontCtx.measureText(PROBE_1);
+          const mI = fontCtx.measureText(PROBE_I);
+          const mW = fontCtx.measureText(PROBE_W);
+          const res = {
+            w1: Number(m1.width.toFixed(2)),
+            wI: Number(mI.width.toFixed(2)),
+            wW: Number(mW.width.toFixed(2)),
+            asc: Number((m1.fontBoundingBoxAscent || m1.actualBoundingBoxAscent || 0).toFixed(2)),
+            desc: Number((m1.fontBoundingBoxDescent || m1.actualBoundingBoxDescent || 0).toFixed(2)),
+          };
+          metricsCache.set(key, res);
+          return res;
+        };
+
+        const mClose = (a, b) =>
+          Boolean(
+            a &&
+              b &&
+              Math.abs(a.w1 - b.w1) <= 2.0 &&
+              Math.abs(a.wI - b.wI) <= 2.0 &&
+              Math.abs(a.wW - b.wW) <= 2.0 &&
+              Math.abs(a.asc - b.asc) <= 1.5 &&
+              Math.abs(a.desc - b.desc) <= 1.5
+          );
+
+        const splitFonts = (s) => {
+          const out = [];
+          let cur = '';
+          let q = null;
+          for (let i = 0; i < s.length; i += 1) {
+            const ch = s[i];
+            if (q) {
+              cur += ch;
+              if (ch === q) q = null;
+              continue;
+            }
+            if (ch === '"' || ch === "'") {
+              q = ch;
+              cur += ch;
+              continue;
+            }
+            if (ch === ',') {
+              if (cur.trim()) out.push(cur.trim());
+              cur = '';
+              continue;
+            }
+            cur += ch;
+          }
+          if (cur.trim()) out.push(cur.trim());
+          return out;
+        };
+
+        const resolveEffectiveFont = (ff, weight, style) => {
+          const key = `${style}|${weight}|${ff}`;
+          if (effFontCache.has(key)) return effFontCache.get(key);
+          const stackMetrics = measureFont(ff, weight, style);
+          const normMetrics = weight === '400' && style === 'normal' ? stackMetrics : measureFont(ff, '400', 'normal');
+          const gSans = measureFont('sans-serif', weight, style);
+          const gSerif = measureFont('serif', weight, style);
+          const gMono = measureFont('monospace', weight, style);
+          const fams = splitFonts(String(ff || ''));
+          let name = '';
+          let isWebFont = false;
+          for (const raw of fams) {
+            const clean = raw.replace(/^["']|["']$/g, '').trim().toLowerCase();
+            if (!clean) continue;
+            if (loadedWebFonts.has(clean)) {
+              name = clean;
+              isWebFont = true;
+              break;
+            }
+            if (SAFE_GEN.has(clean)) {
+              name = clean;
+              break;
+            }
+            if (EMOJI_SYM_RE.test(clean)) continue;
+            const q = /[\s"']/.test(clean) ? `"${clean.replace(/"/g, '\\"')}"` : clean;
+            const mSans = measureFont(`${q}, sans-serif`, weight, style);
+            const mSerif = measureFont(`${q}, serif`, weight, style);
+            const mMono = measureFont(`${q}, monospace`, weight, style);
+            const distinctFromGenerics =
+              !mClose(mSans, gSans) && !mClose(mSerif, gSerif) && !mClose(mMono, gMono);
+            if (distinctFromGenerics && mClose(mSans, stackMetrics)) {
+              name = clean;
+              break;
+            }
+          }
+          if (!name && fams.length > 0) {
+            name = fams[0].replace(/^["']|["']$/g, '').trim().toLowerCase();
+          }
+          const info = { name, isWebFont, metrics: stackMetrics, normMetrics };
+          effFontCache.set(key, info);
+          return info;
+        };
+
         const STYLE_PROPS = [
           'display', 'visibility', 'opacity',
           'color', 'background-color', 'background-image',
@@ -773,6 +936,9 @@ async function captureSideAtWidth(browser, target, width, options) {
             const fullText = normText(el.textContent).slice(0, 200);
             const styles = {};
             for (const p of STYLE_PROPS) styles[p] = cs.getPropertyValue(p);
+            const effectiveFont = ownText
+              ? resolveEffectiveFont(styles['font-family'], styles['font-weight'], styles['font-style'])
+              : null;
 
             const isTextLink = Boolean(
               liveSide && el.classList && (el.classList.contains('oxy-text-link') || el.classList.contains('oxy-container-link'))
@@ -796,6 +962,7 @@ async function captureSideAtWidth(browser, target, width, options) {
               shown,
               rect: [Math.round(rect.x - rootRect.x), Math.round(rect.y - rootRect.y), Math.round(rect.width), Math.round(rect.height)],
               styles,
+              effectiveFont,
             });
 
             if (tag === 'a') {
@@ -1351,11 +1518,12 @@ function compareTextAndStyles(refEls, liveEls, width, addFinding) {
         });
       }
 
-      const rFf = primaryFont(rEl.styles['font-family']);
-      const lFf = primaryFont(lEl.styles['font-family']);
-      const sysAliases = new Set(['ui-sans-serif', 'system-ui', '-apple-system', 'blinkmacsystemfont', 'sans-serif']);
-      const fontEquivalent = rFf === lFf || (sysAliases.has(rFf) && sysAliases.has(lFf));
-      if (rFf && lFf && !fontEquivalent) {
+      const rFont = rEl.effectiveFont || { name: primaryFont(rEl.styles['font-family']), isWebFont: false, metrics: null };
+      const lFont = lEl.effectiveFont || { name: primaryFont(lEl.styles['font-family']), isWebFont: false, metrics: null };
+      const sameWeightAndStyle =
+        (!Number.isFinite(rFw) || !Number.isFinite(lFw) || Math.abs(rFw - lFw) < 100) &&
+        rEl.styles['font-style'] === lEl.styles['font-style'];
+      if (rFont.name && lFont.name && !fontsEffectivelyMatch(rFont, lFont, sameWeightAndStyle)) {
         addFinding({
           severity: 'visual',
           kind: 'style_mismatch',
@@ -1364,9 +1532,9 @@ function compareTextAndStyles(refEls, liveEls, width, addFinding) {
           live_selector: lEl.selector,
           oxygen_node_id: lEl.oxyNodeId,
           property: 'font-family',
-          ref: rFf,
-          live: lFf,
-          message: `Font family at ${rEl.selector} differs (${rFf} vs ${lFf}).`,
+          ref: rFont.name,
+          live: lFont.name,
+          message: `Font family at ${rEl.selector} differs (${rFont.name} vs ${lFont.name}).`,
         });
       }
 
@@ -1503,17 +1671,45 @@ function aggregateFindings(rawFindings) {
     }
   }
   const list = [...map.values()];
-  const severityRank = { blocker: 0, visual: 1 };
+  const severityRank = { blocker: 0, visual: 1, breakpoint_shift: 2 };
   list.sort((a, b) => (severityRank[a.severity] ?? 9) - (severityRank[b.severity] ?? 9) || b.widths.length - a.widths.length);
   return list;
 }
 
+function loadConvertReportRemaps(reportPath) {
+  if (!reportPath) return [];
+  const resolved = path.resolve(reportPath);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`Convert report path not found: ${resolved}`);
+  }
+  const file = fs.statSync(resolved).isDirectory() ? path.join(resolved, 'report.json') : resolved;
+  if (!fs.existsSync(file)) {
+    throw new Error(`Convert report.json not found at: ${file}`);
+  }
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return Array.isArray(data && data.breakpoint_remaps) ? data.breakpoint_remaps : [];
+}
+
 function buildCompactVerdict(fullReport, maxBytes = COMPACT_BYTE_LIMIT) {
+  const slimWidths = {};
+  for (const [k, v] of Object.entries(fullReport.widths || {})) {
+    if (!v || typeof v !== 'object') continue;
+    const entry = {
+      pass: v.pass,
+      px_pct: v.px_pct,
+      ht_pct: v.ht_pct,
+      ht_px: v.ht_px,
+      overflow: v.overflow,
+    };
+    if (v.breakpoint_shift) entry.breakpoint_shift = true;
+    slimWidths[k] = entry;
+  }
+
   const base = {
     verdict: fullReport.verdict,
     ...(fullReport.reason ? { reason: fullReport.reason } : {}),
     summary: fullReport.summary,
-    widths: fullReport.widths,
+    widths: slimWidths,
     findings: [],
     truncated_findings: 0,
   };
@@ -1529,7 +1725,7 @@ function buildCompactVerdict(fullReport, maxBytes = COMPACT_BYTE_LIMIT) {
       ...(f.oxygen_node_id !== null && f.oxygen_node_id !== undefined ? { node_id: f.oxygen_node_id } : {}),
       prop: f.property,
       ref: truncate(f.ref, 36),
-      live: truncate(f.live, 36),
+      live: truncate(f.live, 48),
     };
     const candidate = {
       ...base,
@@ -1551,13 +1747,26 @@ async function verifyPages(opts) {
   if (!opts.reference || !opts.live) {
     throw new Error('Usage: verify.cjs <reference.html|url> <live-url|file>');
   }
+  const verifiedWidths = [];
+  for (const w of [...(opts.widths || DEFAULT_WIDTHS), ...(opts.extraWidths || [])]) {
+    if (Number.isFinite(w) && w > 0 && !verifiedWidths.includes(w)) verifiedWidths.push(w);
+  }
+  const remaps = opts.reportPath ? loadConvertReportRemaps(opts.reportPath) : [];
+  const shiftProbes = new Map(); // probeWidth -> remap
+  for (const r of remaps) {
+    const pw = Number(r && r.probe_width);
+    if (!Number.isFinite(pw) || pw < 320 || pw > 2560) continue;
+    if (verifiedWidths.includes(pw) || shiftProbes.has(pw)) continue;
+    shiftProbes.set(pw, r);
+  }
+
   const refIsUrl = isUrl(opts.reference);
   const liveIsUrl = isUrl(opts.live);
   if (!refIsUrl && !fs.existsSync(path.resolve(opts.reference))) {
     return {
       verdict: 'inconclusive',
       reason: `Reference file not found: ${path.resolve(opts.reference)}`,
-      summary: { widths_passed: 0, widths_total: opts.widths.length, findings_count: 0, blocker_count: 0 },
+      summary: { widths_passed: 0, widths_total: verifiedWidths.length, findings_count: 0, blocker_count: 0 },
       widths: {},
       findings: [],
     };
@@ -1566,7 +1775,7 @@ async function verifyPages(opts) {
     return {
       verdict: 'inconclusive',
       reason: `Live file not found: ${path.resolve(opts.live)}`,
-      summary: { widths_passed: 0, widths_total: opts.widths.length, findings_count: 0, blocker_count: 0 },
+      summary: { widths_passed: 0, widths_total: verifiedWidths.length, findings_count: 0, blocker_count: 0 },
       widths: {},
       findings: [],
     };
@@ -1589,8 +1798,14 @@ async function verifyPages(opts) {
   let passedWidths = 0;
   let loadFailure = null;
 
+  const allProbes = [
+    ...verifiedWidths.map((w) => ({ width: w, remap: null })),
+    ...[...shiftProbes.entries()].map(([w, remap]) => ({ width: w, remap })),
+  ];
+
   try {
-    for (const width of opts.widths) {
+    for (const { width, remap } of allProbes) {
+      const isShiftProbe = Boolean(remap);
       const [refSnap, liveSnap] = await Promise.all([
         captureSideAtWidth(browser, opts.reference, width, {
           isLive: false,
@@ -1637,10 +1852,57 @@ async function verifyPages(opts) {
         }
       }
 
+      const overflowIntroduced = liveSnap.overflowPx > 1 && liveSnap.overflowPx > refSnap.overflowPx + 2;
+      const widthPxPass = pxPct <= opts.pixelThresholdPct;
+      const widthHtPass = htPct <= opts.heightThresholdPct;
+
+      if (isShiftProbe) {
+        const shiftDiffs = [];
+        compareTextAndStyles(refSnap.elements, liveSnap.elements, width, (f) => shiftDiffs.push(f));
+        const shiftClean = widthPxPass && widthHtPass && !overflowIntroduced && shiftDiffs.length === 0;
+        widthsReport[String(width)] = {
+          pass: shiftClean,
+          breakpoint_shift: true,
+          px_pct: pxPct,
+          ht_pct: htPct,
+          ht_px: htDiffPx,
+          overflow: overflowIntroduced,
+          remap: {
+            original_query: remap.original_query,
+            oxygen_breakpoint: remap.oxygen_breakpoint,
+            oxygen_media_query: remap.oxygen_media_query,
+            diff_range_px: remap.diff_range_px,
+          },
+        };
+        if (!shiftClean) {
+          const rangeStr =
+            remap.diff_range_px && remap.diff_range_px[1] === null
+              ? `>=${remap.diff_range_px[0]}px`
+              : remap.diff_range_px
+                ? `${remap.diff_range_px[0]}-${remap.diff_range_px[1]}px`
+                : `${width}px`;
+          const details = [`px:${pxPct}%`, `ht:${htPct}%`];
+          if (overflowIntroduced) details.push(`overflow:+${liveSnap.overflowPx}px`);
+          if (shiftDiffs.length > 0) details.push(`diffs:${shiftDiffs.length}`);
+          addFinding({
+            severity: 'breakpoint_shift',
+            kind: 'breakpoint_shift',
+            width,
+            selector: 'page',
+            live_selector: 'page',
+            oxygen_node_id: null,
+            property: '@media',
+            ref: remap.original_query,
+            live: `${remap.oxygen_media_query} (${details.join(', ')})`,
+            message: `Expected breakpoint shift at ${width}px (range ${rangeStr}): reference ${remap.original_query} mapped to ${remap.oxygen_media_query} (${details.join(', ')}).`,
+          });
+        }
+        continue;
+      }
+
       if (pxPct > maxPxPct) maxPxPct = pxPct;
       if (htPct > maxHtPct) maxHtPct = htPct;
 
-      const overflowIntroduced = liveSnap.overflowPx > 1 && liveSnap.overflowPx > refSnap.overflowPx + 2;
       if (overflowIntroduced) {
         const culprit = liveSnap.overflowCulprits[0] || null;
         addFinding({
@@ -1661,8 +1923,6 @@ async function verifyPages(opts) {
       compareLinks(refSnap.links, liveSnap.links, width, addFinding);
       compareTextAndStyles(refSnap.elements, liveSnap.elements, width, addFinding);
 
-      const widthPxPass = pxPct <= opts.pixelThresholdPct;
-      const widthHtPass = htPct <= opts.heightThresholdPct;
       if (!widthPxPass) {
         addFinding({
           severity: 'visual',
@@ -1712,7 +1972,7 @@ async function verifyPages(opts) {
       reason: loadFailure,
       summary: {
         widths_passed: passedWidths,
-        widths_total: opts.widths.length,
+        widths_total: verifiedWidths.length,
         max_pixel_mismatch_pct: maxPxPct,
         max_height_diff_pct: maxHtPct,
         findings_count: 0,
@@ -1726,7 +1986,8 @@ async function verifyPages(opts) {
   const findings = aggregateFindings(rawFindings);
   const blockerCount = findings.filter((f) => f.severity === 'blocker').length;
   const visualFailCount = findings.filter((f) => f.severity === 'visual').length;
-  const verdict = passedWidths === opts.widths.length && blockerCount === 0 && visualFailCount === 0 ? 'pass' : 'fail';
+  const breakpointShiftCount = findings.filter((f) => f.severity === 'breakpoint_shift').length;
+  const verdict = passedWidths === verifiedWidths.length && blockerCount === 0 && visualFailCount === 0 ? 'pass' : 'fail';
 
   const fullReport = {
     verdict,
@@ -1738,11 +1999,12 @@ async function verifyPages(opts) {
     },
     summary: {
       widths_passed: passedWidths,
-      widths_total: opts.widths.length,
+      widths_total: verifiedWidths.length,
       max_pixel_mismatch_pct: maxPxPct,
       max_height_diff_pct: maxHtPct,
       findings_count: findings.length,
       blocker_count: blockerCount,
+      ...(shiftProbes.size > 0 || breakpointShiftCount > 0 ? { breakpoint_shift_count: breakpointShiftCount } : {}),
     },
     widths: widthsReport,
     findings,
@@ -1777,9 +2039,12 @@ module.exports = {
   parseOxygenNodeId,
   isOxygenPlaceholderSrc,
   colorsEqual,
+  fontMetricsClose,
+  fontsEffectivelyMatch,
   decodePng,
   encodePng,
   diffImages,
+  loadConvertReportRemaps,
   buildCompactVerdict,
   verifyPages,
   usage,
