@@ -187,6 +187,37 @@ final class PluginTest extends TestCase
         $this->assertArrayNotHasKey(ImportJournal::legacySnapshotOptionKey(99), $GLOBALS['__wp_options']);
     }
 
+    public function testFrontendBootEnqueuesLegacyGlobalStylesWhenOptionIsNotAutoloaded(): void
+    {
+        // 0.9.x saved this option without an autoload flag; WordPress 6.6+ stores large
+        // values as "auto-off", so it is absent from wp_load_alloptions().
+        $result = $this->runIsolatedPluginScript(<<<'PHP'
+            $GLOBALS['__wp_is_admin'] = false;
+            $GLOBALS['__wp_queried_object_id'] = 0;
+            $GLOBALS['__wp_options']['oxy_html_converter_global_styles'] = wp_json_encode([
+                'version' => 1,
+                'styles' => [
+                    ['cascadeOrder' => 10, 'css' => '.legacy-global { display: block; }'],
+                ],
+            ]);
+            $GLOBALS['__wp_options_autoload']['oxy_html_converter_global_styles'] = false;
+
+            require $pluginRoot . '/oxygen-html-converter.php';
+            do_action('plugins_loaded');
+            do_action('init');
+            do_action('wp');
+            do_action('wp_enqueue_scripts');
+
+            echo json_encode([
+                'inAllOptions' => array_key_exists('oxy_html_converter_global_styles', wp_load_alloptions()),
+                'enqueuedStyles' => array_keys($GLOBALS['__wp_enqueued_styles']),
+            ], JSON_UNESCAPED_SLASHES);
+        PHP);
+
+        $this->assertFalse($result['inAllOptions']);
+        $this->assertContains('oxy-html-converter-global-styles', $result['enqueuedStyles']);
+    }
+
     public function testFrontendBootDoesNotLoadImportAdminAjaxAbilitiesOrLegacyFiles(): void
     {
         $result = $this->runIsolatedPluginScript(<<<'PHP'
@@ -229,7 +260,11 @@ final class PluginTest extends TestCase
             );
         }
 
-        $this->assertSame([], $result['optionLookups'], 'Front-end boot should check alloptions without extra get_option DB lookups.');
+        $this->assertSame(
+            ['oxy_html_converter_global_styles'],
+            array_values(array_unique($result['optionLookups'])),
+            'Front-end boot may look up only the legacy global-styles option (it can be non-autoloaded).'
+        );
         $this->assertSame('', $result['output']);
         $this->assertSame([], $result['enqueuedStyles']);
         $this->assertSame([], $result['enqueuedScripts']);
@@ -528,11 +563,12 @@ function plugin_dir_path(string \$file): string { return rtrim(dirname(\$file), 
 function plugin_dir_url(string \$file): string { return 'http://example.test/wp-content/plugins/oxygen-html-converter/'; }
 function plugin_basename(string \$file): string { return 'oxygen-html-converter/oxygen-html-converter.php'; }
 function load_plugin_textdomain(string \$domain, \$deprecated = false, string \$path = ''): bool { return true; }
-function add_filter(string \$tag, callable \$cb, int \$priority = 10, int \$accepted_args = 1): bool {
+// Untyped callback like real WordPress: a `callable` type hint would autoload the class of a static callable at registration time.
+function add_filter(string \$tag, mixed \$cb, int \$priority = 10, int \$accepted_args = 1): bool {
     \$GLOBALS['__test_wp_filters'][\$tag][\$priority][] = ['callback' => \$cb, 'accepted_args' => \$accepted_args];
     return true;
 }
-function add_action(string \$tag, callable \$cb, int \$priority = 10, int \$accepted_args = 1): bool {
+function add_action(string \$tag, mixed \$cb, int \$priority = 10, int \$accepted_args = 1): bool {
     return add_filter(\$tag, \$cb, \$priority, \$accepted_args);
 }
 function has_filter(string \$tag, mixed \$callback = false): bool {

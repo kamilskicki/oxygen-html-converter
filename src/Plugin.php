@@ -78,9 +78,9 @@ final class Plugin
     private function init(): void
     {
         // Journal cleanup on permanent post deletion (admin, REST, WP-CLI, cron, or programmatic).
-        add_action('before_delete_post', function (mixed $postId): void {
-            $this->handleBeforeDeletePost($postId);
-        });
+        // Static callable, as before: third parties can remove_action() it, and the class
+        // is only autoloaded when a post is actually deleted.
+        add_action('before_delete_post', [ImportJournal::class, 'handleBeforeDeletePost']);
 
         // Read-only 0.9.x legacy style emission & dismissible admin notice (loaded only when needed).
         if ($this->hasPotentialLegacyGlobalStyles()) {
@@ -308,16 +308,6 @@ final class Plugin
         return $this->abilities;
     }
 
-    private function handleBeforeDeletePost(mixed $postId): void
-    {
-        $id = is_numeric($postId) ? (int) $postId : 0;
-        if ($id < 1) {
-            return;
-        }
-
-        $this->journal()->delete($id);
-    }
-
     private function addToolMenuPages(): void
     {
         $capability = $this->requiredCapability();
@@ -380,18 +370,9 @@ final class Plugin
                 return $this->isNonEmptyLegacyOptionValue($allOptions[self::LEGACY_GLOBAL_OPTION_NAME]);
             }
 
-            if (
-                function_exists('has_filter')
-                && (
-                    has_filter('pre_option_' . self::LEGACY_GLOBAL_OPTION_NAME)
-                    || has_filter('default_option_' . self::LEGACY_GLOBAL_OPTION_NAME)
-                )
-            ) {
-                return function_exists('get_option')
-                    && $this->isNonEmptyLegacyOptionValue(get_option(self::LEGACY_GLOBAL_OPTION_NAME, ''));
-            }
-
-            return false;
+            // Not autoloaded does not mean absent: 0.9.x stored this option without an
+            // autoload flag, so WordPress 6.6+ marks large values "auto-off". Fall through
+            // to get_option(), which costs at most one indexed query per request.
         }
 
         if (!function_exists('get_option')) {
