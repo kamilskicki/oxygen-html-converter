@@ -1,21 +1,34 @@
 #!/usr/bin/env node
 'use strict';
 
-const { loadConfig, runAbility } = require('./oxy.cjs');
-
-const MIN_PREFIX_LEN = 2;
-const PREFIX_SAFE_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+const fs = require('fs');
+const path = require('path');
+const { loadConfig, runAbility: defaultRunAbility } = require('./oxy.cjs');
+const {
+  SKILL_MARKER_PREFIX_ATTR,
+  validateStrictPrefix,
+  extractSkillMarkerFromTree,
+  selectorMatchesPrefix,
+  variableMatchesPrefix,
+  detectPrefixCollisions,
+} = require('./shared.cjs');
 
 function usage() {
   return [
     'Usage:',
-    '  node cleanup.cjs --prefix <class-prefix> [--post-id <id> ...] [--title-prefix <str>] [options]',
+    '  node cleanup.cjs --manifest <build.json> [--dry-run] [options]',
+    '  node cleanup.cjs --post-id <id> [--prefix <pfx>] [--dry-run] [options]',
+    '  node cleanup.cjs --collection <name> [--prefix <pfx>] [--dry-run] [options]',
+    '  node cleanup.cjs --prefix <pfx> --force-prefix [--dry-run] [options]',
     '',
     'Options:',
-    '  --prefix <prefix>          Required non-empty class/variable prefix to delete (e.g. sd-01- or sd-)',
-    '  --post-id <id>             Trash this post ID (repeatable or comma-separated)',
-    '  --title-prefix <prefix>    Search and trash pages/posts whose title starts with this prefix',
-    '  --dry-run                  Report matching posts, selectors, and variables without deleting',
+    '  --manifest <build.json>    Delete exact post, selectors, and variables recorded by build.cjs',
+    '  --post-id <id>             Trash this skill-created post ID and its marker collection (repeatable or comma-separated)',
+    '  --collection <name>        Delete selectors & variables belonging to this exact Oxygen collection',
+    '  --prefix <prefix>          Strict class/variable prefix ending with "-" (e.g. hero-v1-)',
+    '  --dry-run                  List matched posts, selector names, and variable names without deleting',
+    '  --force-prefix             Allow prefix-only selector/variable deletion when no manifest/collection is given',
+    '  --force                    Allow trashing --post-id even if it lacks the skill marker attribute',
     '  --env-file <path>          Oxygen env file (OXY_URL, OXY_USER, OXY_APP_PASSWORD)',
     '  --insecure                 Allow self-signed TLS certificates (or OXY_INSECURE=1)',
     '  --call-log <path>          Append JSONL call log entries (or OXY_CALL_LOG)',
@@ -24,24 +37,18 @@ function usage() {
 }
 
 function validatePrefix(prefix) {
-  if (typeof prefix !== 'string' || prefix.trim() === '') {
-    throw new Error('Refused: --prefix is required and must be non-empty.');
-  }
-  const trimmed = prefix.trim();
-  if (trimmed.length < MIN_PREFIX_LEN || !PREFIX_SAFE_RE.test(trimmed)) {
-    throw new Error(
-      `Refused unsafe --prefix "${prefix}": must be at least ${MIN_PREFIX_LEN} characters and match ${PREFIX_SAFE_RE}.`
-    );
-  }
-  return trimmed;
+  return validateStrictPrefix(prefix, '--prefix');
 }
 
 function parseArgs(argv) {
   const opts = {
+    manifestPath: null,
     prefix: null,
+    collection: null,
     postIds: [],
-    titlePrefix: null,
     dryRun: false,
+    forcePrefix: false,
+    force: false,
     envFile: null,
     insecure: false,
     callLog: null,
@@ -56,6 +63,14 @@ function parseArgs(argv) {
     }
     if (arg === '--dry-run') {
       opts.dryRun = true;
+      continue;
+    }
+    if (arg === '--force-prefix') {
+      opts.forcePrefix = true;
+      continue;
+    }
+    if (arg === '--force') {
+      opts.force = true;
       continue;
     }
     if (arg === '--insecure') {
@@ -77,8 +92,14 @@ function parseArgs(argv) {
     }
 
     switch (key) {
+      case '--manifest':
+        opts.manifestPath = val;
+        break;
       case '--prefix':
         opts.prefix = val;
+        break;
+      case '--collection':
+        opts.collection = val;
         break;
       case '--post-id': {
         for (const piece of val.split(',')) {
@@ -90,12 +111,6 @@ function parseArgs(argv) {
         }
         break;
       }
-      case '--title-prefix':
-        if (val.trim() === '') {
-          throw new Error('Refused: --title-prefix must be non-empty.');
-        }
-        opts.titlePrefix = val;
-        break;
       case '--env-file':
         opts.envFile = val;
         break;
@@ -110,83 +125,265 @@ function parseArgs(argv) {
   return opts;
 }
 
-function selectorMatchesPrefix(sel, prefix) {
-  if (!sel || typeof sel.name !== 'string') return false;
-  const raw = sel.name.trim();
-  const withoutDot = raw.replace(/^\./, '');
-  if (withoutDot.startsWith(prefix)) return true;
-  // Also catch custom selectors whose leading class token starts with the prefix (e.g. ".sd-card:hover .sd-title")
-  if (raw.startsWith(`.${prefix}`)) return true;
-  return false;
-}
-
-function variableMatchesPrefix(variable, prefix) {
-  if (!variable || typeof variable.cssVariableName !== 'string') return false;
-  const clean = variable.cssVariableName.trim().replace(/^--/, '');
-  return clean.startsWith(prefix);
-}
-
-async function findMatchingPosts(cfg, titlePrefix) {
-  const matched = [];
-  let offset = 0;
-  const limit = 100;
-  while (true) {
-    const res = await runAbility(cfg, 'oxygen/search-posts', {
-      query: titlePrefix,
-      post_type: ['page', 'post'],
-      status: ['publish', 'draft', 'pending', 'private'],
-      limit,
-      offset,
-    });
-    const posts = Array.isArray(res && res.posts) ? res.posts : [];
-    for (const p of posts) {
-      if (p && typeof p.title === 'string' && p.title.startsWith(titlePrefix)) {
-        matched.push({ id: p.id, title: p.title, status: p.status, url: p.url || null });
+function formatSelectorNames(selectors) {
+  const names = [];
+  for (const s of selectors || []) {
+    if (!s || typeof s.name !== 'string') continue;
+    names.push(s.name);
+    if (Array.isArray(s.children)) {
+      for (const ch of s.children) {
+        if (ch && typeof ch.name === 'string') {
+          names.push(`${s.name} > ${ch.name}`);
+        }
       }
     }
-    if (posts.length < limit || offset + posts.length >= (res.total || 0)) break;
-    offset += limit;
   }
-  return matched;
+  return names;
 }
 
-async function fetchMatchingSelectors(cfg, prefix) {
-  const res = await runAbility(cfg, 'oxygen/get-css-selectors', { search: prefix });
-  const list = Array.isArray(res && res.selectors) ? res.selectors : Array.isArray(res) ? res : [];
-  return list.filter((s) => s && s.id && selectorMatchesPrefix(s, prefix));
+function formatVariableNames(variables) {
+  return (variables || [])
+    .filter((v) => v && typeof v.cssVariableName === 'string')
+    .map((v) => `--${v.cssVariableName.replace(/^--/, '')}`);
 }
 
-async function fetchMatchingVariables(cfg, prefix) {
-  const res = await runAbility(cfg, 'oxygen/get-css-variables', { search: prefix });
-  const list = Array.isArray(res && res.variables) ? res.variables : [];
-  return list.filter((v) => v && v.id && variableMatchesPrefix(v, prefix));
+function dedupeById(items) {
+  const seen = new Set();
+  const out = [];
+  for (const item of items || []) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+async function fetchByCollections(cfg, runAbility, { selectorCollections, variableCollections, prefix }) {
+  const selectors = [];
+  const variables = [];
+
+  for (const col of selectorCollections) {
+    if (!col || col === 'Default') continue;
+    const res = await runAbility(cfg, 'oxygen/get-css-selectors', {
+      collections: [col],
+      include_properties: true,
+    });
+    const list = Array.isArray(res && res.selectors) ? res.selectors : Array.isArray(res) ? res : [];
+    for (const s of list) {
+      if (!s || !s.id) continue;
+      const isKeyframe = typeof s.name === 'string' && /^@keyframes\s+/i.test(s.name.trim());
+      if (!prefix || selectorMatchesPrefix(s, prefix) || isKeyframe) selectors.push(s);
+    }
+  }
+
+  for (const vcol of variableCollections) {
+    if (!vcol || vcol === 'Default') continue;
+    const res = await runAbility(cfg, 'oxygen/get-css-variables', {
+      collections: [vcol],
+    });
+    const list = Array.isArray(res && res.variables) ? res.variables : [];
+    for (const v of list) {
+      if (!v || !v.id) continue;
+      if (!prefix || variableMatchesPrefix(v, prefix)) variables.push(v);
+    }
+  }
+
+  return {
+    selectors: dedupeById(selectors),
+    variables: dedupeById(variables),
+  };
+}
+
+async function fetchStrictPrefixTargets(cfg, runAbility, prefix) {
+  const selRes = await runAbility(cfg, 'oxygen/get-css-selectors', {
+    search: prefix,
+    include_properties: true,
+  });
+  const allSels = Array.isArray(selRes && selRes.selectors) ? selRes.selectors : Array.isArray(selRes) ? selRes : [];
+  const varRes = await runAbility(cfg, 'oxygen/get-css-variables', { search: prefix });
+  const allVars = Array.isArray(varRes && varRes.variables) ? varRes.variables : [];
+
+  const collisions = detectPrefixCollisions(allSels, allVars, prefix, null);
+  if (collisions.length > 0) {
+    const desc = collisions
+      .map((c) => `${c.foreign_prefix || c.foreign_collection} (${c.examples.slice(0, 3).join(', ')})`)
+      .join('; ');
+    throw new Error(
+      `Refused cleanup for prefix "${prefix}": matched selectors/variables belong to another registered page prefix or collection: ${desc}. Clean up by --manifest <build.json>, --post-id <id>, or --collection <name> instead.`
+    );
+  }
+
+  return {
+    selectors: dedupeById(allSels.filter((s) => s && s.id && selectorMatchesPrefix(s, prefix))),
+    variables: dedupeById(allVars.filter((v) => v && v.id && variableMatchesPrefix(v, prefix))),
+  };
 }
 
 async function cleanup(opts) {
-  const prefix = validatePrefix(opts.prefix);
-  const cfg = loadConfig(opts);
+  const runAbility = opts.runAbility || defaultRunAbility;
+  const hasManifest = Boolean(opts.manifestPath);
+  const hasPostIds = Array.isArray(opts.postIds) && opts.postIds.length > 0;
+  const hasCollection = Boolean(opts.collection && opts.collection.trim());
+  const hasPrefix = Boolean(opts.prefix !== null && opts.prefix !== undefined);
 
-  const postIdsToTrash = new Set(opts.postIds || []);
-  const matchedPosts = [];
-  if (opts.titlePrefix) {
-    const found = await findMatchingPosts(cfg, opts.titlePrefix);
-    for (const p of found) {
-      postIdsToTrash.add(p.id);
-      matchedPosts.push(p);
+  if (!hasManifest && !hasPostIds && !hasCollection && !hasPrefix) {
+    throw new Error('Refused: pass --manifest <build.json>, --post-id <id>, --collection <name>, or --prefix <pfx> --force-prefix.');
+  }
+
+  let prefix = hasPrefix ? validatePrefix(opts.prefix) : null;
+  let manifestData = null;
+  if (hasManifest) {
+    const absManifest = path.resolve(opts.manifestPath);
+    if (!fs.existsSync(absManifest)) {
+      throw new Error(`Manifest file not found: ${absManifest}`);
+    }
+    manifestData = JSON.parse(fs.readFileSync(absManifest, 'utf8'));
+    if (!prefix && manifestData && manifestData.prefix) {
+      prefix = validatePrefix(manifestData.prefix);
     }
   }
 
-  const selectors = await fetchMatchingSelectors(cfg, prefix);
-  const variables = await fetchMatchingVariables(cfg, prefix);
+  if (hasCollection && opts.collection.trim() === 'Default') {
+    throw new Error('Refused: --collection "Default" is too broad; use --manifest <build.json> or --prefix <pfx> --force-prefix.');
+  }
+
+  const cfg = opts.cfg || loadConfig(opts);
+
+  const postIdsToTrash = new Set(opts.postIds || []);
+  if (manifestData && Number.isFinite(Number(manifestData.post_id)) && Number(manifestData.post_id) > 0) {
+    postIdsToTrash.add(Number(manifestData.post_id));
+  }
+
+  const selectorCollections = new Set();
+  const variableCollections = new Set();
+  const manifestSelectorIds = new Set();
+  const manifestVariableIds = new Set();
+  let scope = 'strict_prefix';
+
+  if (manifestData) {
+    scope = 'manifest';
+    const m = manifestData.manifest || {};
+    const mCol = m.collection || manifestData.collection;
+    const mVCol = m.variables_collection || manifestData.variables_collection || mCol;
+    if (mCol && mCol !== 'Default') selectorCollections.add(mCol);
+    if (mVCol && mVCol !== 'Default') variableCollections.add(mVCol);
+    for (const s of m.selectors || []) {
+      if (s && s.id) manifestSelectorIds.add(s.id);
+    }
+    for (const v of m.variables || []) {
+      if (v && v.id) manifestVariableIds.add(v.id);
+    }
+  }
+
+  if (hasCollection) {
+    if (scope === 'strict_prefix') scope = 'collection';
+    selectorCollections.add(opts.collection.trim());
+    variableCollections.add(opts.collection.trim());
+  }
+
+  // Inspect post trees for every --post-id to enforce skill marker guard and discover page collections
+  const inspectedPosts = [];
+  for (const postId of postIdsToTrash) {
+    let tree = null;
+    try {
+      tree = await runAbility(cfg, 'oxygen/get-post-tree', { post_id: postId });
+    } catch (err) {
+      if (!opts.force) {
+        throw new Error(`Refused: could not inspect post ${postId} (${err.message}). Pass --force to trash without marker verification.`);
+      }
+    }
+    const marker = tree ? extractSkillMarkerFromTree(tree) : null;
+    if (!marker && !opts.force) {
+      throw new Error(
+        `Refused: post ${postId} has no "${SKILL_MARKER_PREFIX_ATTR}" marker (not created by this skill). Pass --force to trash it anyway.`
+      );
+    }
+    if (marker && prefix && marker.prefix && marker.prefix !== prefix && !opts.force) {
+      throw new Error(
+        `Refused: post ${postId} belongs to skill prefix "${marker.prefix}", not "${prefix}". Pass --force to override.`
+      );
+    }
+    if (marker) {
+      if (!prefix && marker.prefix) prefix = validatePrefix(marker.prefix);
+      if (marker.collection && marker.collection !== 'Default') {
+        selectorCollections.add(marker.collection);
+        variableCollections.add(marker.collection);
+        if (scope === 'strict_prefix') scope = 'post_marker_collection';
+      }
+    }
+    inspectedPosts.push({ post_id: postId, marker_prefix: marker ? marker.prefix : null, marker_collection: marker ? marker.collection : null });
+  }
+
+  // Resolve target selectors and variables according to scope
+  let selectors = [];
+  let variables = [];
+
+  if (scope === 'manifest' || scope === 'post_marker_collection' || scope === 'collection') {
+    const byCol = await fetchByCollections(cfg, runAbility, {
+      selectorCollections,
+      variableCollections,
+      prefix,
+    });
+    selectors.push(...byCol.selectors);
+    variables.push(...byCol.variables);
+
+    // Also resolve any explicit manifest IDs (handles pages that used Default collection)
+    if (manifestSelectorIds.size > 0) {
+      const existingIds = new Set(selectors.map((s) => s.id));
+      const missingIds = [...manifestSelectorIds].filter((id) => !existingIds.has(id));
+      if (missingIds.length > 0) {
+        const res = await runAbility(cfg, 'oxygen/get-css-selectors', {
+          ids: missingIds,
+          include_properties: true,
+        });
+        const list = Array.isArray(res && res.selectors) ? res.selectors : Array.isArray(res) ? res : [];
+        selectors.push(...list.filter((s) => s && s.id));
+      }
+    }
+    if (manifestVariableIds.size > 0) {
+      const existingVIds = new Set(variables.map((v) => v.id));
+      const missingVIds = [...manifestVariableIds].filter((id) => !existingVIds.has(id));
+      if (missingVIds.length > 0) {
+        const res = await runAbility(cfg, 'oxygen/get-css-variables', { ids: missingVIds });
+        const list = Array.isArray(res && res.variables) ? res.variables : [];
+        variables.push(...list.filter((v) => v && v.id));
+      }
+    }
+    selectors = dedupeById(selectors);
+    variables = dedupeById(variables);
+  } else {
+    // Strict prefix fallback (no manifest, no marker collection, no --collection)
+    if (!prefix) {
+      throw new Error('Refused: --prefix is required when no --manifest, --collection, or marked --post-id is provided.');
+    }
+    const prefixTargets = await fetchStrictPrefixTargets(cfg, runAbility, prefix);
+    selectors = prefixTargets.selectors;
+    variables = prefixTargets.variables;
+
+    if (!opts.dryRun && !opts.forcePrefix) {
+      throw new Error(
+        `Refused prefix-only cleanup for "${prefix}" without a manifest or page collection. ` +
+          'Pass --manifest <build.json>, --post-id <id>, --collection <name>, or re-run with --force-prefix after reviewing --dry-run.'
+      );
+    }
+  }
+
+  const selectorNames = formatSelectorNames(selectors);
+  const variableNames = formatVariableNames(variables);
 
   if (opts.dryRun) {
     return {
       dry_run: true,
+      scope,
       prefix,
+      collections: [...selectorCollections],
+      ...(scope === 'strict_prefix' && !opts.forcePrefix ? { requires_force_prefix: true } : {}),
       matched_post_ids: Array.from(postIdsToTrash),
-      matched_posts: matchedPosts,
+      matched_posts: inspectedPosts,
       matched_selectors: selectors.length,
+      matched_selector_names: selectorNames,
       matched_variables: variables.length,
+      matched_variable_names: variableNames,
     };
   }
 
@@ -213,16 +410,43 @@ async function cleanup(opts) {
     if (Array.isArray(res && res.deleted)) deletedVariables.push(...res.deleted);
   }
 
-  // Re-verify zero leftovers for this prefix
-  const remainingSelectors = await fetchMatchingSelectors(cfg, prefix);
-  const remainingVariables = await fetchMatchingVariables(cfg, prefix);
+  // Re-verify zero leftovers in the exact target scope
+  let remainingSelectors = [];
+  let remainingVariables = [];
+  if (scope === 'manifest' || scope === 'post_marker_collection' || scope === 'collection') {
+    const rem = await fetchByCollections(cfg, runAbility, {
+      selectorCollections,
+      variableCollections,
+      prefix,
+    });
+    remainingSelectors = rem.selectors;
+    remainingVariables = rem.variables;
+    if (manifestSelectorIds.size > 0 && selectorCollections.size === 0) {
+      const res = await runAbility(cfg, 'oxygen/get-css-selectors', { ids: [...manifestSelectorIds] });
+      const list = Array.isArray(res && res.selectors) ? res.selectors : Array.isArray(res) ? res : [];
+      remainingSelectors = dedupeById([...remainingSelectors, ...list]);
+    }
+    if (manifestVariableIds.size > 0 && variableCollections.size === 0) {
+      const res = await runAbility(cfg, 'oxygen/get-css-variables', { ids: [...manifestVariableIds] });
+      const list = Array.isArray(res && res.variables) ? res.variables : [];
+      remainingVariables = dedupeById([...remainingVariables, ...list]);
+    }
+  } else {
+    const rem = await fetchStrictPrefixTargets(cfg, runAbility, prefix);
+    remainingSelectors = rem.selectors;
+    remainingVariables = rem.variables;
+  }
 
   return {
     success: remainingSelectors.length === 0 && remainingVariables.length === 0,
+    scope,
     prefix,
+    collections: [...selectorCollections],
     trashed_posts: trashedPosts,
     deleted_selectors: deletedSelectors.length,
+    deleted_selector_names: selectorNames,
     deleted_variables: deletedVariables.length,
+    deleted_variable_names: variableNames,
     remaining_selectors: remainingSelectors.length,
     remaining_variables: remainingVariables.length,
   };
@@ -246,6 +470,8 @@ module.exports = {
   parseArgs,
   selectorMatchesPrefix,
   variableMatchesPrefix,
+  formatSelectorNames,
+  formatVariableNames,
   cleanup,
   usage,
 };

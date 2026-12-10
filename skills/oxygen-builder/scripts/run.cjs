@@ -4,7 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { loadConfig, runAbility } = require('./oxy.cjs');
+const { loadConfig, runAbility: defaultRunAbility } = require('./oxy.cjs');
 const {
   normalizePrefix,
   convertHtmlToOxygen,
@@ -17,35 +17,50 @@ const {
   buildCompactVerdict,
 } = require('./verify.cjs');
 
+const EXIT_CODES = {
+  PASS: 0,
+  FAIL: 1,
+  INCONCLUSIVE: 2,
+  ERROR: 3,
+};
+
 function usage() {
   return [
     'Usage:',
     '  node run.cjs <reference.html | url> --prefix <pfx> --title "<Title>" --env-file <env> [options]',
     '  node run.cjs <reference.html | url> --prefix <pfx> --post-id <id> --env-file <env> [options]',
     '',
-    'Runs convert -> (optional CSS patch) -> build/rebuild -> verify in one command and prints one compact JSON result.',
+    'Runs convert -> (optional CSS patch) -> build/rebuild -> verify in one command and prints one JSON result.',
+    '',
+    'Exit codes:',
+    '  0  pass (or built when --no-verify)',
+    '  1  fail (verification found blockers or style/pixel/height failures)',
+    '  2  inconclusive (live or reference page could not be loaded/verified, e.g. draft URL or HTTP >= 400)',
+    '  3  error (invalid CLI flags, missing Playwright/Chromium, conversion/API failure, or runtime crash)',
     '',
     'Options:',
-    '  --prefix <pfx>                  Required unique class & variable prefix (e.g. lp-home-)',
+    '  --prefix <pfx>                  Required unique class & variable prefix (e.g. hero-v1-)',
     '  --title <title>                 WordPress page title (required for new pages)',
-    '  --post-id <id>                  Rebuild an existing post instead of creating a new one',
+    '  --post-id <id>                  Rebuild an existing skill-created post instead of creating a new one',
     '  --out <dir>                     Directory for fragment.html, report.json, build.json, verify/ (default: temp dir)',
     '  --breakpoints <json>            Cached oxygen/get-breakpoints JSON (fetched automatically if omitted)',
     '  --mode <auto|preserve|merged>   Conversion mode (default: auto)',
     '  --patch <file.css>              Append CSS patch file into fragment <style> at build time (repeatable)',
     '  --skip-convert                  Skip convert.cjs and rebuild from existing <out>/fragment.html',
-    '  --status <status>               Post status: publish|draft|private|pending (default: publish)',
+    '  --status <status>               Post status: publish|draft|private|pending (default: publish; draft is non-public)',
     '  --post-type <type>              WordPress post type: page|post (default: page)',
-    '  --collection <name>             Oxygen CSS selector collection name',
-    '  --variables-collection <name>   Oxygen CSS variables collection name',
+    '  --collection <name>             Oxygen CSS selector collection name (default: prefix without trailing "-")',
+    '  --variables-collection <name>   Oxygen CSS variables collection name (default: --collection)',
     '  --root-px <n>                   Target root font-size in px (default: 16)',
-    '  --opsz <Family=N>               Repeatable variable-font opsz pin',
-    '  --widths <list>                 Comma-separated verify widths (default: 1440,1100,900,600,390)',
-    '  --extra-widths <list>           Additional verify widths alongside --widths',
-    '  --pixel-threshold <pct>         Max pixel mismatch % (default: 2.0)',
-    '  --height-threshold <pct>        Max height diff % (default: 2.0)',
+    '  --opsz <Family=N>               Optional repeatable variable-font opsz pin (none by default)',
+    '  --widths <list>                 Comma-separated gate verify widths (default: 1440,1100,900,600,390)',
+    '  --extra-widths <list>           Additional strict gate verify widths alongside --widths',
+    '  --pixel-threshold <pct>         Max pixel mismatch % at gate widths (default: 2.0)',
+    '  --height-threshold <pct>        Max height diff % at gate widths (default: 2.0)',
     '  --no-verify                     Skip verify.cjs after building',
-    '  --no-prune-stale                Do not prune unused prefixed selectors on --post-id rebuild',
+    '  --no-prune-stale                Do not prune unused selectors from this page on --post-id rebuild',
+    '  --force                         Allow --post-id rebuild without a matching skill marker on the post',
+    '  --force-prefix                  Allow strict prefix stale pruning when no page collection/manifest exists',
     '  --full                          Include full un-truncated verify findings in stdout',
     '  --env-file <path>               Oxygen env file (OXY_URL, OXY_USER, OXY_APP_PASSWORD)',
     '  --insecure                      Allow self-signed TLS certificates (or OXY_INSECURE=1)',
@@ -77,6 +92,8 @@ function parseArgs(argv) {
     heightThresholdPct: 2.0,
     verify: true,
     pruneStale: true,
+    force: false,
+    forcePrefix: false,
     full: false,
     envFile: null,
     insecure: false,
@@ -85,7 +102,7 @@ function parseArgs(argv) {
   };
 
   const VALUE_OPTIONS = new Set([
-    '--in', '--input', '--prefix', '--title', '--post-id', '--out', '--breakpoints', '--mode',
+    '--prefix', '--title', '--post-id', '--out', '--breakpoints', '--mode',
     '--patch', '--status', '--post-type', '--collection', '--variables-collection', '--root-px',
     '--opsz', '--widths', '--extra-widths', '--pixel-threshold', '--height-threshold',
     '--env-file', '--call-log',
@@ -113,6 +130,14 @@ function parseArgs(argv) {
       opts.pruneStale = false;
       continue;
     }
+    if (arg === '--force') {
+      opts.force = true;
+      continue;
+    }
+    if (arg === '--force-prefix') {
+      opts.forcePrefix = true;
+      continue;
+    }
     if (arg === '--full') {
       opts.full = true;
       continue;
@@ -137,10 +162,6 @@ function parseArgs(argv) {
     }
 
     switch (key) {
-      case '--in':
-      case '--input':
-        opts.input = val;
-        break;
       case '--prefix':
         opts.prefix = val;
         break;
@@ -198,7 +219,7 @@ function parseArgs(argv) {
         const fam = val.slice(0, eqIdx).trim().toLowerCase();
         const num = Number.parseFloat(val.slice(eqIdx + 1));
         if (!fam || !Number.isFinite(num)) throw new Error(`Invalid --opsz "${val}".`);
-        if (!opts.opsz) opts.opsz = { newsreader: 16 };
+        if (!opts.opsz) opts.opsz = {};
         opts.opsz[fam] = num;
         break;
       }
@@ -246,8 +267,20 @@ function parseArgs(argv) {
   return opts;
 }
 
+function exitCodeForVerdict(verdict) {
+  if (verdict === 'pass' || verdict === 'built') return EXIT_CODES.PASS;
+  if (verdict === 'fail') return EXIT_CODES.FAIL;
+  if (verdict === 'inconclusive') return EXIT_CODES.INCONCLUSIVE;
+  return EXIT_CODES.ERROR;
+}
+
 async function runPipeline(opts) {
   const started = Date.now();
+  const runAbility = opts.runAbility || defaultRunAbility;
+  const convertFn = opts.convertFn || convertHtmlToOxygen;
+  const buildFn = opts.buildFn || buildPage;
+  const verifyFn = opts.verifyFn || verifyPages;
+
   if (!opts.input && !opts.skipConvert) {
     throw new Error('Missing reference HTML path or URL.');
   }
@@ -262,7 +295,7 @@ async function runPipeline(opts) {
   }
   const prefix = opts.prefix ? normalizePrefix(opts.prefix) : null;
   if (!opts.skipConvert && !prefix) {
-    throw new Error('--prefix is required (e.g. --prefix lp-home-).');
+    throw new Error('--prefix is required (e.g. --prefix hero-v1-).');
   }
 
   const outDir = opts.outDir
@@ -270,7 +303,11 @@ async function runPipeline(opts) {
     : fs.mkdtempSync(path.join(os.tmpdir(), 'oxy-run-'));
   fs.mkdirSync(outDir, { recursive: true });
 
-  const cfg = loadConfig(opts);
+  const cfg = opts.cfg || loadConfig(opts);
+
+  if (opts.status !== 'publish' && opts.verify) {
+    console.error(`Note: --status ${opts.status} creates a non-public page; live verification will likely return inconclusive unless you pass --no-verify.`);
+  }
 
   // 1. Breakpoints
   let bpFile = opts.breakpointsFile ? path.resolve(opts.breakpointsFile) : null;
@@ -284,7 +321,7 @@ async function runPipeline(opts) {
   let convertReport = null;
   const reportPath = path.join(outDir, 'report.json');
   if (!opts.skipConvert) {
-    const conv = await convertHtmlToOxygen({
+    const conv = await convertFn({
       input: opts.input,
       prefix,
       out: outDir,
@@ -292,7 +329,6 @@ async function runPipeline(opts) {
       mode: opts.mode,
       collection: opts.collection,
       variablesCollection: opts.variablesCollection,
-      postId: opts.postId,
       rootPx: opts.rootPx,
       opsz: opts.opsz || undefined,
       insecure: opts.insecure,
@@ -301,13 +337,16 @@ async function runPipeline(opts) {
     for (const r of convertReport.breakpoint_remaps || []) {
       console.error(formatBreakpointRemapWarning(r));
     }
+    for (const asset of convertReport.local_assets || []) {
+      console.error(`Warning: local relative asset "${asset.url}" (${asset.context}) will not load on WordPress; use an absolute URL or data URI.`);
+    }
   } else if (fs.existsSync(reportPath)) {
     convertReport = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
   }
 
   // 3. Build / rebuild
   const buildOutPath = path.join(outDir, 'build.json');
-  const buildResult = await buildPage({
+  const buildResult = await buildFn({
     inputPath: outDir,
     title: opts.title,
     postId: opts.postId,
@@ -318,47 +357,62 @@ async function runPipeline(opts) {
     prefix: prefix || (convertReport && convertReport.prefix) || null,
     patchFiles: opts.patchFiles || [],
     pruneStale: opts.pruneStale,
+    force: opts.force,
+    forcePrefix: opts.forcePrefix,
     outPath: buildOutPath,
     envFile: opts.envFile,
+    cfg,
+    runAbility,
     insecure: cfg.insecure,
     callLog: cfg.callLog,
   });
 
-  // 4. Verify
-  let verifyFull = null;
-  let verifyCompact = null;
-  if (opts.verify) {
-    if (!buildResult.url) {
-      throw new Error(`Build succeeded (post_id=${buildResult.post_id}) but returned no public URL to verify.`);
-    }
-    const verifyOutDir = path.join(outDir, 'verify');
-    verifyFull = await verifyPages({
-      reference: opts.input,
-      live: buildResult.url,
-      widths: opts.widths,
-      extraWidths: opts.extraWidths,
-      reportPath: fs.existsSync(reportPath) ? reportPath : null,
-      pixelThresholdPct: opts.pixelThresholdPct,
-      heightThresholdPct: opts.heightThresholdPct,
-      rootSelector: null,
-      hideSelectors: ['.oxygen-built-with-badge', '.oxy-skip-link'],
-      insecure: cfg.insecure,
-      offline: false,
-      outDir: verifyOutDir,
-    });
-    verifyCompact = buildCompactVerdict(verifyFull);
-  }
-
   const remaps = (convertReport && convertReport.breakpoint_remaps) || buildResult.breakpoint_remaps || [];
   const notes = (convertReport && convertReport.non_native_notes) || buildResult.non_native_notes || [];
+  const removedActive = (convertReport && convertReport.removed_active_content) || buildResult.removed_active_content || [];
+  const localAssets = (convertReport && convertReport.local_assets) || buildResult.local_assets || [];
+
+  // 4. Verify (always preserve post_id and url in the returned result even if verification throws!)
+  let verifyFull = null;
+  let verifyCompact = null;
+  let verifyError = null;
+  if (opts.verify) {
+    try {
+      if (!buildResult.url) {
+        throw new Error(`Build succeeded (post_id=${buildResult.post_id}) but returned no public URL to verify.`);
+      }
+      const verifyOutDir = path.join(outDir, 'verify');
+      verifyFull = await verifyFn({
+        reference: opts.input,
+        live: buildResult.url,
+        widths: opts.widths,
+        extraWidths: opts.extraWidths,
+        reportPath: fs.existsSync(reportPath) ? reportPath : null,
+        pixelThresholdPct: opts.pixelThresholdPct,
+        heightThresholdPct: opts.heightThresholdPct,
+        rootSelector: null,
+        hideSelectors: ['.oxygen-built-with-badge', '.oxy-skip-link'],
+        insecure: cfg.insecure,
+        offline: false,
+        outDir: verifyOutDir,
+      });
+      verifyCompact = buildCompactVerdict(verifyFull);
+    } catch (err) {
+      verifyError = err && err.message ? err.message : String(err);
+    }
+  }
+
+  const verdict = verifyError ? 'error' : verifyFull ? verifyFull.verdict : 'built';
 
   const result = {
-    verdict: verifyFull ? verifyFull.verdict : 'built',
+    verdict,
+    ...(verifyError ? { error: verifyError } : {}),
     ...(verifyFull && verifyFull.reason ? { reason: verifyFull.reason } : {}),
     post_id: buildResult.post_id,
     url: buildResult.url,
     status: buildResult.status,
     prefix: buildResult.prefix,
+    collection: buildResult.collection,
     mode: (convertReport && convertReport.mode) || null,
     out_dir: outDir,
     elapsed_ms: Date.now() - started,
@@ -366,11 +420,15 @@ async function runPipeline(opts) {
       ? {
           summary: verifyFull.summary,
           widths: opts.full ? verifyFull.widths : verifyCompact.widths,
+          ...(verifyCompact && verifyCompact.truncated_widths ? { truncated_widths: verifyCompact.truncated_widths } : {}),
+          ...(verifyCompact && verifyCompact.probed_breakpoints ? { probed_breakpoints: verifyCompact.probed_breakpoints } : {}),
           findings: opts.full ? verifyFull.findings : verifyCompact.findings,
           truncated_findings: opts.full ? 0 : verifyCompact.truncated_findings,
         }
       : {}),
     ...(remaps.length ? { breakpoint_remaps: remaps } : {}),
+    ...(removedActive.length ? { removed_active_content: removedActive } : {}),
+    ...(localAssets.length ? { local_assets: localAssets } : {}),
     ...(notes.length ? { non_native_notes: notes } : {}),
     ...(buildResult.warnings && buildResult.warnings.length ? { build_warnings: buildResult.warnings } : {}),
     ...(buildResult.applied_patches && buildResult.applied_patches.length
@@ -385,16 +443,16 @@ async function main(argv = process.argv.slice(2)) {
   const opts = parseArgs(argv);
   if (opts.help) {
     console.error(usage());
-    process.exit(0);
+    process.exit(EXIT_CODES.PASS);
   }
   const { result } = await runPipeline(opts);
   console.log(JSON.stringify(result, null, opts.full ? 2 : 0));
-  if (result.verdict === 'pass' || result.verdict === 'built') process.exit(0);
-  if (result.verdict === 'fail') process.exit(1);
-  process.exit(2);
+  process.exit(exitCodeForVerdict(result.verdict));
 }
 
 module.exports = {
+  EXIT_CODES,
+  exitCodeForVerdict,
   parseArgs,
   runPipeline,
   usage,
@@ -402,7 +460,8 @@ module.exports = {
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error(err && err.message ? err.message : String(err));
-    process.exit(2);
+    const msg = err && err.message ? err.message.split(/\r?\n/)[0] : String(err);
+    console.error(msg);
+    process.exit(EXIT_CODES.ERROR);
   });
 }
