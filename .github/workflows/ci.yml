@@ -91,6 +91,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: "8.3"
+          coverage: none
+
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -102,10 +107,11 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Run compiler, visual, and admin UI browser tests
+      - name: Run compiler, visual, admin UI, and sanitizer browser tests
         run: |
           export OHC_CHROMIUM="$(node -e "console.log(require('playwright').chromium.executablePath())")"
           npm run test:js
           npm run test:visual
           npm run test:compiler
           npm run test:admin-ui
+          npm run test:sanitizer
