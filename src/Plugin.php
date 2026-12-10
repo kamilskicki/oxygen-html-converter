@@ -18,14 +18,34 @@ use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
  */
 final class Plugin
 {
+    private const LEGACY_PAGE_META_KEY = '_oxy_html_converter_page_styles';
+    private const LEGACY_GLOBAL_OPTION_NAME = 'oxy_html_converter_global_styles';
+    private const LEGACY_DISMISSED_NOTICE_USER_META = '_ohc_dismissed_legacy_notice';
+    private const LEGACY_DISMISS_QUERY_ARG = 'ohc_dismiss_legacy_notice';
+    private const LEGACY_DISMISS_AJAX_ACTION = 'oxy_html_dismiss_legacy_notice';
+
+    private const TOOL_MENU_SLUG = 'oxy-html-converter';
+    private const TOOL_OXYGEN_SUBMENU_SLUG = 'oxy-html-converter-oxygen';
+    private const TOOL_LEGACY_MENU_SLUG = 'oxy-html-converter-tool';
+
+    /** @var list<string> */
+    private const LEGACY_NOTICE_SCREEN_IDS = [
+        'plugins',
+        'plugins-network',
+        'tools_page_oxy-html-converter',
+        'oxygen_page_oxy-html-converter-oxygen',
+        'oxygen_admin_page_oxy-html-converter-oxygen',
+    ];
+
     private static ?self $instance = null;
 
-    private OxygenRuntimeInterface $runtime;
-    private ImportService $importService;
-    private ImportController $ajaxController;
-    private ToolPage $toolPage;
-    private ImportAbilities $abilities;
-    private LegacyStyleEmitter $legacyEmitter;
+    private ?OxygenRuntimeInterface $runtime = null;
+    private ?ImportJournal $journal = null;
+    private ?ImportService $importService = null;
+    private ?ImportController $ajaxController = null;
+    private ?ToolPage $toolPage = null;
+    private ?ImportAbilities $abilities = null;
+    private ?LegacyStyleEmitter $legacyEmitter = null;
 
     public static function getInstance(): self
     {
@@ -47,24 +67,103 @@ final class Plugin
         ?ImportService $importService = null,
         ?LegacyStyleEmitter $legacyEmitter = null,
     ) {
-        $this->runtime = $runtime ?? new OxygenRuntime();
-        $resolvedJournal = $journal ?? new ImportJournal();
-        $this->importService = $importService ?? new ImportService($this->runtime, null, $resolvedJournal);
-        $this->legacyEmitter = $legacyEmitter ?? new LegacyStyleEmitter();
-        $this->ajaxController = new ImportController($this->runtime, $this->importService, $resolvedJournal);
-        $this->toolPage = new ToolPage($this->runtime, $this->legacyEmitter);
-        $this->abilities = new ImportAbilities($this->runtime, $this->importService);
+        $this->runtime = $runtime;
+        $this->journal = $journal;
+        $this->importService = $importService;
+        $this->legacyEmitter = $legacyEmitter;
 
         $this->init();
     }
 
     private function init(): void
     {
-        ImportService::registerHooks();
-        $this->legacyEmitter->registerHooks();
-        $this->toolPage->register();
-        $this->ajaxController->register();
-        $this->abilities->register();
+        // Journal cleanup on permanent post deletion (admin, REST, WP-CLI, cron, or programmatic).
+        // Static callable, as before: third parties can remove_action() it, and the class
+        // is only autoloaded when a post is actually deleted.
+        add_action('before_delete_post', [ImportJournal::class, 'handleBeforeDeletePost']);
+
+        // Read-only 0.9.x legacy style emission & dismissible admin notice (loaded only when needed).
+        if ($this->hasPotentialLegacyGlobalStyles()) {
+            add_action('wp_enqueue_scripts', function (mixed $hook = ''): void {
+                $this->legacyEmitter()->enqueueGlobalStyles(is_string($hook) ? $hook : '');
+            }, 20);
+            add_action('admin_enqueue_scripts', function (mixed $hook = ''): void {
+                if ($this->legacyEmitter !== null || $this->isOxygenBuilderRequest()) {
+                    $this->legacyEmitter()->enqueueGlobalStyles(is_string($hook) ? $hook : '');
+                }
+            }, 20);
+        }
+
+        add_action('wp_footer', function (): void {
+            $this->maybePrintLegacyPageStyles();
+        }, 9999);
+        add_action('admin_footer', function (): void {
+            $this->maybePrintLegacyPageStyles();
+        }, 9999);
+        add_action('admin_init', function (): void {
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only query arg presence gate; LegacyStyleEmitter verifies the nonce.
+            if ($this->legacyEmitter === null && empty($_GET[self::LEGACY_DISMISS_QUERY_ARG])) {
+                return;
+            }
+            $this->legacyEmitter()->handleDismissNoticeRequest();
+        });
+        add_action('wp_ajax_' . self::LEGACY_DISMISS_AJAX_ACTION, function (): void {
+            $this->legacyEmitter()->handleAjaxDismissNotice();
+        });
+        add_action('admin_notices', function (): void {
+            $this->maybeRenderLegacyAdminNotice();
+        });
+
+        // Admin tool screen (loaded only when visiting the tool screen or legacy bookmark redirect).
+        add_action('admin_menu', function (): void {
+            $this->addToolMenuPages();
+        }, 99);
+        add_action('admin_menu', function (): void {
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only admin page slug check before loading ToolPage.
+            $page = isset($_GET['page']) && is_scalar($_GET['page']) ? sanitize_key((string) wp_unslash($_GET['page'])) : '';
+            if ($page !== self::TOOL_LEGACY_MENU_SLUG) {
+                return;
+            }
+            $this->toolPage()->maybeRedirectLegacySlug();
+        }, 100);
+        add_action('admin_enqueue_scripts', function (mixed $hook = ''): void {
+            $hookName = is_string($hook) ? $hook : '';
+            if (!$this->isToolPageHook($hookName)) {
+                return;
+            }
+            $this->toolPage()->enqueueAssets($hookName);
+        });
+
+        // AJAX endpoints (loaded only when the specific AJAX action runs).
+        add_action('wp_ajax_oxy_html_import_compiled', function (): void {
+            $this->ajaxController()->handleImportCompiled();
+        });
+        add_action('wp_ajax_oxy_html_undo_import', function (): void {
+            $this->ajaxController()->handleUndoImport();
+        });
+        add_action('wp_ajax_oxy_html_search_targets', function (): void {
+            $this->ajaxController()->handleSearchTargets();
+        });
+        add_action('wp_ajax_oxy_html_site_info', function (): void {
+            $this->ajaxController()->handleSiteInfo();
+        });
+        add_action('wp_ajax_oxy_html_unused_selectors_preview', function (): void {
+            $this->ajaxController()->handleUnusedSelectorsPreview();
+        });
+        add_action('wp_ajax_oxy_html_unused_selectors_remove', function (): void {
+            $this->ajaxController()->handleUnusedSelectorsRemove();
+        });
+        add_action('wp_ajax_oxy_html_unused_selectors_restore', function (): void {
+            $this->ajaxController()->handleUnusedSelectorsRestore();
+        });
+
+        // WordPress 6.9+ Abilities API (registered on demand across REST, MCP, WP-CLI, and admin).
+        add_action('wp_abilities_api_categories_init', function (): void {
+            $this->abilities()->registerCategory();
+        });
+        add_action('wp_abilities_api_init', function (): void {
+            $this->abilities()->registerAbilities();
+        });
 
         // Defer runtime & Pro compatibility checks until admin_notices (after `init`
         // and textdomain loading, and only for authorized admin users).
@@ -74,12 +173,11 @@ final class Plugin
 
     public function renderUnsupportedRuntimeNotice(): void
     {
-        $capability = (string) apply_filters('oxy_html_converter_required_capability', 'manage_options');
-        if (!current_user_can($capability !== '' ? $capability : 'manage_options')) {
+        if (!$this->currentUserHasRequiredCapability()) {
             return;
         }
 
-        $reason = $this->runtime->unsupportedReason();
+        $reason = $this->runtime()->unsupportedReason();
         if ($reason === null || trim($reason) === '') {
             return;
         }
@@ -112,8 +210,7 @@ final class Plugin
 
     public function renderIncompatibleProNotice(): void
     {
-        $capability = (string) apply_filters('oxy_html_converter_required_capability', 'manage_options');
-        if (!current_user_can($capability !== '' ? $capability : 'manage_options')) {
+        if (!$this->currentUserHasRequiredCapability()) {
             return;
         }
 
@@ -129,5 +226,293 @@ final class Plugin
                 'oxygen-html-converter'
             )
             . '</p></div>';
+    }
+
+    private function runtime(): OxygenRuntimeInterface
+    {
+        if ($this->runtime === null) {
+            $this->runtime = new OxygenRuntime();
+        }
+
+        return $this->runtime;
+    }
+
+    private function journal(): ImportJournal
+    {
+        if ($this->journal === null) {
+            $this->journal = new ImportJournal();
+        }
+
+        return $this->journal;
+    }
+
+    private function importService(): ImportService
+    {
+        if ($this->importService === null) {
+            $this->importService = new ImportService($this->runtime(), null, $this->journal());
+        }
+
+        return $this->importService;
+    }
+
+    private function legacyEmitter(): LegacyStyleEmitter
+    {
+        if ($this->legacyEmitter === null) {
+            $this->legacyEmitter = new LegacyStyleEmitter();
+        }
+
+        return $this->legacyEmitter;
+    }
+
+    private function ajaxController(): ImportController
+    {
+        if ($this->ajaxController === null) {
+            $this->ajaxController = new ImportController(
+                null,
+                null,
+                null,
+                fn (): OxygenRuntimeInterface => $this->runtime(),
+                fn (): ImportService => $this->importService(),
+                fn (): ImportJournal => $this->journal(),
+            );
+        }
+
+        return $this->ajaxController;
+    }
+
+    private function toolPage(): ToolPage
+    {
+        if ($this->toolPage === null) {
+            $this->toolPage = new ToolPage(
+                null,
+                null,
+                fn (): OxygenRuntimeInterface => $this->runtime(),
+                fn (): LegacyStyleEmitter => $this->legacyEmitter(),
+            );
+        }
+
+        return $this->toolPage;
+    }
+
+    private function abilities(): ImportAbilities
+    {
+        if ($this->abilities === null) {
+            $this->abilities = new ImportAbilities(
+                null,
+                null,
+                fn (): OxygenRuntimeInterface => $this->runtime(),
+                fn (): ImportService => $this->importService(),
+            );
+        }
+
+        return $this->abilities;
+    }
+
+    private function addToolMenuPages(): void
+    {
+        $capability = $this->requiredCapability();
+        $renderCallback = function (): void {
+            $this->toolPage()->renderPage();
+        };
+
+        add_management_page(
+            __('HTML Importer for Oxygen', 'oxygen-html-converter'),
+            __('HTML Importer for Oxygen', 'oxygen-html-converter'),
+            $capability,
+            self::TOOL_MENU_SLUG,
+            $renderCallback
+        );
+
+        if ($this->oxygenMenuExists()) {
+            add_submenu_page(
+                'oxygen',
+                __('HTML Importer for Oxygen', 'oxygen-html-converter'),
+                __('HTML Importer for Oxygen', 'oxygen-html-converter'),
+                $capability,
+                self::TOOL_OXYGEN_SUBMENU_SLUG,
+                $renderCallback
+            );
+        }
+    }
+
+    private function oxygenMenuExists(): bool
+    {
+        global $menu;
+        if (!is_array($menu)) {
+            return false;
+        }
+        foreach ($menu as $item) {
+            if (is_array($item) && ($item[2] ?? null) === 'oxygen') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function isToolPageHook(string $hook): bool
+    {
+        return in_array($hook, [
+            'tools_page_' . self::TOOL_MENU_SLUG,
+            'oxygen_page_' . self::TOOL_OXYGEN_SUBMENU_SLUG,
+            'oxygen_admin_page_' . self::TOOL_OXYGEN_SUBMENU_SLUG,
+        ], true);
+    }
+
+    private function hasPotentialLegacyGlobalStyles(): bool
+    {
+        if ($this->legacyEmitter !== null) {
+            return $this->legacyEmitter->hasGlobalStyles();
+        }
+
+        if (function_exists('wp_load_alloptions')) {
+            $allOptions = wp_load_alloptions();
+            if (array_key_exists(self::LEGACY_GLOBAL_OPTION_NAME, $allOptions)) {
+                return $this->isNonEmptyLegacyOptionValue($allOptions[self::LEGACY_GLOBAL_OPTION_NAME]);
+            }
+
+            // Not autoloaded does not mean absent: 0.9.x stored this option without an
+            // autoload flag, so WordPress 6.6+ marks large values "auto-off". Fall through
+            // to get_option(), which costs at most one indexed query per request.
+        }
+
+        if (!function_exists('get_option')) {
+            return false;
+        }
+
+        return $this->isNonEmptyLegacyOptionValue(get_option(self::LEGACY_GLOBAL_OPTION_NAME, ''));
+    }
+
+    private function isNonEmptyLegacyOptionValue(mixed $raw): bool
+    {
+        if (is_string($raw)) {
+            return trim($raw) !== '';
+        }
+
+        return is_array($raw) && $raw !== [];
+    }
+
+    private function maybePrintLegacyPageStyles(): void
+    {
+        if ($this->legacyEmitter !== null) {
+            $this->legacyEmitter->printPageScopedStyles();
+            return;
+        }
+
+        if (function_exists('is_admin') && is_admin() && !$this->isOxygenBuilderRequest()) {
+            return;
+        }
+
+        $postId = $this->resolveCurrentPostId();
+        if ($postId < 1 || !function_exists('get_post_meta')) {
+            return;
+        }
+
+        $raw = get_post_meta($postId, self::LEGACY_PAGE_META_KEY, true);
+        if (!is_string($raw) || trim($raw) === '') {
+            return;
+        }
+
+        $this->legacyEmitter()->printPageScopedStyles();
+    }
+
+    private function maybeRenderLegacyAdminNotice(): void
+    {
+        if ($this->legacyEmitter !== null) {
+            $this->legacyEmitter->renderAdminNotice();
+            return;
+        }
+
+        if (!$this->currentUserHasRequiredCapability()) {
+            return;
+        }
+
+        if (!$this->isRelevantLegacyNoticeScreen()) {
+            return;
+        }
+
+        if ($this->isLegacyNoticeDismissedForCurrentUser()) {
+            return;
+        }
+
+        $this->legacyEmitter()->renderAdminNotice();
+    }
+
+    private function isRelevantLegacyNoticeScreen(): bool
+    {
+        if (!function_exists('get_current_screen')) {
+            return true;
+        }
+        $screen = get_current_screen();
+        if (!is_object($screen) || !isset($screen->id) || !is_string($screen->id) || $screen->id === '') {
+            return true;
+        }
+        return in_array($screen->id, self::LEGACY_NOTICE_SCREEN_IDS, true);
+    }
+
+    private function isLegacyNoticeDismissedForCurrentUser(): bool
+    {
+        if (!function_exists('get_current_user_id') || !function_exists('get_user_meta')) {
+            return false;
+        }
+        $userId = (int) get_current_user_id();
+        if ($userId < 1) {
+            return false;
+        }
+        return !empty(get_user_meta($userId, self::LEGACY_DISMISSED_NOTICE_USER_META, true));
+    }
+
+    private function isOxygenBuilderRequest(): bool
+    {
+        // phpcs:disable WordPress.Security.NonceVerification.Recommended -- Read-only route detection for legacy CSS emission.
+        $oxygenParam = isset($_GET['oxygen']) && is_scalar($_GET['oxygen']) ? sanitize_text_field((string) wp_unslash($_GET['oxygen'])) : '';
+        $breakdanceParam = isset($_GET['breakdance']) && is_scalar($_GET['breakdance']) ? sanitize_text_field((string) wp_unslash($_GET['breakdance'])) : '';
+
+        $isBuilderLoader = $oxygenParam === 'builder'
+            || $breakdanceParam === 'builder'
+            || isset($_GET['ct_builder']);
+
+        $isBuilderIframe = !empty($_GET['breakdance_iframe'])
+            || !empty($_GET['oxygen_iframe'])
+            || !empty($_GET['breakdance_gutenberg_iframe'])
+            || (defined('OXYGEN_IFRAME') && OXYGEN_IFRAME);
+        // phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+        return $isBuilderLoader || $isBuilderIframe;
+    }
+
+    private function resolveCurrentPostId(): int
+    {
+        if (function_exists('get_queried_object_id')) {
+            $postId = (int) get_queried_object_id();
+            if ($postId > 0) {
+                return $postId;
+            }
+        }
+
+        foreach (['post', 'post_id', 'id', 'page_id'] as $key) {
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route detection for legacy CSS emission.
+            if (!isset($_GET[$key]) || !is_scalar($_GET[$key])) {
+                continue;
+            }
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only route detection for legacy CSS emission.
+            $postId = absint((string) wp_unslash($_GET[$key]));
+            if ($postId > 0) {
+                return $postId;
+            }
+        }
+
+        return 0;
+    }
+
+    private function requiredCapability(): string
+    {
+        $capability = 'manage_options';
+        $filtered = (string) apply_filters('oxy_html_converter_required_capability', $capability);
+        return trim($filtered) !== '' ? trim($filtered) : $capability;
+    }
+
+    private function currentUserHasRequiredCapability(): bool
+    {
+        return current_user_can($this->requiredCapability());
     }
 }
