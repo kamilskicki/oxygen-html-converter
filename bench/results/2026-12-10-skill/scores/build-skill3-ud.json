@@ -1,0 +1,846 @@
+{
+  "arm": "skill3-ud",
+  "scored_at": "2026-12-10T14:37:39.303Z",
+  "map_file": "scratch/m-ud-h1.json",
+  "widths": [
+    1440,
+    1100,
+    900,
+    600,
+    390
+  ],
+  "thresholds": {
+    "pixel_mismatch_pct": 2,
+    "height_diff_pct": 2
+  },
+  "summary": {
+    "pages_total": 12,
+    "pages_passed": 11,
+    "checks_total": 60,
+    "checks_passed": 58,
+    "mean_element_count": 169.08,
+    "mean_code_element_share_pct": 0,
+    "mean_selectors_created": 73.33,
+    "total_raw_custom_css_bytes": 5607,
+    "total_css_bytes": 169611,
+    "overall_raw_custom_css_pct": 3.3
+  },
+  "pages": [
+    {
+      "id": "10-css-roastery",
+      "kind": "css",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-10/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1854,
+        "element_count": 180,
+        "native_elements": 180,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 68,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 98,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 98,
+        "post_selectors_css_bytes": 10740,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 10740,
+        "raw_custom_css_pct": 0.9,
+        "element_types": {
+          "OxygenElements\\Container": 80,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 83,
+          "OxygenElements\\TextLink": 13,
+          "OxygenElements\\SvgIcon2": 1
+        }
+      }
+    },
+    {
+      "id": "11-css-cyber",
+      "kind": "css",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-11/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0.051,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.0511,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1858,
+        "element_count": 154,
+        "native_elements": 154,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 63,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 215,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 215,
+        "post_selectors_css_bytes": 9697,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 9697,
+        "raw_custom_css_pct": 2.2,
+        "element_types": {
+          "OxygenElements\\Container": 70,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 69,
+          "OxygenElements\\TextLink": 11,
+          "OxygenElements\\SvgIcon2": 1
+        }
+      }
+    },
+    {
+      "id": "12-css-agritech",
+      "kind": "css",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-12/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1862,
+        "element_count": 165,
+        "native_elements": 165,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 68,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 65,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 65,
+        "post_selectors_css_bytes": 10782,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 10782,
+        "raw_custom_css_pct": 0.6,
+        "element_types": {
+          "OxygenElements\\Container": 71,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 76,
+          "OxygenElements\\TextLink": 14,
+          "OxygenElements\\SvgIcon2": 1
+        }
+      }
+    },
+    {
+      "id": "01-tw-fintech",
+      "kind": "tailwind",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-01/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0.06,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.0584,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.0596,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.0475,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.0589,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.0453,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1818,
+        "element_count": 219,
+        "native_elements": 219,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 96,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 1363,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 1363,
+        "post_selectors_css_bytes": 23549,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 23549,
+        "raw_custom_css_pct": 5.8,
+        "element_types": {
+          "OxygenElements\\Container": 92,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 101,
+          "OxygenElements\\TextLink": 16,
+          "OxygenElements\\SvgIcon2": 7
+        }
+      }
+    },
+    {
+      "id": "02-tw-dark-devtools",
+      "kind": "tailwind",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-02/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1822,
+        "element_count": 165,
+        "native_elements": 165,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 77,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 518,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 518,
+        "post_selectors_css_bytes": 17246,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 17246,
+        "raw_custom_css_pct": 3,
+        "element_types": {
+          "OxygenElements\\Container": 75,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 65,
+          "OxygenElements\\TextLink": 15,
+          "OxygenElements\\SvgIcon2": 7
+        }
+      }
+    },
+    {
+      "id": "03-tw-clinic",
+      "kind": "tailwind",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-03/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1826,
+        "element_count": 159,
+        "native_elements": 159,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 78,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 666,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 666,
+        "post_selectors_css_bytes": 16284,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 16284,
+        "raw_custom_css_pct": 4.1,
+        "element_types": {
+          "OxygenElements\\Container": 71,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 4,
+          "OxygenElements\\Text": 70,
+          "OxygenElements\\TextLink": 11,
+          "OxygenElements\\SvgIcon2": 1
+        }
+      }
+    },
+    {
+      "id": "04-tw-logistics",
+      "kind": "tailwind",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-04/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1830,
+        "element_count": 157,
+        "native_elements": 157,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 73,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 722,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 722,
+        "post_selectors_css_bytes": 15760,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 15760,
+        "raw_custom_css_pct": 4.6,
+        "element_types": {
+          "OxygenElements\\Container": 60,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 83,
+          "OxygenElements\\TextLink": 10,
+          "OxygenElements\\SvgIcon2": 1
+        }
+      }
+    },
+    {
+      "id": "05-tw-edtech",
+      "kind": "tailwind",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-05/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1834,
+        "element_count": 151,
+        "native_elements": 151,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 77,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 516,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 516,
+        "post_selectors_css_bytes": 17020,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 17020,
+        "raw_custom_css_pct": 3,
+        "element_types": {
+          "OxygenElements\\Container": 58,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 76,
+          "OxygenElements\\TextLink": 13,
+          "OxygenElements\\SvgIcon2": 1
+        }
+      }
+    },
+    {
+      "id": "06-tw-rtl-commerce",
+      "kind": "tailwind",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-06/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1838,
+        "element_count": 158,
+        "native_elements": 158,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 81,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 646,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 646,
+        "post_selectors_css_bytes": 16761,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 16761,
+        "raw_custom_css_pct": 3.9,
+        "element_types": {
+          "OxygenElements\\Container": 62,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 79,
+          "OxygenElements\\TextLink": 13,
+          "OxygenElements\\SvgIcon2": 1
+        }
+      }
+    },
+    {
+      "id": "07-css-architecture",
+      "kind": "css",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-07/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0.713,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.7134,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.5522,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.48,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.4862,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0.362,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1842,
+        "element_count": 166,
+        "native_elements": 166,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 63,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 308,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 308,
+        "post_selectors_css_bytes": 10485,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 10485,
+        "raw_custom_css_pct": 2.9,
+        "element_types": {
+          "OxygenElements\\Container": 70,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 81,
+          "OxygenElements\\TextLink": 11,
+          "OxygenElements\\SvgIcon2": 1
+        }
+      }
+    },
+    {
+      "id": "08-css-energy",
+      "kind": "css",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-08/",
+      "passed": true,
+      "passed_widths": 5,
+      "max_pixel_mismatch_pct": 0,
+      "max_height_diff_pct": 0,
+      "widths": {
+        "390": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 0,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1846,
+        "element_count": 188,
+        "native_elements": 188,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 72,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 140,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 140,
+        "post_selectors_css_bytes": 11185,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 11185,
+        "raw_custom_css_pct": 1.3,
+        "element_types": {
+          "OxygenElements\\Container": 82,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 89,
+          "OxygenElements\\TextLink": 13,
+          "OxygenElements\\SvgIcon2": 1
+        }
+      }
+    },
+    {
+      "id": "09-css-legal-rem",
+      "kind": "css",
+      "live_url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-09/",
+      "passed": false,
+      "passed_widths": 3,
+      "max_pixel_mismatch_pct": 15.465,
+      "max_height_diff_pct": 0.636,
+      "widths": {
+        "390": {
+          "passed": false,
+          "pixel_mismatch_pct": 15.4654,
+          "height_diff_px": 38,
+          "height_diff_pct": 0.6359
+        },
+        "600": {
+          "passed": true,
+          "pixel_mismatch_pct": 1.1379,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "900": {
+          "passed": false,
+          "pixel_mismatch_pct": 12.5846,
+          "height_diff_px": 25,
+          "height_diff_pct": 0.6182
+        },
+        "1100": {
+          "passed": true,
+          "pixel_mismatch_pct": 1.3325,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        },
+        "1440": {
+          "passed": true,
+          "pixel_mismatch_pct": 1.3259,
+          "height_diff_px": 0,
+          "height_diff_pct": 0
+        }
+      },
+      "editability": {
+        "post_id": 1850,
+        "element_count": 167,
+        "native_elements": 167,
+        "code_block_elements": 0,
+        "css_code_elements": 0,
+        "html_code_elements": 0,
+        "code_element_share_pct": 0,
+        "native_element_share_pct": 100,
+        "selectors_created": 64,
+        "css_code_bytes": 0,
+        "selector_custom_css_bytes": 350,
+        "element_custom_css_bytes": 0,
+        "raw_custom_css_bytes": 350,
+        "post_selectors_css_bytes": 10102,
+        "post_rendered_css_bytes": 0,
+        "total_css_bytes": 10102,
+        "raw_custom_css_pct": 3.5,
+        "element_types": {
+          "OxygenElements\\Container": 73,
+          "OxygenElements\\ContainerLink": 2,
+          "OxygenElements\\Image": 1,
+          "OxygenElements\\Text": 79,
+          "OxygenElements\\TextLink": 11,
+          "OxygenElements\\SvgIcon2": 1
+        }
+      }
+    }
+  ]
+}

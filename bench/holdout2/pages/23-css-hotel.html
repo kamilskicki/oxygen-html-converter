@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2236%22%20height%3D%2236%22%20viewBox%3D%220%200%2036%2036%22%3E%3Crect%20width%3D%2236%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%2376503b%22%2F%3E%3Ctext%20x%3D%2218%22%20y%3D%2226%22%20text-anchor%3D%22middle%22%20fill%3D%22white%22%20font-size%3D%2224%22%20font-family%3D%22Georgia%22%3EA%3C%2Ftext%3E%3C%2Fsvg%3E">
+  <title>Alder House | A few days by the salt marsh</title>
+  <style>
+:root { --paper: #f6eee1; --ink: #2d3025; --accent: #76503b; --surface: #fff9ee; --line: color-mix(in srgb, var(--ink) 24%, transparent); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.6 system-ui, sans-serif; }
+a { color: inherit; text-underline-offset: .25em; }
+img { display: block; max-width: 100%; }
+h1, h2, h3, p, figure, blockquote { margin: 0; }
+h1, h2 { font-family: Georgia, serif; line-height: 1.03; font-weight: 500; }
+h1 { font-size: clamp(2.7rem, 6vw, 6rem); letter-spacing: -.05em; }
+h2 { font-size: clamp(2rem, 4vw, 3.75rem); margin-block-end: 1.4rem; }
+h3 { line-height: 1.25; }
+.wrap { width: min(100% - 3rem, 76rem); margin-inline: auto; }
+header { position: sticky; inset-block-start: 0; z-index: 1; background: var(--paper); border-block-end: 1px solid var(--line); }
+.bar, .brand, .nav, .navlinks { display: flex; align-items: center; }
+.bar { justify-content: space-between; min-height: 4.5rem; gap: 1rem; }
+.brand { gap: .65rem; font-weight: 750; text-decoration: none; }
+.navlinks { gap: 1.35rem; }
+.menu { display: none; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .66rem; font-size: 1.4rem; }
+.hero { display: grid; grid-template-areas: "copy image"; grid-template-columns: 1fr 1.1fr; align-items: center; gap: clamp(1.5rem, 5vw, 5rem); padding-block: clamp(2rem, 7vw, 6rem); }
+.hero-copy { grid-area: copy; display: grid; gap: 1rem; justify-items: start; }
+.hero-art { grid-area: image; }
+.eyebrow { color: var(--accent); font-weight: 700; }
+.button { display: inline-block; background: var(--accent); color: white; text-decoration: none; font-weight: 700; padding: .65rem 1rem; border-radius: .35rem; }
+.hero-art img, .card img { width: 100%; aspect-ratio: 12 / 7; height: auto; object-fit: cover; border-radius: .5rem; }
+.band { padding-block: clamp(2rem, 5vw, 4rem); border-block-start: 1px solid var(--line); scroll-margin-top: 5rem; }
+.tiles, .quotes, .prices, .footer-grid { display: grid; gap: 1rem; }
+.tiles, .prices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.quotes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.card, blockquote, .price { background: var(--surface); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem; }
+.card img { margin-block-end: .85rem; }
+:is(.card, .price) p { margin-block-start: .45rem; }
+.facts { padding-inline-start: 1.2rem; margin-block: .5rem; }
+cite { display: block; margin-block-start: .65rem; font-style: normal; font-size: .9rem; }
+table { width: 100%; border-collapse: collapse; background: var(--surface); }
+th, td { padding: .75rem; text-align: start; border-block-end: 1px solid var(--line); }
+th { color: var(--accent); }
+details { border-block-end: 1px solid var(--line); padding-block: .75rem; }
+details p { margin-block-start: .5rem; }
+summary { font-weight: 700; cursor: pointer; }
+footer { border-block-start: 1px solid var(--line); background: var(--surface); padding-block: max(2rem, 4vw); }
+.footer-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.footer-grid :where(h3, p) { margin-block-end: .4rem; }
+.footer-grid a { display: block; }
+.legal { margin-block-start: 1.5rem; }
+@media (max-width: 1180px) { .wrap { width: min(100% - 2.5rem, 68rem); } }
+@media (max-width: 860px) { .hero { grid-template-columns: 1fr 1fr; gap: 1.25rem; } }
+@media (max-width: 767px) { .navlinks { display: none; } .menu { display: block; } .hero { grid-template-areas: "copy" "image"; grid-template-columns: 1fr; } .tiles, .prices { grid-template-columns: 1fr; } }
+@media (max-width: 540px) { .wrap { width: calc(100% - 2rem); } .quotes { grid-template-columns: 1fr; } .footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } th, td { padding: .55rem .4rem; } }
+</style>
+</head>
+<body>
+  <header id="top">
+    <div class="wrap">
+      <div class="bar">
+        <a href="#top" class="brand"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2236%22%20height%3D%2236%22%20viewBox%3D%220%200%2036%2036%22%3E%3Crect%20width%3D%2236%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%2376503b%22%2F%3E%3Ctext%20x%3D%2218%22%20y%3D%2226%22%20text-anchor%3D%22middle%22%20fill%3D%22white%22%20font-size%3D%2224%22%20font-family%3D%22Georgia%22%3EA%3C%2Ftext%3E%3C%2Fsvg%3E" width="36" height="36" alt=""><span>Alder House</span></a>
+        <nav aria-label="Main navigation" class="nav">
+          <div class="navlinks"><a href="#explore">Explore</a>
+<a href="#rates">Rooms and rates</a>
+<a href="#faq">FAQ</a></div>
+          <button type="button" aria-label="Menu" class="menu">☰</button>
+        </nav>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section>
+      <div class="wrap">
+        <div class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">Twelve rooms on the North Norfolk coast</p>
+            <h1>A few days by the salt marsh</h1>
+            <p>Wake to the sound of waders, borrow boots from the hall, and come back for supper beside the kitchen fire.</p>
+            <a href="#rates" class="button">See room rates</a>
+          </div>
+          <figure class="hero-art">
+            <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23dbbe93%22%2F%3E%3Ccircle%20cx%3D%22545%22%20cy%3D%22103%22%20r%3D%2244%22%20fill%3D%22%23f3ddb0%22%2F%3E%3Cpath%20d%3D%22M0%20242Q185%20135%20360%20256T720%20215V420H0Z%22%20fill%3D%22%236c7151%22%2F%3E%3Cpath%20d%3D%22M0%20320Q173%20247%20349%20318T720%20271V420H0Z%22%20fill%3D%22%23a88457%22%2F%3E%3Cpath%20d%3D%22M263%20247h178v97H263z%22%20fill%3D%22%23eee0bf%22%2F%3E%3Cpath%20d%3D%22m242%20251%20107-85%20112%2085z%22%20fill%3D%22%23503b32%22%2F%3E%3Cpath%20d%3D%22M332%20278h41v66h-41zm-48%205h27v26h-27zm108%200h27v26h-27z%22%20fill%3D%22%23655c4a%22%2F%3E%3C%2Fsvg%3E" alt="Illustration of a house beside the marsh" width="720" height="420">
+          </figure>
+        </div>
+      </div>
+    </section>
+    <section id="explore" class="band">
+      <div class="wrap">
+        <h2>Make yourself at home</h2>
+        <div class="tiles">
+          <article class="card">
+          <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23d4b28b%22%2F%3E%3Ccircle%20cx%3D%22513%22%20cy%3D%22103%22%20r%3D%2244%22%20fill%3D%22%23f3ddb0%22%2F%3E%3Cpath%20d%3D%22M0%20242Q185%20135%20360%20256T720%20215V420H0Z%22%20fill%3D%22%2376563d%22%2F%3E%3Cpath%20d%3D%22M0%20320Q173%20247%20349%20318T720%20271V420H0Z%22%20fill%3D%22%23f1d3a7%22%2F%3E%3Cpath%20d%3D%22M263%20247h178v97H263z%22%20fill%3D%22%23eee0bf%22%2F%3E%3Cpath%20d%3D%22m242%20251%20107-85%20112%2085z%22%20fill%3D%22%23503b32%22%2F%3E%3Cpath%20d%3D%22M332%20278h41v66h-41zm-48%205h27v26h-27zm108%200h27v26h-27z%22%20fill%3D%22%23655c4a%22%2F%3E%3C%2Fsvg%3E" alt="Illustration of the courtyard house" width="720" height="420">
+          <div>
+            <h3>Marsh rooms</h3>
+            <p>Upstairs rooms look toward the reed beds. A window seat gives you somewhere to read at low tide.</p>
+          </div>
+        </article>
+<article class="card">
+          <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23d6a979%22%2F%3E%3Ccircle%20cx%3D%22481%22%20cy%3D%22103%22%20r%3D%2244%22%20fill%3D%22%23f3ddb0%22%2F%3E%3Cpath%20d%3D%22M0%20242Q185%20135%20360%20256T720%20215V420H0Z%22%20fill%3D%22%23865642%22%2F%3E%3Cpath%20d%3D%22M0%20320Q173%20247%20349%20318T720%20271V420H0Z%22%20fill%3D%22%23f3d9a8%22%2F%3E%3Cpath%20d%3D%22M263%20247h178v97H263z%22%20fill%3D%22%23eee0bf%22%2F%3E%3Cpath%20d%3D%22m242%20251%20107-85%20112%2085z%22%20fill%3D%22%23503b32%22%2F%3E%3Cpath%20d%3D%22M332%20278h41v66h-41zm-48%205h27v26h-27zm108%200h27v26h-27z%22%20fill%3D%22%23655c4a%22%2F%3E%3C%2Fsvg%3E" alt="Illustration of the house in evening light" width="720" height="420">
+          <div>
+            <h3>Supper at the house</h3>
+            <p>Our kitchen serves a short menu based on the boats and farms delivering that morning.</p>
+          </div>
+        </article>
+<article class="card">
+          <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23b6c4a8%22%2F%3E%3Ccircle%20cx%3D%22449%22%20cy%3D%22103%22%20r%3D%2244%22%20fill%3D%22%23f3ddb0%22%2F%3E%3Cpath%20d%3D%22M0%20242Q185%20135%20360%20256T720%20215V420H0Z%22%20fill%3D%22%23536d58%22%2F%3E%3Cpath%20d%3D%22M0%20320Q173%20247%20349%20318T720%20271V420H0Z%22%20fill%3D%22%23dfd1a3%22%2F%3E%3Cpath%20d%3D%22M263%20247h178v97H263z%22%20fill%3D%22%23eee0bf%22%2F%3E%3Cpath%20d%3D%22m242%20251%20107-85%20112%2085z%22%20fill%3D%22%23503b32%22%2F%3E%3Cpath%20d%3D%22M332%20278h41v66h-41zm-48%205h27v26h-27zm108%200h27v26h-27z%22%20fill%3D%22%23655c4a%22%2F%3E%3C%2Fsvg%3E" alt="Illustration of the walking trails around the house" width="720" height="420">
+          <div>
+            <h3>Out along the coast</h3>
+            <p>Pick up a printed walking map and ask us which paths to avoid at spring tide.</p>
+          </div>
+        </article>
+        </div>
+      </div>
+    </section>
+    <section id="rates" class="band">
+      <div class="wrap">
+        <h2 id="rates-title">Rooms and rates</h2>
+        <div>
+          <table aria-labelledby="rates-title">
+            <thead><tr><th scope="col">Room</th><th scope="col">Sleeps</th><th scope="col">From / night</th></tr></thead>
+            <tbody><tr><td>Courtyard</td><td>2 guests</td><td>£155</td></tr>
+<tr><td>Marsh View</td><td>2 guests</td><td>£195</td></tr>
+<tr><td>Loft Suite</td><td>3 guests</td><td>£245</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    
+    <section class="band">
+      <div class="wrap">
+        <h2>Plan your stay</h2>
+        <div class="tiles">
+          <article class="card">
+          <div>
+            <h3>Arriving by train</h3>
+            <ul class="facts"><li>The nearest station is Sheringham. Book a taxi ahead for the final stretch.</li><li>Bikes can be stored in the covered courtyard.</li></ul>
+            <p><a href="#faq">Read arrival details</a></p>
+          </div>
+        </article>
+<article class="card">
+          <div>
+            <h3>Around the village</h3>
+            <ul class="facts"><li>The quay, village shop and coastal path are all within a ten-minute walk.</li><li>Ask at breakfast for the latest tide times.</li></ul>
+            <p><a href="#explore">Explore the house and coast</a></p>
+          </div>
+        </article>
+<article class="card">
+          <div>
+            <h3>Staying with family</h3>
+            <ul class="facts"><li>The loft suite has a daybed and space for a travel cot.</li><li>High chairs are available in the dining room.</li></ul>
+            <p><a href="#rates">Compare rooms</a></p>
+          </div>
+        </article>
+        </div>
+      </div>
+    </section>
+    <section id="reviews" class="band">
+      <div class="wrap">
+        <h2>What people say</h2>
+        <div class="quotes"><blockquote>
+          <p>“We walked straight from the house to the marsh and came back for a wonderful dinner.”</p>
+          <cite>Helen R. · Weekend guest</cite>
+        </blockquote>
+<blockquote>
+          <p>“The window seat was the best place to watch the weather roll in.”</p>
+          <cite>Imani T. · October guest</cite>
+        </blockquote></div>
+      </div>
+    </section>
+    <section id="faq" class="band">
+      <div class="wrap">
+        <h2>Frequently asked questions</h2>
+        <div><details>
+          <summary>When can we check in?</summary>
+          <p>Rooms are ready from 3 pm. Let us know if you expect to arrive after 8 pm.</p>
+        </details>
+<details>
+          <summary>Can we bring a dog?</summary>
+          <p>Two courtyard rooms welcome dogs by arrangement.</p>
+        </details>
+<details>
+          <summary>Is breakfast included?</summary>
+          <p>Yes. Breakfast is served from 8 to 10 am in the dining room.</p>
+        </details></div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="footer-grid"><div><h3>Alder House</h3><p>Twelve rooms on the North Norfolk coast</p><a href="#top">Overview</a><a href="#explore">Highlights</a></div>
+<div><h3>Explore</h3><div><a href="#explore">Explore</a>
+<a href="#rates">Rooms and rates</a>
+<a href="#reviews">Testimonials</a></div></div>
+<div><h3>Plan</h3><div><a href="#top">Overview</a>
+<a href="#rates">See room rates</a>
+<a href="#faq">Questions</a></div></div>
+<div><h3>On this page</h3><div><a href="#explore">Highlights</a>
+<a href="#reviews">What people say</a>
+<a href="#top">Back to top</a></div></div></div>
+      <p class="legal"><small>© 2026 Alder House</small></p>
+    </div>
+  </footer>
+</body>
+</html>

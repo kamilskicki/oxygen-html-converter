@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2236%22%20height%3D%2236%22%20viewBox%3D%220%200%2036%2036%22%3E%3Crect%20width%3D%2236%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%23a5b4fc%22%2F%3E%3Ctext%20x%3D%2218%22%20y%3D%2226%22%20text-anchor%3D%22middle%22%20fill%3D%22%23101225%22%20font-size%3D%2224%22%20font-family%3D%22Georgia%22%3ES%3C%2Ftext%3E%3C%2Fsvg%3E">
+  <title>Signal Ledger | Know what moved revenue</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { theme: { extend: { colors: { page: '#101225', baseInk: '#edf0ff', accent: '#a5b4fc', surface: '#191d35' }, fontFamily: { display: ['Georgia', 'serif'] } } } }
+  </script>
+</head>
+<body class="bg-page text-baseInk antialiased">
+  <header id="top" class="border-b border-baseInk/20">
+    <div class="mx-auto w-full max-w-7xl px-4 sm:px-7 lg:px-10">
+      <div class="flex min-h-16 items-center justify-between gap-4 py-2">
+        <a href="#top" class="flex items-center gap-3 font-bold"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2236%22%20height%3D%2236%22%20viewBox%3D%220%200%2036%2036%22%3E%3Crect%20width%3D%2236%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%23a5b4fc%22%2F%3E%3Ctext%20x%3D%2218%22%20y%3D%2226%22%20text-anchor%3D%22middle%22%20fill%3D%22%23101225%22%20font-size%3D%2224%22%20font-family%3D%22Georgia%22%3ES%3C%2Ftext%3E%3C%2Fsvg%3E" width="36" height="36" alt=""><span>Signal Ledger</span></a>
+        <nav aria-label="Main navigation" class="flex items-center">
+          <div class="hidden items-center gap-6 md:flex"><a href="#explore">Explore</a>
+<a href="#rates">Monthly plans</a>
+<a href="#faq">FAQ</a></div>
+          <button type="button" aria-label="Menu" class="rounded-md px-3 py-1 text-xl ring-1 ring-baseInk/30 md:hidden">☰</button>
+        </nav>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section class="bg-gradient-to-br from-surface via-page to-page">
+      <div class="mx-auto w-full max-w-7xl px-4 sm:px-7 lg:px-10">
+        <div class="grid grid-cols-1 items-center gap-8 py-12 md:grid-cols-2 lg:grid-cols-[2fr_1fr] lg:gap-12 lg:py-20">
+          <div class="w-[37rem] max-w-full min-w-0 space-y-4">
+            <p class="font-semibold text-accent">Analytics for subscription businesses</p>
+            <h1 class="font-display text-5xl leading-[0.98] tracking-tight md:text-6xl lg:text-7xl">Know what moved revenue</h1>
+            <p class="max-w-prose text-lg">Bring billing, CRM and product activity into one workspace. Trace a revenue change back to the accounts and events that drove it.</p>
+            <a href="#rates" class="inline-block rounded-lg bg-accent px-4 py-3 font-semibold ring-1 ring-accent text-page">Compare plans</a>
+          </div>
+          <figure class="min-w-0 overflow-hidden rounded-xl ring-1 ring-baseInk/20">
+            <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23202640%22%2F%3E%3Crect%20x%3D%2254%22%20y%3D%2248%22%20width%3D%22612%22%20height%3D%22324%22%20rx%3D%2218%22%20fill%3D%22%2314182b%22%20stroke%3D%22%23525d87%22%2F%3E%3Cpath%20d%3D%22M100%20110h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20165h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20220h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20275h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20330h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Crect%20x%3D%22112%22%20y%3D%22266%22%20width%3D%2243%22%20height%3D%2254%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22177%22%20y%3D%22240%22%20width%3D%2243%22%20height%3D%2280%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22242%22%20y%3D%22252%22%20width%3D%2243%22%20height%3D%2268%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22307%22%20y%3D%22196%22%20width%3D%2243%22%20height%3D%22124%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22372%22%20y%3D%22175%22%20width%3D%2243%22%20height%3D%22145%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22437%22%20y%3D%22197%22%20width%3D%2243%22%20height%3D%22123%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22502%22%20y%3D%22150%22%20width%3D%2243%22%20height%3D%22170%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22567%22%20y%3D%22126%22%20width%3D%2243%22%20height%3D%22194%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Cpath%20d%3D%22M110%20245%20183%20204%20250%20222%20320%20144%20380%20155%20450%20110%20520%20126%20606%2070%22%20fill%3D%22none%22%20stroke%3D%22%23b9f4e3%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E" alt="Illustrated revenue dashboard with rising bars" width="720" height="420" class="h-auto w-full">
+          </figure>
+        </div>
+      </div>
+    </section>
+    <section id="explore" class="border-t border-baseInk/20 py-10 md:py-16 scroll-mt-24">
+      <div class="mx-auto w-full max-w-7xl px-4 sm:px-7 lg:px-10">
+        <h2 class="mb-6 font-display text-3xl leading-tight md:text-5xl">One view of the customer lifecycle</h2>
+        <div class="grid gap-4 md:grid-cols-3">
+          <article class="group rounded-xl bg-surface p-4 ring-1 ring-baseInk/20">
+          <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23202640%22%2F%3E%3Crect%20x%3D%2254%22%20y%3D%2248%22%20width%3D%22612%22%20height%3D%22324%22%20rx%3D%2218%22%20fill%3D%22%2314182b%22%20stroke%3D%22%23525d87%22%2F%3E%3Cpath%20d%3D%22M100%20110h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20165h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20220h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20275h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20330h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Crect%20x%3D%22112%22%20y%3D%22266%22%20width%3D%2243%22%20height%3D%2254%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22177%22%20y%3D%22240%22%20width%3D%2243%22%20height%3D%2280%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22242%22%20y%3D%22252%22%20width%3D%2243%22%20height%3D%2268%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22307%22%20y%3D%22196%22%20width%3D%2243%22%20height%3D%22124%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22372%22%20y%3D%22175%22%20width%3D%2243%22%20height%3D%22145%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22437%22%20y%3D%22197%22%20width%3D%2243%22%20height%3D%22123%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22502%22%20y%3D%22150%22%20width%3D%2243%22%20height%3D%22170%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22567%22%20y%3D%22126%22%20width%3D%2243%22%20height%3D%22194%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Cpath%20d%3D%22M110%20245%20183%20204%20250%20222%20320%20144%20380%20155%20450%20110%20520%20126%20606%2081%22%20fill%3D%22none%22%20stroke%3D%22%23b9f4e3%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E" alt="Illustrated chart of revenue movements" width="720" height="420" class="mb-4 aspect-[12/7] w-full rounded-lg object-cover ring-1 ring-baseInk/10 group-hover:ring-accent">
+          <div class="space-y-2">
+            <h3 class="text-lg font-semibold">Revenue movements</h3>
+            <p>Break monthly recurring revenue into new, expansion, contraction and churn by segment.</p>
+          </div>
+        </article>
+<article class="group rounded-xl bg-surface p-4 ring-1 ring-baseInk/20">
+          <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23202640%22%2F%3E%3Crect%20x%3D%2254%22%20y%3D%2248%22%20width%3D%22612%22%20height%3D%22324%22%20rx%3D%2218%22%20fill%3D%22%2314182b%22%20stroke%3D%22%23525d87%22%2F%3E%3Cpath%20d%3D%22M100%20110h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20165h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20220h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20275h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20330h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Crect%20x%3D%22112%22%20y%3D%22266%22%20width%3D%2243%22%20height%3D%2254%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22177%22%20y%3D%22240%22%20width%3D%2243%22%20height%3D%2280%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22242%22%20y%3D%22252%22%20width%3D%2243%22%20height%3D%2268%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22307%22%20y%3D%22196%22%20width%3D%2243%22%20height%3D%22124%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22372%22%20y%3D%22175%22%20width%3D%2243%22%20height%3D%22145%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22437%22%20y%3D%22197%22%20width%3D%2243%22%20height%3D%22123%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22502%22%20y%3D%22150%22%20width%3D%2243%22%20height%3D%22170%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22567%22%20y%3D%22126%22%20width%3D%2243%22%20height%3D%22194%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Cpath%20d%3D%22M110%20245%20183%20204%20250%20222%20320%20144%20380%20155%20450%20110%20520%20126%20606%2092%22%20fill%3D%22none%22%20stroke%3D%22%23b9f4e3%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E" alt="Illustrated chart of account activity" width="720" height="420" class="mb-4 aspect-[12/7] w-full rounded-lg object-cover ring-1 ring-baseInk/10 group-hover:ring-accent">
+          <div class="space-y-2">
+            <h3 class="text-lg font-semibold">Account timelines</h3>
+            <p>See product milestones, contract changes and support conversations in chronological order.</p>
+          </div>
+        </article>
+<article class="group rounded-xl bg-surface p-4 ring-1 ring-baseInk/20">
+          <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23202640%22%2F%3E%3Crect%20x%3D%2254%22%20y%3D%2248%22%20width%3D%22612%22%20height%3D%22324%22%20rx%3D%2218%22%20fill%3D%22%2314182b%22%20stroke%3D%22%23525d87%22%2F%3E%3Cpath%20d%3D%22M100%20110h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20165h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20220h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20275h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Cpath%20d%3D%22M100%20330h520%22%20stroke%3D%22%23333c61%22%2F%3E%3Crect%20x%3D%22112%22%20y%3D%22266%22%20width%3D%2243%22%20height%3D%2254%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22177%22%20y%3D%22240%22%20width%3D%2243%22%20height%3D%2280%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22242%22%20y%3D%22252%22%20width%3D%2243%22%20height%3D%2268%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22307%22%20y%3D%22196%22%20width%3D%2243%22%20height%3D%22124%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22372%22%20y%3D%22175%22%20width%3D%2243%22%20height%3D%22145%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22437%22%20y%3D%22197%22%20width%3D%2243%22%20height%3D%22123%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Crect%20x%3D%22502%22%20y%3D%22150%22%20width%3D%2243%22%20height%3D%22170%22%20rx%3D%227%22%20fill%3D%22%23555dc2%22%2F%3E%3Crect%20x%3D%22567%22%20y%3D%22126%22%20width%3D%2243%22%20height%3D%22194%22%20rx%3D%227%22%20fill%3D%22%23747de0%22%2F%3E%3Cpath%20d%3D%22M110%20245%20183%20204%20250%20222%20320%20144%20380%20155%20450%20110%20520%20126%20606%20103%22%20fill%3D%22none%22%20stroke%3D%22%23b9f4e3%22%20stroke-width%3D%226%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E" alt="Illustrated report preview" width="720" height="420" class="mb-4 aspect-[12/7] w-full rounded-lg object-cover ring-1 ring-baseInk/10 group-hover:ring-accent">
+          <div class="space-y-2">
+            <h3 class="text-lg font-semibold">Board-ready reporting</h3>
+            <p>Save reports with shared metric definitions and export the underlying account data.</p>
+          </div>
+        </article>
+        </div>
+      </div>
+    </section>
+    <section id="rates" class="border-t border-baseInk/20 py-10 md:py-16 scroll-mt-24">
+      <div class="mx-auto w-full max-w-7xl px-4 sm:px-7 lg:px-10">
+        <h2 id="rates-title" class="mb-6 font-display text-3xl leading-tight md:text-5xl">Monthly plans</h2>
+        <div class="overflow-hidden rounded-xl bg-surface ring-1 ring-baseInk/20">
+          <table aria-labelledby="rates-title" class="w-full border-collapse">
+            <thead><tr><th scope="col" class="px-2 py-3 text-left text-accent sm:px-4">Plan</th><th scope="col" class="px-2 py-3 text-left text-accent sm:px-4">Best for</th><th scope="col" class="px-2 py-3 text-left text-accent sm:px-4">Price</th></tr></thead>
+            <tbody><tr><td class="border-t border-baseInk/15 px-2 py-3 sm:px-4">Team</td><td class="border-t border-baseInk/15 px-2 py-3 sm:px-4">Up to 5 seats</td><td class="border-t border-baseInk/15 px-2 py-3 sm:px-4">$149</td></tr>
+<tr><td class="border-t border-baseInk/15 px-2 py-3 sm:px-4">Growth</td><td class="border-t border-baseInk/15 px-2 py-3 sm:px-4">Up to 25 seats</td><td class="border-t border-baseInk/15 px-2 py-3 sm:px-4">$399</td></tr>
+<tr><td class="border-t border-baseInk/15 px-2 py-3 sm:px-4">Enterprise</td><td class="border-t border-baseInk/15 px-2 py-3 sm:px-4">SSO and audit logs</td><td class="border-t border-baseInk/15 px-2 py-3 sm:px-4">Custom</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    
+    <section class="border-t border-baseInk/20 py-10 md:py-16 scroll-mt-24">
+      <div class="mx-auto w-full max-w-7xl px-4 sm:px-7 lg:px-10">
+        <h2 class="mb-6 font-display text-3xl leading-tight md:text-5xl">How setup works</h2>
+        <div class="grid gap-4 md:grid-cols-3">
+          <article class="group rounded-xl bg-surface p-4 ring-1 ring-baseInk/20">
+          <div class="space-y-2">
+            <h3 class="text-lg font-semibold">Connect your sources</h3>
+            <ul class="list-disc space-y-1 pl-5"><li>Connect your billing provider, CRM and product event stream.</li><li>Each connection has its own sync status and error history.</li></ul>
+            <p><a href="#faq" class="font-semibold text-accent underline">Review data imports</a></p>
+          </div>
+        </article>
+<article class="group rounded-xl bg-surface p-4 ring-1 ring-baseInk/20">
+          <div class="space-y-2">
+            <h3 class="text-lg font-semibold">Agree on definitions</h3>
+            <ul class="list-disc space-y-1 pl-5"><li>Choose how your team counts trials, upgrades and overdue subscriptions.</li><li>Changes to shared definitions appear in the report history.</li></ul>
+            <p><a href="#explore" class="font-semibold text-accent underline">Explore reporting</a></p>
+          </div>
+        </article>
+<article class="group rounded-xl bg-surface p-4 ring-1 ring-baseInk/20">
+          <div class="space-y-2">
+            <h3 class="text-lg font-semibold">Share the weekly view</h3>
+            <ul class="list-disc space-y-1 pl-5"><li>Save the views finance and account teams need every Monday.</li><li>Access follows workspace and report permissions.</li></ul>
+            <p><a href="#rates" class="font-semibold text-accent underline">Compare workspaces</a></p>
+          </div>
+        </article>
+        </div>
+      </div>
+    </section>
+    <section id="reviews" class="border-t border-baseInk/20 py-10 md:py-16 scroll-mt-24">
+      <div class="mx-auto w-full max-w-7xl px-4 sm:px-7 lg:px-10">
+        <h2 class="mb-6 font-display text-3xl leading-tight md:text-5xl">What people say</h2>
+        <div class="grid gap-4 md:grid-cols-2"><blockquote class="rounded-xl bg-surface p-5 ring-1 ring-baseInk/20">
+          <p>“Finance and customer success finally use the same expansion numbers.”</p>
+          <cite class="mt-3 block text-sm not-italic">Drew Shah · Finance Director</cite>
+        </blockquote>
+<blockquote class="rounded-xl bg-surface p-5 ring-1 ring-baseInk/20">
+          <p>“I can answer which accounts drove a churn spike before the Monday call.”</p>
+          <cite class="mt-3 block text-sm not-italic">Elena Pierce · Revenue Operations</cite>
+        </blockquote></div>
+      </div>
+    </section>
+    <section id="faq" class="border-t border-baseInk/20 py-10 md:py-16 scroll-mt-24">
+      <div class="mx-auto w-full max-w-7xl px-4 sm:px-7 lg:px-10">
+        <h2 class="mb-6 font-display text-3xl leading-tight md:text-5xl">Frequently asked questions</h2>
+        <div><details class="border-b border-baseInk/20 py-3">
+          <summary class="cursor-pointer font-semibold">Can we bring historical data?</summary>
+          <p class="mt-2">Yes. The initial sync imports available history from each connected source.</p>
+        </details>
+<details class="border-b border-baseInk/20 py-3">
+          <summary class="cursor-pointer font-semibold">Can I export the source rows?</summary>
+          <p class="mt-2">Every report supports CSV export of the rows you have permission to view.</p>
+        </details>
+<details class="border-b border-baseInk/20 py-3">
+          <summary class="cursor-pointer font-semibold">Do you offer annual billing?</summary>
+          <p class="mt-2">Team and Growth plans are available on annual contracts.</p>
+        </details></div>
+      </div>
+    </section>
+  </main>
+  <footer class="border-t border-baseInk/20 bg-surface py-10">
+    <div class="mx-auto w-full max-w-7xl px-4 sm:px-7 lg:px-10">
+      <div class="grid grid-cols-2 gap-6 md:grid-cols-4"><div><h3 class="mb-2 font-semibold">Signal Ledger</h3><p class="text-sm">Analytics for subscription businesses</p><a href="#top">Overview</a><a href="#explore">Highlights</a></div>
+<div><h3 class="mb-2 font-semibold">Explore</h3><div class="grid gap-1 text-sm"><a href="#explore">Explore</a>
+<a href="#rates">Monthly plans</a>
+<a href="#reviews">Testimonials</a></div></div>
+<div><h3 class="mb-2 font-semibold">Plan</h3><div class="grid gap-1 text-sm"><a href="#top">Overview</a>
+<a href="#rates">Compare plans</a>
+<a href="#faq">Questions</a></div></div>
+<div><h3 class="mb-2 font-semibold">On this page</h3><div class="grid gap-1 text-sm"><a href="#explore">Highlights</a>
+<a href="#reviews">What people say</a>
+<a href="#top">Back to top</a></div></div></div>
+      <p class="mt-7 border-t border-baseInk/20 pt-4 text-sm"><small>© 2026 Signal Ledger</small></p>
+    </div>
+  </footer>
+</body>
+</html>

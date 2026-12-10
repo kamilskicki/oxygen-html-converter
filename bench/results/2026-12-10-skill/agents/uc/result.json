@@ -1,0 +1,210 @@
+{
+  "10": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-10/",
+    "post_id": 1852,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=preserve; gate 5/5, max px 0%, warnings 1",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 1
+    }
+  },
+  "11": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-11/",
+    "post_id": 1856,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=preserve; gate 5/5, max px 0.066%, warnings 1; build_warnings: Converted <button> to a TextLink without a href.",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 1
+    }
+  },
+  "12": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-12/",
+    "post_id": 1860,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=preserve; gate 5/5, max px 0%, warnings 2; build_warnings: Converted <button> to a TextLink without a href.",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 2
+    }
+  },
+  "21": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-21/",
+    "post_id": 1864,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=merged; gate 5/5, max px 0.039%, warnings 1; build_warnings: Converted <button> to a TextLink without a href.",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 1
+    }
+  },
+  "22": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-22/",
+    "post_id": 1868,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=merged; gate 5/5, max px 0.039%, warnings 1; build_warnings: Converted <button> to a TextLink without a href.",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 1
+    }
+  },
+  "23": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-23/",
+    "post_id": 1872,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=preserve; gate 5/5, max px 0%, warnings 2; build_warnings: Converted <button> to a TextLink without a href.",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 2
+    }
+  },
+  "24": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-24/",
+    "post_id": 1876,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=preserve; gate 5/5, max px 0%, warnings 3; build_warnings: Converted <button> to a TextLink without a href.",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 3
+    }
+  },
+  "01": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-01/",
+    "post_id": 1816,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=merged; gate 5/5, max px 0.06%, warnings 1",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 1
+    }
+  },
+  "02": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-02/",
+    "post_id": 1820,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=merged; gate 5/5, max px 0%, warnings 1",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 1
+    }
+  },
+  "03": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-03/",
+    "post_id": 1823,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=merged; gate 5/5, max px 0%, warnings 1; build_warnings: Converted <button> to a TextLink without a href.",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 1
+    }
+  },
+  "04": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-04/",
+    "post_id": 1828,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=merged; gate 5/5, max px 0%, warnings 1; build_warnings: Converted <button> to a TextLink without a href.",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 1
+    }
+  },
+  "05": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-05/",
+    "post_id": 1832,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=merged; gate 5/5, max px 0%, warnings 1",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 1
+    }
+  },
+  "06": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-06/",
+    "post_id": 1836,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=merged; gate 5/5, max px 0%, warnings 1",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 1
+    }
+  },
+  "07": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-07/",
+    "post_id": 1840,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=preserve; gate 5/5, max px 0.713%, warnings 3; build_warnings: Converted <button> to a TextLink without a href.",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 3
+    }
+  },
+  "08": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-08/",
+    "post_id": 1844,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=preserve; gate 5/5, max px 0%, warnings 0",
+    "summary": {
+      "first_failure": null,
+      "blockers": 0,
+      "style_findings": 0,
+      "warnings": 0
+    }
+  },
+  "09": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-uc-09/",
+    "post_id": 1848,
+    "verify": "fail",
+    "builds": 1,
+    "notes": "Single documented run.cjs invocation (cached breakpoints, --insecure); no patches/edits. mode=preserve; gate 3/5, max px 15.465%, warnings 2; build_warnings: Converted <button> to a TextLink without a href.. KNOWINGLY WRONG: fails at 900px (12.6%) and 390px (15.5%) pixel diff; heights within 0.64%. diff-900.png shows the whole page offset vertically from the header down (header row/nav differs in height), i.e. a layout offset rather than missing content. Reference uses html{font-size:18px} with rem units + clamp() (52 rem rules converted). No fix attempted per STRICT rules.",
+    "summary": {
+      "first_failure": "pixel_mismatch: pixels (<=2% vs 12.585%)",
+      "blockers": 0,
+      "style_findings": 2,
+      "warnings": 2
+    }
+  }
+}

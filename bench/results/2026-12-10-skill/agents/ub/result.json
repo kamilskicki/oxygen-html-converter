@@ -1,0 +1,114 @@
+{
+  "01": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-01/",
+    "post_id": 1725,
+    "verify": "fail",
+    "builds": 1,
+    "notes": "One documented fast-path run. Verifier findings: ul.mt-6 > li:nth-of-type(1) font-family: plus jakarta sans → sans-serif, ul.mt-6 > li:nth-of-type(2) font-family: plus jakarta sans → sans-serif, ul.mt-6 > li:nth-of-type(3) font-family: plus jakarta sans → sans-serif, ul.mt-6 > li:nth-of-type(4) font-family: plus jakarta sans → sans-serif. Breakpoint remaps: (min-width: 640px) → @media (max-width: 767px), probe 703px. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. Stripped 2 <script> tag(s) and 0 inline on* handler(s): client-side JS interactions will not run unless rebuilt with oxygen/set-element-interactions. Properties with no native Oxygen UI control (stored in selector custom_css): appearance, backdrop-filter, font-feature-settings, font-optical-sizing, font-variation-settings."
+  },
+  "02": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-02/",
+    "post_id": 1729,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (min-width: 640px) → @media (max-width: 767px), probe 703px. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. Stripped 2 <script> tag(s) and 0 inline on* handler(s): client-side JS interactions will not run unless rebuilt with oxygen/set-element-interactions. Properties with no native Oxygen UI control (stored in selector custom_css): appearance, backdrop-filter, font-feature-settings, font-optical-sizing, font-variation-settings."
+  },
+  "03": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-03/",
+    "post_id": 1733,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (min-width: 640px) → @media (max-width: 767px), probe 703px. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 4 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions). Stripped 1 <script> tag(s) and 0 inline on* handler(s): client-side JS interactions will not run unless rebuilt with oxygen/set-element-interactions. Properties with no native Oxygen UI control (stored in selector custom_css): appearance, backdrop-filter, font-feature-settings, font-optical-sizing, font-variation-settings, resize. Converted <button> to a TextLink without a href."
+  },
+  "04": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-04/",
+    "post_id": 1737,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (min-width: 640px) → @media (max-width: 767px), probe 703px. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 4 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions). Stripped 2 <script> tag(s) and 0 inline on* handler(s): client-side JS interactions will not run unless rebuilt with oxygen/set-element-interactions. Properties with no native Oxygen UI control (stored in selector custom_css): appearance, backdrop-filter, font-feature-settings, font-optical-sizing, font-variation-settings. Converted <button> to a TextLink without a href."
+  },
+  "05": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-05/",
+    "post_id": 1741,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (min-width: 640px) → @media (max-width: 767px), probe 703px. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. Stripped 2 <script> tag(s) and 0 inline on* handler(s): client-side JS interactions will not run unless rebuilt with oxygen/set-element-interactions. Properties with no native Oxygen UI control (stored in selector custom_css): appearance, backdrop-filter, font-feature-settings, font-optical-sizing, font-variation-settings."
+  },
+  "06": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-06/",
+    "post_id": 1745,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (min-width: 640px) → @media (max-width: 767px), probe 703px. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. Stripped 2 <script> tag(s) and 0 inline on* handler(s): client-side JS interactions will not run unless rebuilt with oxygen/set-element-interactions. Properties with no native Oxygen UI control (stored in selector custom_css): appearance, backdrop-filter, font-feature-settings, font-optical-sizing, font-variation-settings."
+  },
+  "07": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-07/",
+    "post_id": 1747,
+    "verify": "fail",
+    "builds": 1,
+    "notes": "One documented fast-path run. Verifier findings: ul > li:nth-of-type(1) font-family: inter → sans-serif, ul > li:nth-of-type(2) font-family: inter → sans-serif. Breakpoint remaps: (max-width: 1200px) → @media (max-width: 1119px), probe 1160px, (max-width: 992px) → @media (max-width: 1023px), probe 1008px, (max-width: 640px) → @media (max-width: 767px), probe 704px. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 4 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions). Properties with no native Oxygen UI control (stored in selector custom_css): backdrop-filter. Converted <button> to a TextLink without a href."
+  },
+  "08": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-08/",
+    "post_id": 1751,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (max-width: 1024px) → @media (max-width: 1023px), probe 1024px, (max-width: 768px) → @media (max-width: 767px), probe 768px, (max-width: 480px) → @media (max-width: 479px), probe 480px. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  },
+  "09": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-09/",
+    "post_id": 1755,
+    "verify": "fail",
+    "builds": 1,
+    "notes": "One documented fast-path run. Verifier findings: ul > li:nth-of-type(1) font-family: source sans 3 → sans-serif, ul > li:nth-of-type(2) font-family: source sans 3 → sans-serif. Breakpoint remaps: (max-width: 1200px) → @media (max-width: 1119px), probe 1160px, (max-width: 992px) → @media (max-width: 1023px), probe 1008px, (max-width: 768px) → @media (max-width: 767px), probe 768px, (max-width: 480px) → @media (max-width: 479px), probe 480px. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 3 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions). Properties with no native Oxygen UI control (stored in selector custom_css): font-variation-settings. Converted <button> to a TextLink without a href."
+  },
+  "10": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-10/",
+    "post_id": 1759,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (max-width: 1024px) → @media (max-width: 1023px), probe 1024px, (max-width: 640px) → @media (max-width: 767px), probe 704px. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. Properties with no native Oxygen UI control (stored in selector custom_css): backdrop-filter."
+  },
+  "11": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-11/",
+    "post_id": 1763,
+    "verify": "fail",
+    "builds": 1,
+    "notes": "One documented fast-path run. Verifier findings: ul > li:nth-of-type(1) font-family: ibm plex sans → sans-serif, ul > li:nth-of-type(2) font-family: ibm plex sans → sans-serif, ul > li:nth-of-type(3) font-family: ibm plex sans → sans-serif. Breakpoint remaps: (max-width: 1200px) → @media (max-width: 1119px), probe 1160px, (max-width: 768px) → @media (max-width: 767px), probe 768px, (max-width: 480px) → @media (max-width: 479px), probe 480px. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 4 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions). Converted <button> to a TextLink without a href."
+  },
+  "12": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-12/",
+    "post_id": 1767,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (max-width: 1024px) → @media (max-width: 1023px), probe 1024px, (max-width: 992px) → @media (max-width: 1023px), probe 1008px, (max-width: 640px) → @media (max-width: 767px), probe 704px. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 4 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions). Converted <button> to a TextLink without a href."
+  },
+  "21": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-21/",
+    "post_id": 1772,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (min-width: 640px) → @media (max-width: 767px), probe 703px. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. Stripped 2 <script> tag(s) and 0 inline on* handler(s): client-side JS interactions will not run unless rebuilt with oxygen/set-element-interactions. Properties with no native Oxygen UI control (stored in selector custom_css): appearance, font-feature-settings, font-optical-sizing, font-variation-settings, scroll-margin-top. Converted <button> to a TextLink without a href."
+  },
+  "22": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-22/",
+    "post_id": 1776,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (min-width: 640px) → @media (max-width: 767px), probe 703px. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. Stripped 2 <script> tag(s) and 0 inline on* handler(s): client-side JS interactions will not run unless rebuilt with oxygen/set-element-interactions. Properties with no native Oxygen UI control (stored in selector custom_css): appearance, font-feature-settings, font-optical-sizing, font-variation-settings, scroll-margin-top. Converted <button> to a TextLink without a href."
+  },
+  "23": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-23/",
+    "post_id": 1779,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (max-width: 1180px) → @media (max-width: 1119px), probe 1150px, (max-width: 860px) → @media (max-width: 767px), probe 814px, (max-width: 540px) → @media (max-width: 479px), probe 510px. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. Properties with no native Oxygen UI control (stored in selector custom_css): scroll-margin-top. Converted <button> to a TextLink without a href."
+  },
+  "24": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill2-ub-24/",
+    "post_id": 1781,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "One documented fast-path run. Breakpoint remaps: (max-width: 1180px) → @media (max-width: 1119px), probe 1150px, (max-width: 860px) → @media (max-width: 767px), probe 814px, (max-width: 540px) → @media (max-width: 479px), probe 510px. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. Properties with no native Oxygen UI control (stored in selector custom_css): scroll-margin-top. Converted <button> to a TextLink without a href."
+  }
+}

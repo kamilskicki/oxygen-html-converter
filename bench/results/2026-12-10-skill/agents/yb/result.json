@@ -1,0 +1,58 @@
+{
+  "07": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-yb-07/",
+    "post_id": 1597,
+    "verify": "pass",
+    "builds": 2,
+    "notes": "Restated 6px horizontal menu button padding in the visible breakpoint. Inquiry form is a static mockup without submission wiring."
+  },
+  "08": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-yb-08/",
+    "post_id": 1613,
+    "verify": "pass",
+    "builds": 3,
+    "notes": "Restated 6px horizontal menu padding. A generic font matched pixels but failed the font-family check. A prefixed CSS variable preserving the full original fallback stack fixed both."
+  },
+  "09": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-yb-09/",
+    "post_id": 1633,
+    "verify": "pass",
+    "builds": 2,
+    "notes": "Restated 6px horizontal menu padding. Conflict inquiry form is a static mockup without submission wiring."
+  },
+  "10": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-yb-10/",
+    "post_id": 1652,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Preserved the full original fallback stack in a prefixed CSS variable and restated 6px horizontal menu padding before the first build."
+  },
+  "11": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-yb-11/",
+    "post_id": 1661,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Restated 6px horizontal menu padding before the first build. Request form is a static mockup without submission wiring."
+  },
+  "12": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-yb-12/",
+    "post_id": 1667,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Preserved the original font stack in a prefixed CSS variable and restated 6px horizontal menu padding before the first build. Field visit form is a static mockup without submission wiring."
+  },
+  "21": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-yb-21/",
+    "post_id": 1673,
+    "verify": "pass",
+    "builds": 2,
+    "notes": "Preserved the original Tailwind preflight font stack in a prefixed CSS variable after the converter promoted Apple Color Emoji. Static CSS renders the page without Tailwind scripts."
+  },
+  "23": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-yb-23/",
+    "post_id": 1681,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Passed the standard workflow on the first build. The converter maps the original 1180px, 860px and 540px boundaries to 1119px, 767px and 479px, which can change intermediate-width layouts."
+  }
+}
