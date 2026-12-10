@@ -215,4 +215,60 @@ final class ImportAbilitiesTest extends TestCase
         $this->assertSame(1, $removed['removedCount']);
         $this->assertSame([], $this->runtime->designStore['selectors']);
     }
+
+    public function testLazyFactoriesDeferAndCacheImportServiceAcrossExecutions(): void
+    {
+        $runtimeBuilds = 0;
+        $serviceBuilds = 0;
+
+        $runtime = $this->runtime;
+        $journal = $this->journal;
+
+        $lazyAbilities = new ImportAbilities(
+            null,
+            null,
+            static function () use (&$runtimeBuilds, $runtime): FakeOxygenRuntime {
+                $runtimeBuilds++;
+                return $runtime;
+            },
+            static function () use (&$serviceBuilds, $runtime, $journal): ImportService {
+                $serviceBuilds++;
+                return new ImportService($runtime, new DialectSanitizer(), $journal);
+            },
+        );
+
+        // Registering hooks and abilities builds neither OxygenRuntime nor ImportService.
+        $lazyAbilities->register();
+        $lazyAbilities->registerCategory();
+        $lazyAbilities->registerAbilities();
+        $this->assertSame(0, $runtimeBuilds);
+        $this->assertSame(0, $serviceBuilds);
+
+        // Permission check resolves runtime only, never ImportService.
+        $this->assertTrue($lazyAbilities->canExecute(['target' => ['mode' => 'draft', 'postType' => 'page']]));
+        $this->assertSame(1, $runtimeBuilds);
+        $this->assertSame(0, $serviceBuilds);
+
+        // First ability execution constructs ImportService once.
+        $imported = $lazyAbilities->executeImportCompiled([
+            'html' => '<div class="ohc-lazy"><p>Lazy</p></div>',
+            'css' => '.ohc-lazy { display: block; }',
+            'target' => ['mode' => 'draft', 'title' => 'Lazy Test'],
+        ]);
+        $this->assertIsArray($imported);
+        $this->assertTrue($imported['success']);
+        $this->assertSame(1, $runtimeBuilds);
+        $this->assertSame(1, $serviceBuilds);
+
+        // Subsequent ability executions reuse the same cached ImportService instance.
+        $undone = $lazyAbilities->executeUndoImport(['postId' => (int) $imported['postId']]);
+        $this->assertIsArray($undone);
+        $this->assertTrue($undone['success']);
+        $listed = $lazyAbilities->executeListUnusedClasses([]);
+        $this->assertIsArray($listed);
+        $this->assertTrue($listed['success']);
+
+        $this->assertSame(1, $runtimeBuilds);
+        $this->assertSame(1, $serviceBuilds);
+    }
 }

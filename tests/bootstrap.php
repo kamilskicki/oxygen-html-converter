@@ -2,6 +2,28 @@
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
+// Ensure OxyHtmlConverter\* classes resolve from THIS checkout even when vendor/
+// is symlinked to another worktree.
+spl_autoload_register(static function (string $class): void {
+    $prefixes = [
+        'OxyHtmlConverter\\Tests\\' => __DIR__ . '/',
+        'OxyHtmlConverter\\' => dirname(__DIR__) . '/src/',
+    ];
+
+    foreach ($prefixes as $prefix => $baseDir) {
+        $len = strlen($prefix);
+        if (strncmp($prefix, $class, $len) !== 0) {
+            continue;
+        }
+
+        $file = $baseDir . str_replace('\\', '/', substr($class, $len)) . '.php';
+        if (is_file($file)) {
+            require_once $file;
+            return;
+        }
+    }
+}, true, true);
+
 // Define any constants needed by the plugin if necessary
 if (!defined('ABSPATH')) {
     define('ABSPATH', __DIR__ . '/');
