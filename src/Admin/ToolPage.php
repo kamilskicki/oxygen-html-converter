@@ -19,15 +19,29 @@ final class ToolPage
     public const OXYGEN_SUBMENU_SLUG = 'oxy-html-converter-oxygen';
     public const LEGACY_MENU_SLUG = 'oxy-html-converter-tool';
 
-    private OxygenRuntimeInterface $runtime;
-    private LegacyStyleEmitter $legacyEmitter;
+    private ?OxygenRuntimeInterface $runtime;
+    private ?LegacyStyleEmitter $legacyEmitter;
 
+    /** @var (callable(): OxygenRuntimeInterface)|null */
+    private $runtimeFactory;
+
+    /** @var (callable(): LegacyStyleEmitter)|null */
+    private $legacyEmitterFactory;
+
+    /**
+     * @param (callable(): OxygenRuntimeInterface)|null $runtimeFactory
+     * @param (callable(): LegacyStyleEmitter)|null     $legacyEmitterFactory
+     */
     public function __construct(
         ?OxygenRuntimeInterface $runtime = null,
         ?LegacyStyleEmitter $legacyEmitter = null,
+        ?callable $runtimeFactory = null,
+        ?callable $legacyEmitterFactory = null,
     ) {
-        $this->runtime = $runtime ?? new OxygenRuntime();
-        $this->legacyEmitter = $legacyEmitter ?? new LegacyStyleEmitter();
+        $this->runtime = $runtime;
+        $this->legacyEmitter = $legacyEmitter;
+        $this->runtimeFactory = $runtimeFactory;
+        $this->legacyEmitterFactory = $legacyEmitterFactory;
     }
 
     public function register(): void
@@ -132,13 +146,15 @@ final class ToolPage
             wp_die(esc_html__('You do not have permission to access this page.', 'oxygen-html-converter'));
         }
 
-        $supported = $this->runtime->isSupported();
-        $unsupportedReason = $this->runtime->unsupportedReason();
+        $runtime = $this->runtime();
+        $legacyEmitter = $this->legacyEmitter();
+        $supported = $runtime->isSupported();
+        $unsupportedReason = $runtime->unsupportedReason();
         $canImport = $this->currentUserCanImport();
-        $canManageUnused = $supported && $canImport && $this->runtime->canManageDesignStore();
-        $defaultPrefix = $this->runtime->cssPrefix() ?? 'ohc-';
-        $legacyPageCount = $this->legacyEmitter->countLegacyPages();
-        $hasLegacyGlobal = $this->legacyEmitter->hasGlobalStyles();
+        $canManageUnused = $supported && $canImport && $runtime->canManageDesignStore();
+        $defaultPrefix = $runtime->cssPrefix() ?? 'ohc-';
+        $legacyPageCount = $legacyEmitter->countLegacyPages();
+        $hasLegacyGlobal = $legacyEmitter->hasGlobalStyles();
         $showLegacySection = $legacyPageCount > 0 || $hasLegacyGlobal;
         ?>
         <div class="wrap ohc-wrap" id="ohc-app">
@@ -450,6 +466,7 @@ final class ToolPage
     {
         $modernRel = $this->resolveBundledHostResetPath('modern');
         $classicRel = $this->resolveBundledHostResetPath('classic');
+        $runtime = $this->runtime();
 
         return [
             'ajaxUrl' => function_exists('admin_url') ? admin_url('admin-ajax.php') : '',
@@ -460,15 +477,15 @@ final class ToolPage
                 'classic' => $this->versionedAssetUrl($baseUrl, $classicRel),
             ],
             'siteInfo' => [
-                'supported' => $this->runtime->isSupported(),
+                'supported' => $runtime->isSupported(),
                 'canImport' => $this->currentUserCanImport(),
-                'canManageUnused' => $this->runtime->isSupported() && $this->currentUserCanImport() && $this->runtime->canManageDesignStore(),
-                'reason' => $this->runtime->unsupportedReason(),
-                'oxygenVersion' => $this->runtime->version(),
-                'breakpoints' => $this->runtime->breakpointMaxWidths(),
-                'cssPrefix' => $this->runtime->cssPrefix() ?? 'ohc-',
-                'hostReset' => $this->runtime->hostResetKind(),
-                'hostResetUrl' => $this->runtime->hostResetUrl(),
+                'canManageUnused' => $runtime->isSupported() && $this->currentUserCanImport() && $runtime->canManageDesignStore(),
+                'reason' => $runtime->unsupportedReason(),
+                'oxygenVersion' => $runtime->version(),
+                'breakpoints' => $runtime->breakpointMaxWidths(),
+                'cssPrefix' => $runtime->cssPrefix() ?? 'ohc-',
+                'hostReset' => $runtime->hostResetKind(),
+                'hostResetUrl' => $runtime->hostResetUrl(),
             ],
             'strings' => [
                 'emptyHtml' => __('Paste or upload HTML before analyzing.', 'oxygen-html-converter'),
@@ -664,6 +681,28 @@ final class ToolPage
     public function resolveBundledHostResetPath(string $kind): string
     {
         return $kind === 'modern' ? 'compiler/host/modern.css' : 'compiler/host/classic.css';
+    }
+
+    private function runtime(): OxygenRuntimeInterface
+    {
+        if ($this->runtime === null) {
+            $this->runtime = $this->runtimeFactory !== null
+                ? ($this->runtimeFactory)()
+                : new OxygenRuntime();
+        }
+
+        return $this->runtime;
+    }
+
+    private function legacyEmitter(): LegacyStyleEmitter
+    {
+        if ($this->legacyEmitter === null) {
+            $this->legacyEmitter = $this->legacyEmitterFactory !== null
+                ? ($this->legacyEmitterFactory)()
+                : new LegacyStyleEmitter();
+        }
+
+        return $this->legacyEmitter;
     }
 
     private function currentUserCanImport(): bool
