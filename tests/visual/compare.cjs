@@ -7,6 +7,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const { chromium } = require('playwright');
 const { decodePng, encodePng, diffImages } = require('./png-util.cjs');
+const { captureImagesInPage, compareImageLists } = require('./image-integrity.cjs');
 
 const DEFAULT_WIDTHS = [1440, 1024, 768, 390];
 const VIEWPORT_HEIGHT = 900;
@@ -29,7 +30,7 @@ function printUsage() {
       'Options:',
       '  --pairs <dir>            Directory of case subdirs containing source.html and compiled.html or compiled.url (required)',
       '  --widths <list>          Comma-separated viewport widths (default: 1440,1024,768,390)',
-      '  --out <dir>              Output directory for PNGs and summary.json (default: <tmpdir>/ohc-visual-out)',
+      '  --out <dir>              Output directory for PNGs and summary.json (default: private ephemeral temp dir, cleaned up after)',
       '  --threshold <float>      Max pixel mismatch ratio 0..1 to pass (default: 0.02)',
       '  --only <substring>       Run only cases whose name contains substring',
       '  --offline                Block all non-file: network requests in both pages',
@@ -48,7 +49,7 @@ function parseArgs(argv) {
   const opts = {
     pairsDir: null,
     widths: DEFAULT_WIDTHS.slice(),
-    outDir: path.join(os.tmpdir(), 'ohc-visual-out'),
+    outDir: null,
     threshold: 0.02,
     only: null,
     offline: false,
@@ -307,6 +308,7 @@ async function renderPage(browser, target, width, options) {
 
         const imgs = document.querySelectorAll('img[loading="lazy"]');
         for (const img of imgs) {
+          img.removeAttribute('loading');
           img.loading = 'eager';
         }
       },
@@ -444,6 +446,12 @@ async function renderPage(browser, target, width, options) {
       { styleProps: STYLE_PROPS, rootSel: compiledRoot, compiledSide: isCompiled }
     );
 
+    const images = await captureImagesInPage(page, {
+      rootSel: compiledRoot,
+      compiledSide: isCompiled,
+      hideSelectors: effectiveHide,
+    });
+
     const capped = captured.pageHeight > MAX_SCREENSHOT_HEIGHT;
     const screenshotOpts = capped
       ? {
@@ -461,6 +469,7 @@ async function renderPage(browser, target, width, options) {
       contentHeight: captured.contentHeight,
       capped,
       elements: captured.elements,
+      images,
     };
   } finally {
     await context.close();
@@ -666,9 +675,12 @@ function printTable(summary) {
     for (const width of summary.widths) {
       const r = c.widths[String(width)];
       const ld = r.layoutDiff;
-      const layoutStr = ld.countMismatch
-        ? `count ${ld.sourceCount}!=${ld.compiledCount}, box:${ld.boxDiffCount}, style:${ld.styleDiffCount}`
-        : `box:${ld.boxDiffCount}, style:${ld.styleDiffCount}`;
+      const ic = r.imageCheck;
+      const imgSuffix = ic && !ic.passed ? `, img:FAIL(${ic.failed})` : '';
+      const layoutStr =
+        (ld.countMismatch
+          ? `count ${ld.sourceCount}!=${ld.compiledCount}, box:${ld.boxDiffCount}, style:${ld.styleDiffCount}`
+          : `box:${ld.boxDiffCount}, style:${ld.styleDiffCount}`) + imgSuffix;
       rows.push({
         caseName: c.name,
         width: String(width),
@@ -715,14 +727,21 @@ function printTable(summary) {
   const failedRows = rows.filter((r) => !r.result.passed || r.result.layoutDiff.offenders.length > 0);
   const failedWithDetails = failedRows.filter((r) => !r.result.passed);
   if (failedWithDetails.length > 0) {
-    console.log('\nOffending layout elements (failed checks):');
+    console.log('\nOffending layout/image elements (failed checks):');
     for (const r of failedWithDetails) {
       const ld = r.result.layoutDiff;
-      console.log(`  [${r.caseName} @ ${r.width}px] mismatch=${r.mismatch}, heightDiff=${r.heightDiff}`);
+      const ic = r.result.imageCheck;
+      const imgSummary = ic && !ic.passed ? `, imageFailures=${ic.failed}` : '';
+      console.log(`  [${r.caseName} @ ${r.width}px] mismatch=${r.mismatch}, heightDiff=${r.heightDiff}${imgSummary}`);
+      if (ic && !ic.passed) {
+        for (const f of ic.failures) {
+          console.log(`    - [IMG:${f.reason}] ${f.selector}: ${f.message}`);
+        }
+      }
       if (ld.countMismatch) {
         console.log(`    element count mismatch: source=${ld.sourceCount}, compiled=${ld.compiledCount}`);
       }
-      if (ld.offenders.length === 0) {
+      if (ld.offenders.length === 0 && (!ic || ic.passed)) {
         console.log('    (no tracked box/style diffs; pixel-only difference)');
       } else {
         for (const off of ld.offenders) {
@@ -739,7 +758,11 @@ function printTable(summary) {
   console.log(
     `\nSummary: ${summary.totals.passedChecks}/${summary.totals.checks} checks passed across ${summary.totals.cases} case(s) in ${sec}s -> ${summary.passed ? 'PASS' : 'FAIL'}`
   );
-  console.log(`Report:  ${path.join(summary.outDir, 'summary.json')}`);
+  if (summary.outDir) {
+    console.log(`Report:  ${path.join(summary.outDir, 'summary.json')}`);
+  } else {
+    console.log('Report:  (ephemeral temp dir cleaned up; pass --out <dir> to persist PNGs and summary.json)');
+  }
 }
 
 async function runCompare(opts) {
@@ -752,156 +775,176 @@ async function runCompare(opts) {
     );
   }
 
-  fs.mkdirSync(opts.outDir, { recursive: true });
-
-  const executablePath = process.env.OHC_CHROMIUM || '/usr/bin/chromium';
-  const browser = await chromium.launch({
-    executablePath,
-    headless: true,
-  });
-
-  const jobs = [];
-  for (const c of cases) {
-    for (const width of opts.widths) {
-      jobs.push({ caseInfo: c, width });
-    }
+  let autoTempDir = null;
+  let effectiveOutDir = opts.outDir;
+  if (!effectiveOutDir) {
+    autoTempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ohc-'));
+    fs.chmodSync(autoTempDir, 0o700);
+    effectiveOutDir = autoTempDir;
+  } else {
+    fs.mkdirSync(effectiveOutDir, { recursive: true, mode: 0o700 });
   }
 
-  let jobResults;
   try {
-    jobResults = await runPool(jobs, opts.concurrency, async ({ caseInfo, width }) => {
-      const caseOutDir = path.join(opts.outDir, caseInfo.name);
-      fs.mkdirSync(caseOutDir, { recursive: true });
-
-      const sharedFailedUrls = new Set();
-      const sourceRender = await renderPage(browser, caseInfo.sourcePath, width, {
-        javaScriptEnabled: true,
-        offline: opts.offline,
-        isUrl: false,
-        compiledRoot: opts.compiledRoot,
-        hideSelectors: null,
-        isCompiled: false,
-        sharedFailedUrls,
-      });
-      const compiledRender = await renderPage(browser, caseInfo.compiledPath, width, {
-        javaScriptEnabled: false,
-        offline: opts.offline,
-        isUrl: Boolean(caseInfo.compiledIsUrl),
-        compiledRoot: opts.compiledRoot,
-        hideSelectors: opts.hide,
-        isCompiled: true,
-        sharedFailedUrls,
-      });
-
-      const srcDecoded = decodePng(sourceRender.pngBuffer);
-      const cmpDecoded = decodePng(compiledRender.pngBuffer);
-      const pixelDiff = diffImages(srcDecoded, cmpDecoded, CHANNEL_TOLERANCE);
-      const diffPngBuffer = encodePng(pixelDiff.width, pixelDiff.height, pixelDiff.diffRgba);
-
-      const sourceOutPath = path.join(caseOutDir, `${width}-source.png`);
-      const compiledOutPath = path.join(caseOutDir, `${width}-compiled.png`);
-      const diffOutPath = path.join(caseOutDir, `${width}-diff.png`);
-
-      fs.writeFileSync(sourceOutPath, sourceRender.pngBuffer);
-      fs.writeFileSync(compiledOutPath, compiledRender.pngBuffer);
-      fs.writeFileSync(diffOutPath, diffPngBuffer);
-
-      const heightDiffPx = Math.abs(compiledRender.pageHeight - sourceRender.pageHeight);
-      const heightDiffPct =
-        sourceRender.pageHeight > 0
-          ? (heightDiffPx / sourceRender.pageHeight) * 100
-          : compiledRender.pageHeight > 0
-            ? 100
-            : 0;
-
-      const layoutDiff = diffLayout(sourceRender.elements, compiledRender.elements, {
-        alignByLcs: Boolean(opts.compiledRoot),
-      });
-      const passed =
-        pixelDiff.mismatchRatio <= opts.threshold && heightDiffPct <= HEIGHT_DIFF_THRESHOLD_PCT;
-
-      return {
-        caseName: caseInfo.name,
-        width,
-        result: {
-          width,
-          passed,
-          mismatchRatio: Number(pixelDiff.mismatchRatio.toFixed(6)),
-          mismatchedPixels: pixelDiff.mismatchedPixels,
-          totalPixels: pixelDiff.totalPixels,
-          sourceSize: {
-            width: srcDecoded.width,
-            height: srcDecoded.height,
-            pageHeight: sourceRender.pageHeight,
-            contentHeight: sourceRender.contentHeight,
-            capped: sourceRender.capped,
-          },
-          compiledSize: {
-            width: cmpDecoded.width,
-            height: cmpDecoded.height,
-            pageHeight: compiledRender.pageHeight,
-            contentHeight: compiledRender.contentHeight,
-            capped: compiledRender.capped,
-          },
-          heightDiffPx,
-          heightDiffPct: Number(heightDiffPct.toFixed(4)),
-          layoutDiff,
-          artifacts: {
-            source: sourceOutPath,
-            compiled: compiledOutPath,
-            diff: diffOutPath,
-          },
-        },
-      };
+    const executablePath = process.env.OHC_CHROMIUM || '/usr/bin/chromium';
+    const browser = await chromium.launch({
+      executablePath,
+      headless: true,
     });
+
+    const jobs = [];
+    for (const c of cases) {
+      for (const width of opts.widths) {
+        jobs.push({ caseInfo: c, width });
+      }
+    }
+
+    let jobResults;
+    try {
+      jobResults = await runPool(jobs, opts.concurrency, async ({ caseInfo, width }) => {
+        const caseOutDir = path.join(effectiveOutDir, caseInfo.name);
+        fs.mkdirSync(caseOutDir, { recursive: true, mode: 0o700 });
+
+        const sharedFailedUrls = new Set();
+        const sourceRender = await renderPage(browser, caseInfo.sourcePath, width, {
+          javaScriptEnabled: true,
+          offline: opts.offline,
+          isUrl: false,
+          compiledRoot: opts.compiledRoot,
+          hideSelectors: null,
+          isCompiled: false,
+          sharedFailedUrls,
+        });
+        const compiledRender = await renderPage(browser, caseInfo.compiledPath, width, {
+          javaScriptEnabled: false,
+          offline: opts.offline,
+          isUrl: Boolean(caseInfo.compiledIsUrl),
+          compiledRoot: opts.compiledRoot,
+          hideSelectors: opts.hide,
+          isCompiled: true,
+          sharedFailedUrls,
+        });
+
+        const srcDecoded = decodePng(sourceRender.pngBuffer);
+        const cmpDecoded = decodePng(compiledRender.pngBuffer);
+        const pixelDiff = diffImages(srcDecoded, cmpDecoded, CHANNEL_TOLERANCE);
+        const diffPngBuffer = encodePng(pixelDiff.width, pixelDiff.height, pixelDiff.diffRgba);
+
+        const sourceOutPath = path.join(caseOutDir, `${width}-source.png`);
+        const compiledOutPath = path.join(caseOutDir, `${width}-compiled.png`);
+        const diffOutPath = path.join(caseOutDir, `${width}-diff.png`);
+
+        fs.writeFileSync(sourceOutPath, sourceRender.pngBuffer, { mode: 0o600 });
+        fs.writeFileSync(compiledOutPath, compiledRender.pngBuffer, { mode: 0o600 });
+        fs.writeFileSync(diffOutPath, diffPngBuffer, { mode: 0o600 });
+
+        const heightDiffPx = Math.abs(compiledRender.pageHeight - sourceRender.pageHeight);
+        const heightDiffPct =
+          sourceRender.pageHeight > 0
+            ? (heightDiffPx / sourceRender.pageHeight) * 100
+            : compiledRender.pageHeight > 0
+              ? 100
+              : 0;
+
+        const layoutDiff = diffLayout(sourceRender.elements, compiledRender.elements, {
+          alignByLcs: Boolean(opts.compiledRoot),
+        });
+        const imageCheck = compareImageLists(sourceRender.images, compiledRender.images);
+        const passed =
+          pixelDiff.mismatchRatio <= opts.threshold &&
+          heightDiffPct <= HEIGHT_DIFF_THRESHOLD_PCT &&
+          imageCheck.passed;
+
+        return {
+          caseName: caseInfo.name,
+          width,
+          result: {
+            width,
+            passed,
+            mismatchRatio: Number(pixelDiff.mismatchRatio.toFixed(6)),
+            mismatchedPixels: pixelDiff.mismatchedPixels,
+            totalPixels: pixelDiff.totalPixels,
+            sourceSize: {
+              width: srcDecoded.width,
+              height: srcDecoded.height,
+              pageHeight: sourceRender.pageHeight,
+              contentHeight: sourceRender.contentHeight,
+              capped: sourceRender.capped,
+            },
+            compiledSize: {
+              width: cmpDecoded.width,
+              height: cmpDecoded.height,
+              pageHeight: compiledRender.pageHeight,
+              contentHeight: compiledRender.contentHeight,
+              capped: compiledRender.capped,
+            },
+            heightDiffPx,
+            heightDiffPct: Number(heightDiffPct.toFixed(4)),
+            layoutDiff,
+            imageCheck,
+            artifacts: autoTempDir
+              ? null
+              : {
+                  source: sourceOutPath,
+                  compiled: compiledOutPath,
+                  diff: diffOutPath,
+                },
+          },
+        };
+      });
+    } finally {
+      await browser.close();
+    }
+
+    const byCase = new Map();
+    for (const c of cases) {
+      byCase.set(c.name, { name: c.name, passed: true, widths: {} });
+    }
+
+    let passedChecks = 0;
+    let failedChecks = 0;
+    for (const jr of jobResults) {
+      const entry = byCase.get(jr.caseName);
+      entry.widths[String(jr.width)] = jr.result;
+      if (jr.result.passed) {
+        passedChecks++;
+      } else {
+        failedChecks++;
+        entry.passed = false;
+      }
+    }
+
+    const caseSummaries = cases.map((c) => byCase.get(c.name));
+    const summary = {
+      generatedAt: new Date().toISOString(),
+      pairsDir: opts.pairsDir,
+      outDir: autoTempDir ? null : effectiveOutDir,
+      widths: opts.widths,
+      threshold: opts.threshold,
+      heightDiffThresholdPct: HEIGHT_DIFF_THRESHOLD_PCT,
+      channelTolerance: CHANNEL_TOLERANCE,
+      maxScreenshotHeight: MAX_SCREENSHOT_HEIGHT,
+      offline: opts.offline,
+      compiledRoot: opts.compiledRoot || null,
+      hide: opts.hide || null,
+      passed: failedChecks === 0,
+      totals: {
+        cases: caseSummaries.length,
+        checks: jobResults.length,
+        passedChecks,
+        failedChecks,
+        wallTimeMs: Date.now() - startedAt,
+      },
+      cases: caseSummaries,
+    };
+
+    fs.writeFileSync(path.join(effectiveOutDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', { mode: 0o600 });
+    return summary;
   } finally {
-    await browser.close();
-  }
-
-  const byCase = new Map();
-  for (const c of cases) {
-    byCase.set(c.name, { name: c.name, passed: true, widths: {} });
-  }
-
-  let passedChecks = 0;
-  let failedChecks = 0;
-  for (const jr of jobResults) {
-    const entry = byCase.get(jr.caseName);
-    entry.widths[String(jr.width)] = jr.result;
-    if (jr.result.passed) {
-      passedChecks++;
-    } else {
-      failedChecks++;
-      entry.passed = false;
+    if (autoTempDir) {
+      fs.rmSync(autoTempDir, { recursive: true, force: true });
     }
   }
-
-  const caseSummaries = cases.map((c) => byCase.get(c.name));
-  const summary = {
-    generatedAt: new Date().toISOString(),
-    pairsDir: opts.pairsDir,
-    outDir: opts.outDir,
-    widths: opts.widths,
-    threshold: opts.threshold,
-    heightDiffThresholdPct: HEIGHT_DIFF_THRESHOLD_PCT,
-    channelTolerance: CHANNEL_TOLERANCE,
-    maxScreenshotHeight: MAX_SCREENSHOT_HEIGHT,
-    offline: opts.offline,
-    compiledRoot: opts.compiledRoot || null,
-    hide: opts.hide || null,
-    passed: failedChecks === 0,
-    totals: {
-      cases: caseSummaries.length,
-      checks: jobResults.length,
-      passedChecks,
-      failedChecks,
-      wallTimeMs: Date.now() - startedAt,
-    },
-    cases: caseSummaries,
-  };
-
-  fs.writeFileSync(path.join(opts.outDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
-  return summary;
 }
 
 async function main() {

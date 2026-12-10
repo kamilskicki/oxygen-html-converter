@@ -46,10 +46,14 @@ use InvalidArgumentException;
  * - `data:image/svg+xml` (UTF-8 or base64) is allowed ONLY inside CSS `url()` or
  *   `image-set()` of image-valued properties (`background`, `background-image`,
  *   `mask`, `mask-image`, `list-style-image`, `border-image`, `content`, `cursor`,
- *   and vendor mask equivalents) after decoding and verifying the SVG contains no
- *   `<script>`, `on*=` handlers, `javascript:`, `<foreignObject>`, nested `data:`
- *   URIs, or external `href`/`xlink:href` references. It remains rejected in HTML
- *   attributes and SVG `style` attributes.
+ *   and vendor mask equivalents) and on HTML `<img src>` attributes after decoding
+ *   and verifying the SVG contains no `<script>`, `on*=` handlers, `javascript:`,
+ *   `<foreignObject>`, DTD/ENTITY/CDATA, `<?xml-stylesheet`, dangerous SMIL,
+ *   nested `data:` URIs, or external `href`/`xlink:href`/CSS `url()` references.
+ *   It remains rejected on all other HTML attributes (e.g. `<a href>`, `<iframe src>`,
+ *   `<source src>`, `srcset`), non-image CSS properties, and SVG `style` attributes.
+ * - Stripping or neutralising a disallowed `<img src>` always emits a
+ *   `removed_image_src` finding so the import report surfaces the removed source.
  * - `http:` (with host) is allowed ONLY for `href` on HTML `<a>` elements.
  * - Tighter element-specific rules: `<iframe src>` (when `allowIframes` is true)
  *   requires strict `https:`; SVG `<use href|xlink:href>` allows `#fragment` only.
@@ -105,6 +109,24 @@ final class DialectSanitizer
         'vbscript' => 3,
     ];
 
+    /** @var array<string, true> First bytes of UNSAFE_CSS_IDENTS (case-insensitive) for fast bailout. */
+    private const UNSAFE_IDENT_FIRST_CHARS = [
+        'e' => true, 'E' => true,
+        'u' => true, 'U' => true,
+        'b' => true, 'B' => true,
+        '-' => true,
+        'j' => true, 'J' => true,
+        'v' => true, 'V' => true,
+    ];
+
+    /** @var array<string, true> Delimiters that can fuse without an intervening comment. */
+    private const ALWAYS_FUSING_DELIMS = [
+        '/' => true,
+        '*' => true,
+        '@' => true,
+        '-' => true,
+        '\\' => true,
+    ];
     /** @var array<string, true> CSS functions whose bare string / var() arguments are image URLs. */
     private const URL_IMAGE_FUNCTIONS = [
         'image-set' => true,
@@ -243,8 +265,14 @@ final class DialectSanitizer
             }
 
             $sanitizedDialectCss = $this->finalizeCssOutput(implode("\n", $dialectRules));
-            $sanitizedLeftoverCss = $this->finalizeCssOutput(
-                implode("\n", array_merge($leftoverImports, $movedImports, $leftoverOther, $movedOther))
+            $leftoverRules = array_merge($leftoverImports, $movedImports, $leftoverOther, $movedOther);
+            $sanitizedLeftoverCss = $this->finalizeCssOutput(implode("\n", $leftoverRules));
+
+            [$sanitizedDialectCss, $sanitizedLeftoverCss] = $this->verifyCssRoundTrip(
+                $sanitizedDialectCss,
+                $sanitizedLeftoverCss,
+                $dialectRules,
+                $leftoverRules
             );
 
             return new SanitizerResult($sanitizedHtml, $sanitizedDialectCss, $sanitizedLeftoverCss, $this->buildFindings());
@@ -640,9 +668,14 @@ final class DialectSanitizer
                 }
             } elseif (isset(self::URL_ATTRIBUTES[$name]) || $local === 'href' || $local === 'src') {
                 $allowHttp = (!$inSvg && $tag === 'a' && $name === 'href');
+                $isImgSrc = (!$inSvg && $tag === 'img' && $name === 'src');
                 $normalized = $this->normalizeProtocolRelativeUrl($value);
-                if (trim($value) !== '' && !$this->isAllowedUrl($normalized, $allowHttp)) {
-                    $this->recordFinding('neutralized_url', $name . '=' . $value);
+                if (trim($value) !== '' && !$this->isAllowedUrl($normalized, $allowHttp, $isImgSrc)) {
+                    if ($isImgSrc) {
+                        $this->recordFinding('removed_image_src', 'src=' . $value);
+                    } else {
+                        $this->recordFinding('neutralized_url', $name . '=' . $value);
+                    }
                     if ($allowHttp) {
                         $element->setAttribute($rawName, '#');
                     } else {
@@ -767,7 +800,7 @@ final class DialectSanitizer
                 'http' => $allowHttp && $this->hasSchemeWithHost($trimmed, 'http'),
                 'mailto', 'tel' => str_starts_with(strtolower($trimmed), $m[1] . ':'),
                 'data' => $this->isAllowedDataUrl($lowerCompact)
-                    || ($allowSafeSvgDataUrl && $this->isAllowedSvgDataUrl($trimmed)),
+                    || ($allowSafeSvgDataUrl && $this->isAllowedSvgDataUrl($decodeHtmlEntities ? trim($normalized) : $trimmed)),
                 default => false,
             };
         }
@@ -913,7 +946,8 @@ final class DialectSanitizer
     }
 
     /**
-     * Validate a `data:image/svg+xml` URI strictly for CSS image-valued properties.
+     * Validate a `data:image/svg+xml` URI strictly for CSS image-valued properties
+     * and HTML `<img src>` attributes.
      * Supports UTF-8 (percent-encoded or raw) and base64 payloads; rejects scripts,
      * `on*=` handlers, `javascript:`, `<foreignObject>`, nested `data:` URIs, DTD/CDATA,
      * and any external `href`/`xlink:href`/CSS `url()` references.
@@ -1270,13 +1304,20 @@ final class DialectSanitizer
             $normalized = '';
             $unusedExt = null;
             if ($isCustomProp) {
-                if ($this->tokensContainUnsafeCss($seg, true, false, $unusedExt, $valStart, $normalized, true)) {
+                if (!CssTokenizer::isValidCssIdentToken($seg[$firstIdx]) || $this->tokensContainUnsafeCss($seg, true, false, $unusedExt, $valStart, $normalized, true)) {
                     return false;
                 }
-                $out .= $this->joinTokenSliceField($seg, 0, $valStart, 'raw') . $normalized;
+                $declOut = CssTokenizer::serializeTokens($seg, 0, $valStart) . $normalized;
+                if (CssTokenizer::containsCommentDelimiterOutsideStrings($declOut)) {
+                    return false;
+                }
+                $out .= $declOut;
                 return true;
             }
             if ($this->tokensContainUnsafeCss($seg, true, false, $unusedExt, 0, $normalized)) {
+                return false;
+            }
+            if (CssTokenizer::containsCommentDelimiterOutsideStrings($normalized)) {
                 return false;
             }
             $out .= $normalized;
@@ -1305,6 +1346,9 @@ final class DialectSanitizer
         if (!$flushDecl($declTokens)) {
             return null;
         }
+        if (CssTokenizer::containsCommentDelimiterOutsideStrings($out)) {
+            return null;
+        }
         return $out;
     }
 
@@ -1317,18 +1361,22 @@ final class DialectSanitizer
     private function indexCustomPropertiesInPayload(string $css, string $leftoverCss): void
     {
         // Fast bailout: pre-scan is only needed when the payload can both define a custom property
-        // (`--` or escaped ident) and invoke `var(` (or escaped function name) inside an image function.
+        // (`--`, comment, or escaped ident) and invoke `var(` (or escaped/comment-split function name).
         $hasVarCandidate = stripos($css, 'var(') !== false
             || stripos($leftoverCss, 'var(') !== false
             || str_contains($css, '\\')
-            || str_contains($leftoverCss, '\\');
+            || str_contains($leftoverCss, '\\')
+            || str_contains($css, '/*')
+            || str_contains($leftoverCss, '/*');
         if (!$hasVarCandidate) {
             return;
         }
         $hasCustomPropCandidate = str_contains($css, '--')
             || str_contains($leftoverCss, '--')
             || str_contains($css, '\\')
-            || str_contains($leftoverCss, '\\');
+            || str_contains($leftoverCss, '\\')
+            || str_contains($css, '/*')
+            || str_contains($leftoverCss, '/*');
         if (!$hasCustomPropCandidate) {
             return;
         }
@@ -1483,7 +1531,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      * @return list<string>
      */
     private function extractVarReferences(array $tokens): array
@@ -1501,7 +1549,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function extractVarFunctionPropName(array $tokens, int $funcIdx): ?string
     {
@@ -1601,7 +1649,7 @@ final class DialectSanitizer
      * @param list<string>                                                 $dialectOut
      * @param list<string>                                                 $importsOut
      * @param list<string>                                                 $leftoverOut
-     * @param list<array{type: string, raw: string, value: string}>|null   $parentSelectorTokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}>|null   $parentSelectorTokens
      */
     private function parseStatement(
         CssTokenizer $tokenizer,
@@ -1622,6 +1670,15 @@ final class DialectSanitizer
             return;
         }
 
+        if (
+            $parentSelectorTokens === null
+            && $first['type'] === CssTokenizer::T_DELIM
+            && $first['raw'] === '.'
+            && $this->tryConsumeSimpleClassRule($tokenizer, $isDialect, $dialectOut, $leftoverOut)
+        ) {
+            return;
+        }
+
         [$selectorTokens, $delim] = $this->readPreludeTokens($tokenizer);
         if ($delim !== CssTokenizer::T_LBRACE) {
             if ($delim === CssTokenizer::T_SEMI) {
@@ -1635,8 +1692,8 @@ final class DialectSanitizer
         }
 
         $tokenizer->next();
-        $selectorText = trim($this->joinTokenField($selectorTokens, 'raw'));
-        $selectorUnsafe = $selectorText === '' || $this->isUnsafeSelectorTokens($selectorTokens);
+        $selectorText = trim(CssTokenizer::serializeTokens($selectorTokens));
+        $selectorUnsafe = $selectorText === '' || $this->isUnsafeSelectorTokens($selectorTokens, $selectorText);
         $resolvedParent = null;
         if (!$selectorUnsafe && $this->runRequiredPrefix !== null) {
             $resolvedParent = $this->validateSelectorListPrefix($selectorTokens, $this->runRequiredPrefix, $parentSelectorTokens);
@@ -1671,10 +1728,79 @@ final class DialectSanitizer
     }
 
     /**
+     * Strict ASCII-only fast path for plain single-class flat rules (`.ohc-foo { prop: val; }`).
+     * Falls back immediately to the full streaming tokenizer on any non-trivial syntax, unprefixed
+     * class, custom property, or potentially unsafe property name.
+     *
+     * @param list<string> $dialectOut
+     * @param list<string> $leftoverOut
+     */
+    private function tryConsumeSimpleClassRule(
+        CssTokenizer $tokenizer,
+        bool $isDialect,
+        array &$dialectOut,
+        array &$leftoverOut
+    ): bool {
+        $saved = $tokenizer->saveState();
+        $matched = $tokenizer->consumeSimpleAsciiClassRule();
+        if ($matched === null) {
+            return false;
+        }
+
+        [$className, $rawBody] = $matched;
+        if ($this->runRequiredPrefix !== null && !str_starts_with($className, $this->runRequiredPrefix)) {
+            $tokenizer->restoreState($saved);
+            return false;
+        }
+
+        $items = [];
+        foreach (explode(';', $rawBody) as $rawDecl) {
+            $trimmed = trim($rawDecl, " \t\n\r\f");
+            if ($trimmed === '') {
+                continue;
+            }
+            $colonPos = strpos($trimmed, ':');
+            if ($colonPos === false || strpos($trimmed, ':', $colonPos + 1) !== false) {
+                $tokenizer->restoreState($saved);
+                return false;
+            }
+            $propRaw = trim(substr($trimmed, 0, $colonPos), " \t\n\r\f");
+            if (preg_match('/^(?:[a-zA-Z]|-[a-zA-Z])[a-zA-Z0-9-]*$/', $propRaw) !== 1) {
+                $tokenizer->restoreState($saved);
+                return false;
+            }
+            $propLower = strtolower($propRaw);
+            if ($propLower === 'behavior' || $propLower === '-moz-binding') {
+                $tokenizer->restoreState($saved);
+                return false;
+            }
+            $valRaw = trim(substr($trimmed, $colonPos + 1), " \t\n\r\f");
+            if ($valRaw === '') {
+                $tokenizer->restoreState($saved);
+                return false;
+            }
+            $items[] = $propRaw . ': ' . $valRaw . ';';
+        }
+
+        if ($items === []) {
+            $tokenizer->restoreState($saved);
+            return false;
+        }
+
+        $formatted = '.' . $className . ' { ' . implode(' ', $items) . ' }';
+        if ($isDialect) {
+            $dialectOut[] = $formatted;
+        } else {
+            $leftoverOut[] = $formatted;
+        }
+        return true;
+    }
+
+    /**
      * @param list<string>                                                 $dialectOut
      * @param list<string>                                                 $importsOut
      * @param list<string>                                                 $leftoverOut
-     * @param list<array{type: string, raw: string, value: string}>|null   $parentSelectorTokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}>|null   $parentSelectorTokens
      */
     private function parseAtRule(
         CssTokenizer $tokenizer,
@@ -1690,13 +1816,18 @@ final class DialectSanitizer
             return;
         }
         $atName = $atToken['value'];
+        $validAtName = preg_match('/^-*[a-z][a-z0-9_-]*$/', $atName) === 1;
         [$preludeTokens, $delim] = $this->readPreludeTokens($tokenizer);
-        $preludeText = trim($this->joinTokenField($preludeTokens, 'raw'));
+        $preludeText = trim(CssTokenizer::serializeTokens($preludeTokens));
         $label = '@' . $atName . ($preludeText !== '' ? ' ' . $preludeText : '');
 
         if ($delim !== CssTokenizer::T_LBRACE) {
             if ($delim === CssTokenizer::T_SEMI) {
                 $tokenizer->next();
+            }
+            if (!$validAtName || CssTokenizer::containsCommentDelimiterOutsideStrings($label)) {
+                $this->recordFinding('stripped_unsafe_css', $label);
+                return;
             }
             if ($atName === 'import') {
                 $url = $depth === 0 ? $this->extractImportUrlFromTokens($preludeTokens) : null;
@@ -1718,6 +1849,10 @@ final class DialectSanitizer
                 }
                 $normalizedPrelude = $this->normalizeImportPrelude($preludeTokens, $preludeRawBuf);
                 $normalizedLabel = '@' . $atName . ($normalizedPrelude !== '' ? ' ' . $normalizedPrelude : '');
+                if (CssTokenizer::containsCommentDelimiterOutsideStrings($normalizedLabel)) {
+                    $this->recordFinding('stripped_unsafe_css', $label);
+                    return;
+                }
                 if ($isDialect) {
                     $this->recordFinding('moved_to_leftover', $normalizedLabel);
                 }
@@ -1737,7 +1872,10 @@ final class DialectSanitizer
 
         $tokenizer->next();
         $this->assertNestingDepth($depth + 1);
-        $headerUnsafe = $atName === 'import' || $this->tokensContainUnsafeCss($preludeTokens, false);
+        $headerUnsafe = !$validAtName
+            || $atName === 'import'
+            || $this->tokensContainUnsafeCss($preludeTokens, false)
+            || CssTokenizer::containsCommentDelimiterOutsideStrings($label);
 
         if ($atName === 'keyframes' || str_ends_with($atName, '-keyframes')) {
             $steps = $this->parseKeyframesBlock($tokenizer, $depth + 1);
@@ -1843,7 +1981,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}>|null $parentSelectorTokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}>|null $parentSelectorTokens
      * @return array{0: list<string>, 1: bool, 2: bool, 3: int, 4: bool}
      */
     private function parseRuleBody(
@@ -1868,7 +2006,8 @@ final class DialectSanitizer
                 $tokenizer->next();
                 break;
             }
-            if ($this->consumeTrivia($tokenizer)) {
+            if ($tokType === CssTokenizer::T_SEMI || $tokType === CssTokenizer::T_CDO || $tokType === CssTokenizer::T_CDC) {
+                $this->consumeTrivia($tokenizer);
                 continue;
             }
             if ($tokType === CssTokenizer::T_AT) {
@@ -1882,7 +2021,7 @@ final class DialectSanitizer
             }
 
             $prefix = [];
-            if ($tok['type'] === CssTokenizer::T_IDENT && str_starts_with($tok['value'], '--')) {
+            if ($tokType === CssTokenizer::T_IDENT && $tok['value'] !== '' && $tok['value'][0] === '-' && str_starts_with($tok['value'], '--')) {
                 $propToken = $tokenizer->next();
                 $wsAfter = [];
                 while (($p = $tokenizer->peek()) !== null && $p['type'] === CssTokenizer::T_WS) {
@@ -1896,7 +2035,9 @@ final class DialectSanitizer
                     $propName = trim($propToken['raw']);
                     $propHasExtUrl = false;
                     $valRawBuf = '';
-                    if ($this->tokensContainUnsafeCss($valTokens, true, false, $propHasExtUrl, 0, $valRawBuf, true)) {
+                    $valUnsafe = $this->tokensContainUnsafeCss($valTokens, true, false, $propHasExtUrl, 0, $valRawBuf, true);
+                    $declLine = $propName . ': ' . trim($valRawBuf) . ';';
+                    if ($valUnsafe || CssTokenizer::containsCommentDelimiterOutsideStrings($declLine)) {
                         $valText = trim($this->joinTokenField($valTokens, 'raw'));
                         $this->recordFinding('stripped_unsafe_css', $propName . ': ' . $valText);
                         continue;
@@ -1904,7 +2045,7 @@ final class DialectSanitizer
                     if ($propHasExtUrl) {
                         $hasExtUrl = true;
                     }
-                    $items[] = $propName . ': ' . trim($valRawBuf) . ';';
+                    $items[] = $declLine;
                     $keptDecls++;
                     continue;
                 }
@@ -1920,8 +2061,8 @@ final class DialectSanitizer
                 $this->incrementRuleCount();
                 $this->assertNestingDepth($depth + 1);
 
-                $nestedSel = trim($this->joinTokenField($allTokens, 'raw'));
-                $nestedUnsafe = $nestedSel === '' || $this->isUnsafeSelectorTokens($allTokens);
+                $nestedSel = trim(CssTokenizer::serializeTokens($allTokens));
+                $nestedUnsafe = $nestedSel === '' || $this->isUnsafeSelectorTokens($allTokens, $nestedSel);
                 $childParentTokens = null;
                 if (!$nestedUnsafe && $this->runRequiredPrefix !== null) {
                     $childParentTokens = $this->validateSelectorListPrefix($allTokens, $this->runRequiredPrefix, $parentSelectorTokens);
@@ -2028,7 +2169,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @return list<array{type: string, raw: string, value: string}>
+     * @return list<array{type: string, raw: string, value: string, commentBefore?: bool}>
      */
     private function readCustomPropertyValue(CssTokenizer $tokenizer, int $baseDepth): array
     {
@@ -2063,7 +2204,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @return array{0: list<array{type: string, raw: string, value: string}>, 1: string}
+     * @return array{0: list<array{type: string, raw: string, value: string, commentBefore?: bool}>, 1: string}
      */
     private function readPreludeTokens(CssTokenizer $tokenizer): array
     {
@@ -2105,7 +2246,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function scrubDeclarationTokens(
         array $tokens,
@@ -2145,16 +2286,21 @@ final class DialectSanitizer
         $propRaw = '';
         $propDecoded = '';
         $propUnsafe = false;
-        if ($colonIdx === 1 && $tokens[0]['type'] === CssTokenizer::T_IDENT) {
+        if ($colonIdx === 1 && CssTokenizer::isValidCssIdentToken($tokens[0])) {
             $propRaw = $tokens[0]['raw'];
             $propDecoded = strtolower($tokens[0]['value']);
         } else {
-            $propTokens = array_slice($tokens, 0, $colonIdx);
-            $propRaw = trim($this->joinTokenField($propTokens, 'raw'));
-            if ($propRaw === '') {
+            $propTokens = $this->trimWsTokens(array_slice($tokens, 0, $colonIdx));
+            if ($propTokens === []) {
                 return null;
             }
-            $propDecoded = strtolower(trim($this->joinTokenField($propTokens, 'value')));
+            if (count($propTokens) !== 1 || !CssTokenizer::isValidCssIdentToken($propTokens[0])) {
+                $hadDecls = true;
+                $this->recordFinding('stripped_unsafe_css', trim(CssTokenizer::serializeTokens($tokens)));
+                return null;
+            }
+            $propRaw = $propTokens[0]['raw'];
+            $propDecoded = strtolower($propTokens[0]['value']);
             $propUnsafe = $this->tokensContainUnsafeCss($propTokens, false);
         }
         if ($propRaw === '') {
@@ -2180,14 +2326,19 @@ final class DialectSanitizer
             return null;
         }
         $valRaw = trim($valRawBuf);
+        $declOut = $propRaw . ': ' . $valRaw . ';';
+        if ((str_contains($declOut, '/*') || str_contains($declOut, '*/')) && CssTokenizer::containsCommentDelimiterOutsideStrings($declOut)) {
+            $this->recordFinding('stripped_unsafe_css', $declOut);
+            return null;
+        }
         if ($valHasExtUrl) {
             $hasExtUrl = true;
         }
-        return $propRaw . ': ' . $valRaw . ';';
+        return $declOut;
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function tokensContainUnsafeCss(
         array $tokens,
@@ -2201,30 +2352,65 @@ final class DialectSanitizer
     ): bool {
         $collectRaw = $rawOut !== null;
         $buf = '';
+        $prevEmittedTok = null;
+        $prevEmittedType = '';
         /** @var list<string> $fnStack */
         $fnStack = [];
         for ($i = $startIdx, $count = count($tokens); $i < $count; $i++) {
             $tok = $tokens[$i];
             $type = $tok['type'];
+            if ($type === CssTokenizer::T_WS) {
+                if ($collectRaw) {
+                    if ($prevEmittedTok !== null && !empty($tok['commentBefore']) && $prevEmittedType !== CssTokenizer::T_WS) {
+                        $sep = CssTokenizer::separatorBetween($prevEmittedTok, $tok);
+                        if ($sep !== '') {
+                            $buf .= $sep;
+                        }
+                    }
+                    $buf .= $tok['raw'];
+                    $prevEmittedTok = $tok;
+                    $prevEmittedType = $type;
+                }
+                continue;
+            }
             $emittedRaw = $tok['raw'];
 
             if ($type === CssTokenizer::T_IDENT) {
-                $lower = strtolower($tok['value']);
-                $kind = self::UNSAFE_CSS_IDENTS[$lower] ?? 0;
-                if ($kind !== 0) {
-                    $next = $this->nextNonWsToken($tokens, $i + 1);
-                    if ($kind === 1 && ($next['type'] ?? null) === CssTokenizer::T_LPAREN) {
-                        return true;
-                    }
-                    if ($kind === 2 && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
-                        return true;
-                    }
-                    if ($kind === 3 && $isDeclValue && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
-                        return true;
+                $v = $tok['value'];
+                if ($v !== '' && isset(self::UNSAFE_IDENT_FIRST_CHARS[$v[0]])) {
+                    $kind = self::UNSAFE_CSS_IDENTS[$v] ?? self::UNSAFE_CSS_IDENTS[strtolower($v)] ?? 0;
+                    if ($kind !== 0) {
+                        $next = $this->nextNonWsToken($tokens, $i + 1);
+                        if ($kind === 1 && ($next['type'] ?? null) === CssTokenizer::T_LPAREN) {
+                            return true;
+                        }
+                        if ($kind === 2 && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
+                            return true;
+                        }
+                        if ($kind === 3 && $isDeclValue && ($next['type'] ?? null) === CssTokenizer::T_COLON) {
+                            return true;
+                        }
                     }
                 }
                 if ($collectRaw) {
+                    if (
+                        $prevEmittedTok !== null
+                        && $prevEmittedType !== CssTokenizer::T_WS
+                        && (
+                            !empty($tok['commentBefore'])
+                            || $prevEmittedType === CssTokenizer::T_IDENT
+                            || $prevEmittedType === CssTokenizer::T_AT
+                            || ($prevEmittedType === CssTokenizer::T_DELIM && isset(self::ALWAYS_FUSING_DELIMS[$prevEmittedTok['raw']]))
+                        )
+                    ) {
+                        $sep = CssTokenizer::separatorBetween($prevEmittedTok, $tok);
+                        if ($sep !== '') {
+                            $buf .= $sep;
+                        }
+                    }
                     $buf .= $emittedRaw;
+                    $prevEmittedTok = $tok;
+                    $prevEmittedType = $type;
                 }
                 continue;
             }
@@ -2233,7 +2419,13 @@ final class DialectSanitizer
             }
             if ($type === CssTokenizer::T_URL) {
                 $norm = $this->normalizeProtocolRelativeUrl($tok['value']);
-                if (str_contains($norm, '/*') || !$this->isAllowedUrl($norm, false, $allowSafeSvgDataUrl, false)) {
+                if (
+                    str_contains($norm, '/*')
+                    || str_contains($norm, '*/')
+                    || str_contains($tok['raw'], '/*')
+                    || str_contains($tok['raw'], '*/')
+                    || !$this->isAllowedUrl($norm, false, $allowSafeSvgDataUrl, false)
+                ) {
                     return true;
                 }
                 if ($hasExternalUrl !== null && !$hasExternalUrl && $this->isExternalOriginUrl($norm, false)) {
@@ -2307,10 +2499,39 @@ final class DialectSanitizer
             }
 
             if ($collectRaw) {
+                if ($type === CssTokenizer::T_WS) {
+                    $buf .= $emittedRaw;
+                    $prevEmittedTok = $tok;
+                    $prevEmittedType = $type;
+                    continue;
+                }
+                $emittedTok = $emittedRaw === $tok['raw']
+                    ? $tok
+                    : ['type' => $type, 'raw' => $emittedRaw, 'value' => $tok['value'], 'commentBefore' => !empty($tok['commentBefore'])];
+                if (
+                    $prevEmittedTok !== null
+                    && $prevEmittedType !== CssTokenizer::T_WS
+                    && (
+                        !empty($emittedTok['commentBefore'])
+                        || $prevEmittedType === CssTokenizer::T_IDENT
+                        || $prevEmittedType === CssTokenizer::T_AT
+                        || ($prevEmittedType === CssTokenizer::T_DELIM && isset(self::ALWAYS_FUSING_DELIMS[$prevEmittedTok['raw']]))
+                    )
+                ) {
+                    $sep = CssTokenizer::separatorBetween($prevEmittedTok, $emittedTok);
+                    if ($sep !== '') {
+                        $buf .= $sep;
+                    }
+                }
                 $buf .= $emittedRaw;
+                $prevEmittedTok = $emittedTok;
+                $prevEmittedType = $type;
             }
         }
         if ($collectRaw) {
+            if ((str_contains($buf, '/*') || str_contains($buf, '*/')) && CssTokenizer::containsCommentDelimiterOutsideStrings($buf)) {
+                return true;
+            }
             $rawOut = $buf;
         }
         return false;
@@ -2331,26 +2552,40 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $preludeTokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $preludeTokens
      */
     private function normalizeImportPrelude(array $preludeTokens, string $alreadyNormalizedRaw): string
     {
         // `tokensContainUnsafeCss` already normalised `url(...)`, so handle bare `@import "//..."` strings too.
         $out = '';
         $handledFirst = false;
+        $prev = null;
         foreach ($preludeTokens as $tok) {
+            $emittedRaw = $tok['raw'];
             if (!$handledFirst && $tok['type'] !== CssTokenizer::T_WS) {
                 $handledFirst = true;
                 if ($tok['type'] === CssTokenizer::T_STRING) {
                     $norm = $this->normalizeProtocolRelativeUrl($tok['value']);
                     if ($norm !== $tok['value']) {
-                        $out .= $this->formatNormalizedCssStringToken($norm, $tok['raw']);
-                        continue;
+                        $emittedRaw = $this->formatNormalizedCssStringToken($norm, $tok['raw']);
+                    } else {
+                        return trim($alreadyNormalizedRaw);
                     }
+                } else {
+                    return trim($alreadyNormalizedRaw);
                 }
-                return trim($alreadyNormalizedRaw);
             }
-            $out .= $tok['raw'];
+            $emittedTok = $emittedRaw === $tok['raw']
+                ? $tok
+                : ['type' => $tok['type'], 'raw' => $emittedRaw, 'value' => $tok['value'], 'commentBefore' => !empty($tok['commentBefore'])];
+            if ($prev !== null) {
+                $sep = CssTokenizer::separatorBetween($prev, $emittedTok);
+                if ($sep !== '') {
+                    $out .= $sep;
+                }
+            }
+            $out .= $emittedRaw;
+            $prev = $emittedTok;
         }
         return trim($out !== '' ? $out : $alreadyNormalizedRaw);
     }
@@ -2369,7 +2604,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function extractFunctionUrlArg(array $tokens, int $funcIdx): ?string
     {
@@ -2394,7 +2629,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function extractImportUrlFromTokens(array $tokens): ?string
     {
@@ -2413,23 +2648,43 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
-    private function isUnsafeSelectorTokens(array $tokens): bool
+    private function isUnsafeSelectorTokens(array $tokens, ?string $serializedText = null): bool
     {
+        // Fast path for plain `.class` selectors (two tokens: `.` + valid CSS ident).
+        if (
+            count($tokens) === 2
+            && $tokens[0]['type'] === CssTokenizer::T_DELIM
+            && $tokens[0]['raw'] === '.'
+            && $tokens[1]['type'] === CssTokenizer::T_IDENT
+            && !str_contains($tokens[1]['raw'], '/*')
+            && !str_contains($tokens[1]['raw'], '*/')
+        ) {
+            return false;
+        }
         if ($this->tokensContainUnsafeCss($tokens, false)) {
             return true;
         }
         foreach ($tokens as $tok) {
-            if ($tok['type'] === CssTokenizer::T_DELIM && $tok['raw'] === '<') {
+            $type = $tok['type'];
+            if (
+                $type === CssTokenizer::T_BAD_STRING
+                || $type === CssTokenizer::T_BAD_URL
+                || $type === CssTokenizer::T_CDO
+                || $type === CssTokenizer::T_CDC
+                || $type === CssTokenizer::T_AT
+                || ($type === CssTokenizer::T_DELIM && $tok['raw'] === '<')
+            ) {
                 return true;
             }
         }
-        return false;
+        $text = $serializedText ?? CssTokenizer::serializeTokens($tokens);
+        return CssTokenizer::containsCommentDelimiterOutsideStrings($text);
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function isValidDialectSelectorTokens(array $tokens): bool
     {
@@ -2464,7 +2719,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function selectorHasAttributeValueMatcher(array $tokens): bool
     {
@@ -2519,14 +2774,147 @@ final class DialectSanitizer
     }
 
     /**
+     * Defence-in-depth round-trip verification of the emitted CSS:
+     * - Verifies emitted output contains no `/*` or `*\/` outside quoted strings and no bad tokens.
+     * - Re-tokenises the emitted CSS and re-runs full sanitisation + scoping/prefix validation on it,
+     *   asserting it is accepted with zero security/malformed findings and is byte-for-byte stable.
+     * - If the combined stylesheet fails round-trip, falls back to filtering individual rules,
+     *   rejecting every failing or unstable rule with a `stripped_unsafe_css` finding, and fails
+     *   closed on any sheet that still cannot round-trip cleanly.
+     *
+     * @param list<string> $dialectRules
+     * @param list<string> $leftoverRules
+     * @return array{0: string, 1: string}
+     */
+    private function verifyCssRoundTrip(
+        string $sanitizedDialectCss,
+        string $sanitizedLeftoverCss,
+        array $dialectRules,
+        array $leftoverRules
+    ): array {
+        if ($sanitizedDialectCss === '' && $sanitizedLeftoverCss === '') {
+            return ['', ''];
+        }
+
+        if ($this->isCssPairRoundTripStable($sanitizedDialectCss, $sanitizedLeftoverCss)) {
+            return [$sanitizedDialectCss, $sanitizedLeftoverCss];
+        }
+
+        $keptDialect = [];
+        foreach ($dialectRules as $rule) {
+            $candidate = str_replace('</', '\\3c /', trim($rule));
+            if ($candidate === '') {
+                continue;
+            }
+            if ($this->isCssPairRoundTripStable($candidate, '')) {
+                $keptDialect[] = $candidate;
+            } else {
+                $this->recordFinding('stripped_unsafe_css', $rule);
+            }
+        }
+
+        $keptLeftover = [];
+        foreach ($leftoverRules as $rule) {
+            $candidate = str_replace('</', '\\3c /', trim($rule));
+            if ($candidate === '') {
+                continue;
+            }
+            if ($this->isCssPairRoundTripStable('', $candidate)) {
+                $keptLeftover[] = $candidate;
+            } else {
+                $this->recordFinding('stripped_unsafe_css', $rule);
+            }
+        }
+
+        $finalDialect = trim(implode("\n", $keptDialect));
+        $finalLeftover = trim(implode("\n", $keptLeftover));
+
+        if ($this->isCssPairRoundTripStable($finalDialect, $finalLeftover)) {
+            return [$finalDialect, $finalLeftover];
+        }
+
+        // Fail closed per stylesheet if cross-rule interaction still prevents clean round-trip.
+        if ($finalDialect !== '' && !$this->isCssPairRoundTripStable($finalDialect, '')) {
+            $this->recordFinding('stripped_unsafe_css', $finalDialect);
+            $finalDialect = '';
+        }
+        if ($finalLeftover !== '' && !$this->isCssPairRoundTripStable('', $finalLeftover)) {
+            $this->recordFinding('stripped_unsafe_css', $finalLeftover);
+            $finalLeftover = '';
+        }
+        if ($finalDialect !== '' && $finalLeftover !== '' && !$this->isCssPairRoundTripStable($finalDialect, $finalLeftover)) {
+            $this->recordFinding('stripped_unsafe_css', $finalLeftover);
+            $finalLeftover = '';
+        }
+
+        return [$finalDialect, $finalLeftover];
+    }
+
+    /**
+     * Re-tokenise and re-sanitise an emitted `(dialectCss, leftoverCss)` pair in an isolated pass.
+     * Returns true ONLY when output has no `/*` or `*\/` outside strings, no bad tokens, passes
+     * prefix/scoping validation with zero non-informational findings, and re-emits identically.
+     */
+    private function isCssPairRoundTripStable(string $dialectCss, string $leftoverCss): bool
+    {
+        if (
+            CssTokenizer::containsCommentDelimiterOutsideStrings($dialectCss)
+            || CssTokenizer::containsCommentDelimiterOutsideStrings($leftoverCss)
+        ) {
+            return false;
+        }
+
+        $savedFindings = $this->findings;
+        $savedPrefixOffenders = $this->prefixOffenders;
+        $savedRuleCount = $this->runRuleCount;
+        $savedCustomPropFailed = $this->runCustomPropFailed;
+        $savedCustomPropExternal = $this->runCustomPropExternal;
+
+        $this->findings = [];
+        $this->prefixOffenders = [];
+        $this->runRuleCount = 0;
+        $this->runCustomPropFailed = [];
+        $this->runCustomPropExternal = [];
+
+        try {
+            $this->indexCustomPropertiesInPayload($dialectCss, $leftoverCss);
+            [$rtDialectRules, $rtMovedImports, $rtMovedOther] = $this->sanitizeCssInput($dialectCss, true);
+            [, $rtLeftoverImports, $rtLeftoverOther] = $this->sanitizeCssInput($leftoverCss, false);
+
+            if ($this->prefixOffenders !== [] || $rtMovedImports !== [] || $rtMovedOther !== []) {
+                return false;
+            }
+
+            $rtDialect = $this->finalizeCssOutput(implode("\n", $rtDialectRules));
+            $rtLeftover = $this->finalizeCssOutput(implode("\n", array_merge($rtLeftoverImports, $rtLeftoverOther)));
+
+            foreach (array_keys($this->findings) as $findingType) {
+                if ($findingType !== 'declared_font_face' && $findingType !== 'css_attr_selector_external_url') {
+                    return false;
+                }
+            }
+
+            return $rtDialect === $dialectCss && $rtLeftover === $leftoverCss;
+        } catch (InvalidArgumentException) {
+            return false;
+        } finally {
+            $this->findings = $savedFindings;
+            $this->prefixOffenders = $savedPrefixOffenders;
+            $this->runRuleCount = $savedRuleCount;
+            $this->runCustomPropFailed = $savedCustomPropFailed;
+            $this->runCustomPropExternal = $savedCustomPropExternal;
+        }
+    }
+
+    /**
      * Validate that every class in a CSS selector list starts with `$prefix`, resolve CSS nesting
      * (`&`, implicit descendant nesting, and leading-combinator relative selectors) into flat
      * absolute selectors, and apply ONE recursive scoping predicate to every flat complex selector
      * and selector-list branch. Fails closed on any construct the resolver cannot fully parse.
      *
-     * @param list<array{type: string, raw: string, value: string}>      $tokens
-     * @param list<array{type: string, raw: string, value: string}>|null $parentSelectorTokens
-     * @return list<array{type: string, raw: string, value: string}>|null Flat resolved selector list for nested children, or null if invalid.
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}>      $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}>|null $parentSelectorTokens
+     * @return list<array{type: string, raw: string, value: string, commentBefore?: bool}>|null Flat resolved selector list for nested children, or null if invalid.
      */
     private function validateSelectorListPrefix(array $tokens, string $prefix, ?array $parentSelectorTokens): ?array
     {
@@ -2602,11 +2990,11 @@ final class DialectSanitizer
      * Resolve a top-level or nested selector list into flat absolute complex selectors
      * (no `&`, no implicit relative nesting). Returns null on any malformed or unbounded input.
      *
-     * @param list<list<array{type: string, raw: string, value: string}>> $rawBranches
-     * @param list<array{type: string, raw: string, value: string}>|null  $parentSelectorTokens
+     * @param list<list<array{type: string, raw: string, value: string, commentBefore?: bool}>> $rawBranches
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}>|null  $parentSelectorTokens
      * @return array{
-     *     branches: list<list<array{type: string, raw: string, value: string}>>,
-     *     combinedTokens: list<array{type: string, raw: string, value: string}>
+     *     branches: list<list<array{type: string, raw: string, value: string, commentBefore?: bool}>>,
+     *     combinedTokens: list<array{type: string, raw: string, value: string, commentBefore?: bool}>
      * }|null
      */
     private function resolveNestedSelectorList(array $rawBranches, ?array $parentSelectorTokens): ?array
@@ -2673,8 +3061,8 @@ final class DialectSanitizer
     /**
      * Wrap a flat parent selector list in `:is(...)` unless it is already a single `:is(...)` wrapper.
      *
-     * @param list<array{type: string, raw: string, value: string}> $parentTokens
-     * @return list<array{type: string, raw: string, value: string}>
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $parentTokens
+     * @return list<array{type: string, raw: string, value: string, commentBefore?: bool}>
      */
     private function wrapParentSelectorAsIs(array $parentTokens): array
     {
@@ -2705,9 +3093,9 @@ final class DialectSanitizer
     /**
      * Replace every CSS nesting `&` delimiter token outside `[...]` with `$replacement`.
      *
-     * @param list<array{type: string, raw: string, value: string}> $tokens
-     * @param list<array{type: string, raw: string, value: string}> $replacement
-     * @return list<array{type: string, raw: string, value: string}>|null
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $replacement
+     * @return list<array{type: string, raw: string, value: string, commentBefore?: bool}>|null
      */
     private function substituteNestingAmp(array $tokens, array $replacement): ?array
     {
@@ -2741,8 +3129,8 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
-     * @return list<array{type: string, raw: string, value: string}>
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
+     * @return list<array{type: string, raw: string, value: string, commentBefore?: bool}>
      */
     private function trimWsTokens(array $tokens): array
     {
@@ -2758,7 +3146,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function hasUnbalancedDelimiters(array $tokens): bool
     {
@@ -2786,7 +3174,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function collectUnprefixedClassesInTokens(array $tokens, string $prefix): bool
     {
@@ -2818,8 +3206,8 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
-     * @return list<list<array{type: string, raw: string, value: string}>>
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
+     * @return list<list<array{type: string, raw: string, value: string, commentBefore?: bool}>>
      */
     private function splitTopLevelComma(array $tokens): array
     {
@@ -2842,7 +3230,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function selectorContainsNestingAmp(array $tokens): bool
     {
@@ -2865,7 +3253,7 @@ final class DialectSanitizer
      * to every branch of `:is()` / `:where()`. Fails closed on any unrecognized syntax,
      * unexpanded `&`, empty branch, unbalanced delimiters, or depth overflow.
      *
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function isFlatComplexSelectorScoped(array $tokens, string $prefix, int $recursionDepth): bool
     {
@@ -2920,8 +3308,8 @@ final class DialectSanitizer
      * Returns null (fail closed) on empty input, stray commas, consecutive/trailing combinators,
      * disallowed leading combinators, forbidden tokens, or invalid compound syntax.
      *
-     * @param list<array{type: string, raw: string, value: string}> $tokens
-     * @return list<array{combinator: ?string, tokens: list<array{type: string, raw: string, value: string}>}>|null
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
+     * @return list<array{combinator: ?string, tokens: list<array{type: string, raw: string, value: string, commentBefore?: bool}>}>|null
      */
     private function parseComplexSelectorSegments(array $tokens, bool $allowLeadingCombinator, int $recursionDepth): ?array
     {
@@ -2929,7 +3317,7 @@ final class DialectSanitizer
             return null;
         }
 
-        /** @var list<array{combinator: ?string, tokens: list<array{type: string, raw: string, value: string}>}> $segments */
+        /** @var list<array{combinator: ?string, tokens: list<array{type: string, raw: string, value: string, commentBefore?: bool}>}> $segments */
         $segments = [];
         $curTokens = [];
         $curComb = null;
@@ -3012,7 +3400,7 @@ final class DialectSanitizer
     /**
      * Validate compound selector token grammar (fail closed on unknown/forgiving-list garbage).
      *
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function isValidCompoundTokens(array $tokens, int $recursionDepth): bool
     {
@@ -3029,15 +3417,17 @@ final class DialectSanitizer
         // Optional leading type / universal selector (with optional CSS namespace prefix `ns|tag` / `*|*` / `|tag`).
         $t0 = $tokens[0];
         if (
-            $t0['type'] === CssTokenizer::T_IDENT
+            CssTokenizer::isValidCssIdentToken($t0)
             || ($t0['type'] === CssTokenizer::T_DELIM && $t0['raw'] === '*')
         ) {
             $i = 1;
             if ($i < $count && $tokens[$i]['type'] === CssTokenizer::T_DELIM && $tokens[$i]['raw'] === '|') {
                 if (
-                    $i + 1 >= $count
+                    !empty($tokens[$i]['commentBefore'])
+                    || $i + 1 >= $count
+                    || !empty($tokens[$i + 1]['commentBefore'])
                     || (
-                        $tokens[$i + 1]['type'] !== CssTokenizer::T_IDENT
+                        !CssTokenizer::isValidCssIdentToken($tokens[$i + 1])
                         && !($tokens[$i + 1]['type'] === CssTokenizer::T_DELIM && $tokens[$i + 1]['raw'] === '*')
                     )
                 ) {
@@ -3048,8 +3438,9 @@ final class DialectSanitizer
         } elseif ($t0['type'] === CssTokenizer::T_DELIM && $t0['raw'] === '|') {
             if (
                 $count < 2
+                || !empty($tokens[1]['commentBefore'])
                 || (
-                    $tokens[1]['type'] !== CssTokenizer::T_IDENT
+                    !CssTokenizer::isValidCssIdentToken($tokens[1])
                     && !($tokens[1]['type'] === CssTokenizer::T_DELIM && $tokens[1]['raw'] === '*')
                 )
             ) {
@@ -3063,7 +3454,10 @@ final class DialectSanitizer
             $type = $tok['type'];
 
             if ($type === CssTokenizer::T_DELIM && ($tok['raw'] === '.' || $tok['raw'] === '#')) {
-                if ($i + 1 >= $count || $tokens[$i + 1]['type'] !== CssTokenizer::T_IDENT) {
+                if ($i + 1 >= $count || !CssTokenizer::isValidCssIdentToken($tokens[$i + 1])) {
+                    return false;
+                }
+                if ($tok['raw'] === '#' && !empty($tokens[$i + 1]['commentBefore'])) {
                     return false;
                 }
                 $i += 2;
@@ -3071,21 +3465,23 @@ final class DialectSanitizer
             }
 
             if ($type === CssTokenizer::T_LBRACKET) {
-                $depth = 1;
                 $i++;
-                while ($i < $count && $depth > 0) {
+                $attrInner = [];
+                $closed = false;
+                while ($i < $count) {
                     $at = $tokens[$i]['type'];
-                    if ($at === CssTokenizer::T_BAD_STRING || $at === CssTokenizer::T_BAD_URL) {
+                    if ($at === CssTokenizer::T_RBRACKET) {
+                        $closed = true;
+                        $i++;
+                        break;
+                    }
+                    if ($at === CssTokenizer::T_LBRACKET || $at === CssTokenizer::T_BAD_STRING || $at === CssTokenizer::T_BAD_URL) {
                         return false;
                     }
-                    if ($at === CssTokenizer::T_LBRACKET) {
-                        $depth++;
-                    } elseif ($at === CssTokenizer::T_RBRACKET) {
-                        $depth--;
-                    }
+                    $attrInner[] = $tokens[$i];
                     $i++;
                 }
-                if ($depth !== 0) {
+                if (!$closed || !$this->isValidAttributeSelectorTokens($attrInner)) {
                     return false;
                 }
                 continue;
@@ -3093,12 +3489,15 @@ final class DialectSanitizer
 
             if ($type === CssTokenizer::T_COLON) {
                 $isDoubleColon = ($i + 1 < $count && $tokens[$i + 1]['type'] === CssTokenizer::T_COLON);
+                if ($isDoubleColon && !empty($tokens[$i + 1]['commentBefore'])) {
+                    return false;
+                }
                 $nextIdx = $isDoubleColon ? $i + 2 : $i + 1;
                 if ($nextIdx >= $count) {
                     return false;
                 }
                 $nextTok = $tokens[$nextIdx];
-                if ($nextTok['type'] === CssTokenizer::T_IDENT) {
+                if (CssTokenizer::isValidCssIdentToken($nextTok)) {
                     $i = $nextIdx + 1;
                     continue;
                 }
@@ -3108,9 +3507,22 @@ final class DialectSanitizer
                         return false;
                     }
                     foreach ($inner as $innerTok) {
-                        if ($innerTok['type'] === CssTokenizer::T_BAD_STRING || $innerTok['type'] === CssTokenizer::T_BAD_URL) {
+                        $it = $innerTok['type'];
+                        if (
+                            $it === CssTokenizer::T_BAD_STRING
+                            || $it === CssTokenizer::T_BAD_URL
+                            || $it === CssTokenizer::T_AT
+                            || $it === CssTokenizer::T_LBRACE
+                            || $it === CssTokenizer::T_RBRACE
+                            || $it === CssTokenizer::T_SEMI
+                            || $it === CssTokenizer::T_CDO
+                            || $it === CssTokenizer::T_CDC
+                        ) {
                             return false;
                         }
+                    }
+                    if (CssTokenizer::containsCommentDelimiterOutsideStrings(CssTokenizer::serializeTokens($inner))) {
+                        return false;
                     }
                     if (!$isDoubleColon) {
                         $fn = strtolower($nextTok['value']);
@@ -3129,6 +3541,23 @@ final class DialectSanitizer
                                     return false;
                                 }
                             }
+                        } elseif ($fn === 'nth-child' || $fn === 'nth-last-child') {
+                            if (!$this->isValidNthSelectorArgs($inner, true, $recursionDepth)) {
+                                return false;
+                            }
+                        } elseif ($fn === 'nth-of-type' || $fn === 'nth-last-of-type') {
+                            if (!$this->isValidNthSelectorArgs($inner, false, $recursionDepth)) {
+                                return false;
+                            }
+                        } elseif ($fn === 'lang') {
+                            if (!$this->isValidLangArgs($inner)) {
+                                return false;
+                            }
+                        } elseif ($fn === 'dir') {
+                            $dirTrimmed = $this->trimWsTokens($inner);
+                            if (count($dirTrimmed) !== 1 || !CssTokenizer::isValidCssIdentToken($dirTrimmed[0])) {
+                                return false;
+                            }
                         }
                     }
                     $i = $nextIdx + count($inner) + 2;
@@ -3144,7 +3573,230 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * Validate CSS Selectors Level 4 `<attribute-selector>` inner tokens:
+     * `[ <wq-name> ]` or `[ <wq-name> <attr-matcher> [ <string> | <ident> ] <attr-modifier>? ]`,
+     * where `<wq-name> = [ <ident> | '*' ]? '|' <ident> | <ident>`, `<attr-matcher> = [~|^$*]?=`,
+     * and `<attr-modifier> = i | s` (ASCII case-insensitive).
+     *
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
+     */
+    private function isValidAttributeSelectorTokens(array $tokens): bool
+    {
+        $n = count($tokens);
+        $i = 0;
+
+        while ($i < $n && $tokens[$i]['type'] === CssTokenizer::T_WS) {
+            $i++;
+        }
+        if ($i >= $n) {
+            return false;
+        }
+
+        // Parse <wq-name> with optional <ns-prefix>.
+        $t = $tokens[$i];
+        if ($t['type'] === CssTokenizer::T_DELIM && $t['raw'] === '|') {
+            $i++;
+            if ($i >= $n || !empty($tokens[$i]['commentBefore']) || !CssTokenizer::isValidCssIdentToken($tokens[$i])) {
+                return false;
+            }
+            $i++;
+        } elseif ($t['type'] === CssTokenizer::T_DELIM && $t['raw'] === '*') {
+            if (
+                $i + 2 >= $n
+                || !empty($tokens[$i + 1]['commentBefore'])
+                || $tokens[$i + 1]['type'] !== CssTokenizer::T_DELIM
+                || $tokens[$i + 1]['raw'] !== '|'
+                || !empty($tokens[$i + 2]['commentBefore'])
+                || !CssTokenizer::isValidCssIdentToken($tokens[$i + 2])
+            ) {
+                return false;
+            }
+            $i += 3;
+        } elseif (CssTokenizer::isValidCssIdentToken($t)) {
+            $i++;
+            // Distinguish `ns|attr` namespace prefix from `attr|="val"` operator.
+            if (
+                $i + 1 < $n
+                && empty($tokens[$i]['commentBefore'])
+                && $tokens[$i]['type'] === CssTokenizer::T_DELIM
+                && $tokens[$i]['raw'] === '|'
+                && empty($tokens[$i + 1]['commentBefore'])
+                && CssTokenizer::isValidCssIdentToken($tokens[$i + 1])
+            ) {
+                $i += 2;
+            }
+        } else {
+            return false;
+        }
+
+        while ($i < $n && $tokens[$i]['type'] === CssTokenizer::T_WS) {
+            $i++;
+        }
+        if ($i >= $n) {
+            return true;
+        }
+
+        // Parse <attr-matcher>: `=`, `~=`, `|=`, `^=`, `$=`, `*=`.
+        $op = $tokens[$i];
+        if ($op['type'] === CssTokenizer::T_DELIM && $op['raw'] === '=') {
+            $i++;
+        } elseif (
+            $op['type'] === CssTokenizer::T_DELIM
+            && in_array($op['raw'], ['~', '|', '^', '$', '*'], true)
+            && $i + 1 < $n
+            && empty($tokens[$i + 1]['commentBefore'])
+            && $tokens[$i + 1]['type'] === CssTokenizer::T_DELIM
+            && $tokens[$i + 1]['raw'] === '='
+        ) {
+            $i += 2;
+        } else {
+            return false;
+        }
+
+        while ($i < $n && $tokens[$i]['type'] === CssTokenizer::T_WS) {
+            $i++;
+        }
+        if ($i >= $n) {
+            return false;
+        }
+
+        // Parse attribute value: <string-token> | <ident-token>.
+        $val = $tokens[$i];
+        if ($val['type'] === CssTokenizer::T_STRING) {
+            $i++;
+        } elseif (CssTokenizer::isValidCssIdentToken($val)) {
+            $i++;
+        } else {
+            return false;
+        }
+
+        while ($i < $n && $tokens[$i]['type'] === CssTokenizer::T_WS) {
+            $i++;
+        }
+        if ($i >= $n) {
+            return true;
+        }
+
+        // Optional case-sensitivity flag: `i` or `s` (ASCII case-insensitive).
+        $mod = $tokens[$i];
+        if (
+            !CssTokenizer::isValidCssIdentToken($mod)
+            || !in_array(strtolower($mod['value']), ['i', 's'], true)
+        ) {
+            return false;
+        }
+        $i++;
+
+        while ($i < $n && $tokens[$i]['type'] === CssTokenizer::T_WS) {
+            $i++;
+        }
+        return $i === $n;
+    }
+
+    /**
+     * Validate `:nth-child()` / `:nth-last-child()` / `:nth-of-type()` / `:nth-last-of-type()` arguments.
+     *
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $inner
+     */
+    private function isValidNthSelectorArgs(array $inner, bool $allowOf, int $recursionDepth): bool
+    {
+        $ofIdx = null;
+        $paren = 0;
+        $bracket = 0;
+        foreach ($inner as $idx => $tok) {
+            $type = $tok['type'];
+            if (
+                $paren === 0
+                && $bracket === 0
+                && $type === CssTokenizer::T_IDENT
+                && strtolower($tok['value']) === 'of'
+            ) {
+                $ofIdx = $idx;
+                break;
+            }
+            $this->trackDelimiters($type, $paren, $bracket);
+        }
+
+        if ($ofIdx !== null) {
+            if (!$allowOf) {
+                return false;
+            }
+            $anbTokens = array_slice($inner, 0, $ofIdx);
+            $ofTokens = array_slice($inner, $ofIdx + 1);
+            $branches = $this->splitTopLevelComma($ofTokens);
+            if ($branches === []) {
+                return false;
+            }
+            foreach ($branches as $branch) {
+                $bTrimmed = $this->trimWsTokens($branch);
+                if ($bTrimmed === []) {
+                    return false;
+                }
+                if ($this->parseComplexSelectorSegments($bTrimmed, false, $recursionDepth + 1) === null) {
+                    return false;
+                }
+            }
+        } else {
+            $anbTokens = $inner;
+        }
+
+        foreach ($anbTokens as $tok) {
+            $type = $tok['type'];
+            if (
+                $type !== CssTokenizer::T_WS
+                && $type !== CssTokenizer::T_IDENT
+                && !($type === CssTokenizer::T_DELIM && ($tok['raw'] === '+' || $tok['raw'] === '-'))
+            ) {
+                return false;
+            }
+        }
+
+        $anbText = strtolower(trim(CssTokenizer::serializeTokens($anbTokens)));
+        return $anbText !== '' && preg_match('/^(?:odd|even|[+-]?\d+|[+-]?\d*n(?:\s*[+-]\s*\d+)?)$/', $anbText) === 1;
+    }
+
+    /**
+     * Validate `:lang(...)` arguments (comma-separated `<ident> | <string>` or wildcard `*-...`).
+     *
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $inner
+     */
+    private function isValidLangArgs(array $inner): bool
+    {
+        $branches = $this->splitTopLevelComma($inner);
+        if ($branches === []) {
+            return false;
+        }
+        foreach ($branches as $branch) {
+            $trimmed = $this->trimWsTokens($branch);
+            $cnt = count($trimmed);
+            if ($cnt === 1) {
+                $t0 = $trimmed[0];
+                if (
+                    $t0['type'] === CssTokenizer::T_STRING
+                    || CssTokenizer::isValidCssIdentToken($t0)
+                    || ($t0['type'] === CssTokenizer::T_DELIM && $t0['raw'] === '*')
+                ) {
+                    continue;
+                }
+                return false;
+            }
+            if (
+                $cnt === 2
+                && $trimmed[0]['type'] === CssTokenizer::T_DELIM
+                && $trimmed[0]['raw'] === '*'
+                && empty($trimmed[1]['commentBefore'])
+                && $trimmed[1]['type'] === CssTokenizer::T_IDENT
+                && str_starts_with($trimmed[1]['raw'], '-')
+            ) {
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function isFlatCompoundSelectorScoped(array $tokens, string $prefix, int $recursionDepth): bool
     {
@@ -3205,8 +3857,8 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
-     * @return list<array{type: string, raw: string, value: string}>|null
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
+     * @return list<array{type: string, raw: string, value: string, commentBefore?: bool}>|null
      */
     private function extractFunctionInnerTokens(array $tokens, int $funcIdx): ?array
     {
@@ -3229,7 +3881,7 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function compoundTargetsDocumentRoot(array $tokens, string $prefix, int $recursionDepth): bool
     {
@@ -3295,27 +3947,29 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function extractKeyframeNameFromTokens(array $tokens): string
     {
-        foreach ($tokens as $tok) {
-            if ($tok['type'] === CssTokenizer::T_WS) {
-                continue;
-            }
-            if ($tok['type'] === CssTokenizer::T_IDENT || $tok['type'] === CssTokenizer::T_STRING) {
-                return $tok['value'];
-            }
-            break;
+        $trimmed = $this->trimWsTokens($tokens);
+        if (count($trimmed) !== 1) {
+            return '';
+        }
+        $tok = $trimmed[0];
+        if ($tok['type'] === CssTokenizer::T_STRING || CssTokenizer::isValidCssIdentToken($tok)) {
+            return $tok['value'];
         }
         return '';
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function joinTokenField(array $tokens, string $field): string
     {
+        if ($field === 'raw') {
+            return CssTokenizer::serializeTokens($tokens);
+        }
         $out = '';
         foreach ($tokens as $tok) {
             $out .= $tok[$field];
@@ -3324,10 +3978,13 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
      */
     private function joinTokenSliceField(array $tokens, int $start, int $endExclusive, string $field): string
     {
+        if ($field === 'raw') {
+            return CssTokenizer::serializeTokens($tokens, $start, $endExclusive);
+        }
         $out = '';
         for ($i = $start; $i < $endExclusive; $i++) {
             $out .= $tokens[$i][$field];
@@ -3366,8 +4023,8 @@ final class DialectSanitizer
     }
 
     /**
-     * @param list<array{type: string, raw: string, value: string}> $tokens
-     * @return array{type: string, raw: string, value: string}|null
+     * @param list<array{type: string, raw: string, value: string, commentBefore?: bool}> $tokens
+     * @return array{type: string, raw: string, value: string, commentBefore?: bool}|null
      */
     private function nextNonWsToken(array $tokens, int $startIdx): ?array
     {

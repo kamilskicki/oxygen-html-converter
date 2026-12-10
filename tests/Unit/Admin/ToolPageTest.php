@@ -98,6 +98,8 @@ final class ToolPageTest extends TestCase
         $this->assertArrayHasKey('unusedUndoRemoval', $localized['l10n']['strings']);
         $this->assertIsArray($localized['l10n']['strings']['findingLabels'] ?? null);
         $this->assertArrayHasKey('removed_script', $localized['l10n']['strings']['findingLabels']);
+        $this->assertArrayHasKey('removed_image_src', $localized['l10n']['strings']['findingLabels']);
+        $this->assertArrayHasKey('neutralized_url', $localized['l10n']['strings']['findingLabels']);
         $this->assertArrayHasKey('escaped_css_style_close', $localized['l10n']['strings']['findingLabels']);
         $this->assertArrayHasKey('stripped_disallowed_import', $localized['l10n']['strings']['findingLabels']);
         $this->assertArrayHasKey('declared_font_face', $localized['l10n']['strings']['findingLabels']);
@@ -129,6 +131,7 @@ final class ToolPageTest extends TestCase
         $this->assertStringContainsString('id="ohc-maintenance-details"', $html);
         $this->assertStringNotContainsString('<details class="ohc-maintenance" id="ohc-maintenance-details" open', $html);
         $this->assertStringContainsString('Find unused imported classes', $html);
+        $this->assertStringContainsString('5,000 most recently tracked classes and variables', $html);
     }
 
     public function testRenderPageAndConfigWarnWhenUserLacksUnfilteredHtmlCapability(): void

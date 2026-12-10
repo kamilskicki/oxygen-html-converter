@@ -184,12 +184,67 @@ function simplifyTransformValue(val) {
 
 function cleanTwEmptyHack(val) {
   if (!val) return '';
-  if (val.indexOf('--tw-empty') !== -1) {
-    const cleaned = val.replace(/var\(\s*--tw-empty\s*,\s*(?:\/\*[\s\S]*?\*\/\s*)*\)/gi, '');
-    if (cleaned.trim() === '') return '';
-    return cleaned;
+  if (val.indexOf('--tw-empty') === -1) return val;
+
+  const len = val.length;
+  let out = '';
+  let i = 0;
+
+  while (i < len) {
+    const ch = val.charCodeAt(i);
+    // Match 'var(' case-insensitively (ASCII only, so indices stay exact).
+    if (
+      (ch === 118 || ch === 86) && // v / V
+      i + 3 < len &&
+      (val.charCodeAt(i + 1) === 97 || val.charCodeAt(i + 1) === 65) && // a / A
+      (val.charCodeAt(i + 2) === 114 || val.charCodeAt(i + 2) === 82) && // r / R
+      val.charCodeAt(i + 3) === 40 // (
+    ) {
+      let p = i + 4;
+      while (p < len && /\s/.test(val[p])) p++;
+      if (val.startsWith('--tw-empty', p)) {
+        p += 10;
+        while (p < len && /\s/.test(val[p])) p++;
+        if (p < len && val.charCodeAt(p) === 44) { // ','
+          p++;
+          let unclosedComment = false;
+          while (p < len) {
+            while (p < len && /\s/.test(val[p])) p++;
+            if (p + 1 < len && val.charCodeAt(p) === 47 && val.charCodeAt(p + 1) === 42) { // '/*'
+              const closeIdx = val.indexOf('*/', p + 2);
+              if (closeIdx === -1) {
+                unclosedComment = true;
+                p = len;
+                break;
+              }
+              p = closeIdx + 2;
+              continue;
+            }
+            break;
+          }
+          if (!unclosedComment && p < len && val.charCodeAt(p) === 41) { // ')'
+            i = p + 1;
+            continue;
+          }
+        }
+      }
+      out += val.slice(i, p);
+      i = p;
+      continue;
+    }
+
+    const start = i;
+    i++;
+    while (i < len) {
+      const c = val.charCodeAt(i);
+      if (c === 118 || c === 86) break;
+      i++;
+    }
+    out += val.slice(start, i);
   }
-  return val;
+
+  if (out.trim() === '') return '';
+  return out;
 }
 
 function unwrapNestedCalc(val) {
@@ -261,8 +316,8 @@ function zeroForCssUnit(unit) {
 
 function simplifyCalcExprBody(rawBody) {
   let s = rawBody.replace(/\s+/g, ' ').trim();
-  const NUM = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))';
-  const DIM = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))(px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)';
+  const NUM = '([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))';
+  const DIM = '([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))(px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)';
 
   for (let pass = 0; pass < 8; pass++) {
     const prev = s;
@@ -281,7 +336,7 @@ function simplifyCalcExprBody(rawBody) {
     });
 
     // 2. Single-token parens: (2rem) -> 2rem, (1) -> 1
-    s = s.replace(/\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[a-z%]+)?)\s*\)/gi, '$1');
+    s = s.replace(/\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[a-z%]+)?)\s*\)/gi, '$1');
 
     // 3. Dimension * 0 or 0 * Dimension (only when isolated from other * or /)
     s = s.replace(new RegExp('(^|[\\s(+-])' + DIM + '\\s*\\*\\s*0(?:\\.0+)?(?=$|[\\s)+-])', 'gi'), (_, pre, _n, unit) => {
@@ -355,7 +410,7 @@ function simplifyCalcInValue(val) {
       const end = skipBalanced(flat, i + 4, '(', ')');
       const inner = flat.slice(i + 5, end - 1);
       const simp = simplifyCalcExprBody(inner);
-      if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)?$/i.test(simp)) {
+      if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)?$/i.test(simp)) {
         out += simp;
       } else {
         out += 'calc(' + simp + ')';
@@ -921,8 +976,8 @@ function isSafeToElideInheritedProp(prop, val, parentVal, canonicalize) {
   if (RELATIVE_INH_VALUE_RE.test(val) || RELATIVE_INH_VALUE_RE.test(parentVal)) return false;
 
   if (prop === 'line-height') {
-    const uNum = /^\d*\.?\d+$/;
-    const pxNum = /^\d*\.?\d+px$/i;
+    const uNum = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+    const pxNum = /^(?:\d+(?:\.\d+)?|\.\d+)px$/i;
     if (val === 'normal' && parentVal === 'normal') return true;
     if (uNum.test(val) && uNum.test(parentVal)) {
       return Math.abs(parseFloat(val) - parseFloat(parentVal)) < 0.0001;

@@ -36,10 +36,9 @@ function parseDeclBlock(cssText) {
       continue;
     }
     let important = false;
-    const impMatch = /\s*!important\s*$/i.exec(rawVal);
-    if (impMatch) {
+    if (/!important$/i.test(rawVal)) {
       important = true;
-      rawVal = rawVal.slice(0, impMatch.index).trim();
+      rawVal = rawVal.slice(0, -10).trim();
     }
     if (rawVal || (prop.startsWith('--') && rawSlice.length > 0)) {
       decls.push({ prop, value: rawVal || ' ', important });
@@ -87,7 +86,7 @@ function tryExpandVarBorderShorthand(prop, value, important) {
     const t = tokens[i];
     if (BORDER_STYLES.has(t.toLowerCase()) && style === null) {
       style = t;
-    } else if (/^(?:0|\d*\.?\d+(?:px|em|rem|%|pt|vw|vh)|thin|medium|thick)$/i.test(t) && width === null) {
+    } else if (/^(?:0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|pt|vw|vh)|thin|medium|thick)$/i.test(t) && width === null) {
       width = t;
     } else if (color === null) {
       color = t;
@@ -298,21 +297,181 @@ function resolveNestedSelector(parentSel, childSel) {
   return combined.join(', ');
 }
 
+function parseImportLayerPrefix(rest) {
+  if (!rest || rest.length < 5 || rest.slice(0, 5).toLowerCase() !== 'layer') {
+    return { layerName: null, rest: rest || '' };
+  }
+  if (rest.length === 5) {
+    return { layerName: '', rest: '' };
+  }
+  const afterKw = rest[5];
+  // CSS functional token `layer(<name>)` has no whitespace between `layer` and `(`.
+  if (afterKw === '(') {
+    const closeIdx = rest.indexOf(')', 6);
+    if (closeIdx === -1) {
+      return { layerName: null, rest };
+    }
+    const inner = rest.slice(6, closeIdx);
+    if (inner.indexOf('(') !== -1) {
+      return { layerName: null, rest };
+    }
+    return {
+      layerName: inner.trim(),
+      rest: rest.slice(closeIdx + 1).trim()
+    };
+  }
+  // Bare keyword `layer` must be followed by CSS whitespace (e.g. `layer print`, `layer (min-width: 600px)`).
+  // Identifiers like `layerx` or `layer-foo` are not the `layer` keyword.
+  if (afterKw === ' ' || afterKw === '\t' || afterKw === '\n' || afterKw === '\r' || afterKw === '\f') {
+    return {
+      layerName: '',
+      rest: rest.slice(6).trim()
+    };
+  }
+  return { layerName: null, rest };
+}
+
 function extractImportsFromCssText(cssText) {
   const imports = [];
-  const stripped = cssText.replace(/@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^)\s;]+))(?:\s*\))?([^;]*);/gi, (m, u1, u2, u3, tail) => {
-    const url = u1 || u2 || u3 || '';
-    let rest = (tail || '').trim();
-    let layerName = null;
-    const layerMatch = /^layer(?:\(\s*([^)]*)\s*\))?\b/i.exec(rest);
-    if (layerMatch) {
-      layerName = layerMatch[1] !== undefined ? layerMatch[1].trim() : '';
-      rest = rest.slice(layerMatch[0].length).trim();
+  if (!cssText || (cssText.indexOf('@') === -1)) {
+    return { imports, stripped: cssText || '' };
+  }
+
+  const len = cssText.length;
+  let out = '';
+  let i = 0;
+  let noMoreSemi = false;
+
+  while (i < len) {
+    const ch = cssText[i];
+
+    // Preserve CSS comments verbatim
+    if (ch === '/' && i + 1 < len && cssText[i + 1] === '*') {
+      const end = cssText.indexOf('*/', i + 2);
+      const next = end === -1 ? len : end + 2;
+      out += cssText.slice(i, next);
+      i = next;
+      continue;
     }
-    if (url) imports.push({ url: url.trim(), layerName, media: rest });
-    return '';
-  });
-  return { imports, stripped };
+
+    // Preserve string literals verbatim
+    if (ch === '"' || ch === "'") {
+      const next = skipString(cssText, i);
+      out += cssText.slice(i, next);
+      i = next;
+      continue;
+    }
+
+    // Match @import followed by whitespace (ASCII case-insensitive)
+    if (
+      !noMoreSemi &&
+      ch === '@' &&
+      i + 7 < len &&
+      cssText.slice(i, i + 7).toLowerCase() === '@import' &&
+      /\s/.test(cssText[i + 7])
+    ) {
+      let p = i + 7;
+      while (p < len && /\s/.test(cssText[p])) p++;
+
+      let hasUrlFn = false;
+      if (p + 4 <= len && cssText.slice(p, p + 4).toLowerCase() === 'url(') {
+        hasUrlFn = true;
+        p += 4;
+        while (p < len && /\s/.test(cssText[p])) p++;
+      }
+
+      let url = '';
+      let validUrl = false;
+      if (p < len && (cssText[p] === '"' || cssText[p] === "'")) {
+        const endStr = skipString(cssText, p);
+        if (endStr > p + 1 && cssText[endStr - 1] === cssText[p]) {
+          url = cssText.slice(p + 1, endStr - 1);
+          validUrl = url.length > 0;
+          p = endStr;
+        }
+      } else {
+        const uStart = p;
+        while (p < len && !/[\s);]/.test(cssText[p])) p++;
+        if (p > uStart) {
+          url = cssText.slice(uStart, p);
+          validUrl = true;
+        }
+      }
+
+      if (validUrl && hasUrlFn) {
+        while (p < len && /\s/.test(cssText[p])) p++;
+        if (p < len && cssText[p] === ')') {
+          p++;
+        } else {
+          validUrl = false;
+        }
+      }
+
+      if (validUrl) {
+        const tailStart = p;
+        let semiIdx = -1;
+        let parenDepth = 0;
+        while (p < len) {
+          const c = cssText[p];
+          if (c === '"' || c === "'") {
+            p = skipString(cssText, p);
+            continue;
+          }
+          if (c === '/' && p + 1 < len && cssText[p + 1] === '*') {
+            const cEnd = cssText.indexOf('*/', p + 2);
+            p = cEnd === -1 ? len : cEnd + 2;
+            continue;
+          }
+          if (c === '(') {
+            parenDepth++;
+            p++;
+            continue;
+          }
+          if (c === ')' && parenDepth > 0) {
+            parenDepth--;
+            p++;
+            continue;
+          }
+          if (c === ';' && parenDepth === 0) {
+            semiIdx = p;
+            break;
+          }
+          if ((c === '{' || c === '}') && parenDepth === 0) {
+            break;
+          }
+          p++;
+        }
+
+        if (semiIdx !== -1) {
+          const parsedLayer = parseImportLayerPrefix(cssText.slice(tailStart, semiIdx).trim());
+          const layerName = parsedLayer.layerName;
+          const rest = parsedLayer.rest;
+          if (url) imports.push({ url: url.trim(), layerName, media: rest });
+          i = semiIdx + 1;
+          continue;
+        }
+        if (p >= len) {
+          noMoreSemi = true;
+        }
+      }
+      // Malformed @import: emit up to p (or at least '@') and keep scanning linearly
+      const advance = Math.max(i + 1, p);
+      out += cssText.slice(i, advance);
+      i = advance;
+      continue;
+    }
+
+    const start = i;
+    i++;
+    while (i < len) {
+      const c = cssText[i];
+      if (c === '@' || c === '"' || c === "'" || c === '/') break;
+      i++;
+    }
+    out += cssText.slice(start, i);
+  }
+
+  return { imports, stripped: out };
 }
 
 function recordFailedResource(reportData, kind, url, reason) {

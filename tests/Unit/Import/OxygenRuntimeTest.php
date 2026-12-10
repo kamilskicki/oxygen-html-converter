@@ -251,6 +251,10 @@ final class OxygenRuntimeTest extends TestCase
      * Exercises the REAL `$wpdb` query path of OxygenRuntime::findReferencedDesignTokensInOtherTrees()
      * with a fake `$wpdb` that records SQL and evaluates row filtering per post_type/post_status,
      * and asserts the in-memory fallback agrees identically.
+     *
+     * Limitation: because the fake `$wpdb` interprets the SQL string with regexes rather than a real
+     * MySQL/MariaDB parser, this unit test cannot catch SQL syntax errors, ambiguous column references,
+     * wrong table/column names, or MySQL-specific placeholder/type-coercion issues.
      */
     public function testFindReferencedDesignTokensInOtherTreesWpdbAndFallbackAgreeOnPostTypesAndStatuses(): void
     {

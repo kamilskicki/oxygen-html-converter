@@ -111,13 +111,20 @@ function startStaticServer() {
 
       if (urlPath.startsWith('/assets/') || urlPath.startsWith('/compiler/')) {
         const candidate = path.resolve(ROOT, '.' + urlPath);
-        if (candidate.startsWith(ROOT + path.sep) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-          if (urlPath.includes('host-modern.css') || urlPath.includes('host-normalize.css') || urlPath.includes('/host/')) {
-            tracker.bundledHostResetHits += 1;
+        if (candidate.startsWith(ROOT + path.sep)) {
+          try {
+            const content = fs.readFileSync(candidate);
+            if (urlPath.includes('host-modern.css') || urlPath.includes('host-normalize.css') || urlPath.includes('/host/')) {
+              tracker.bundledHostResetHits += 1;
+            }
+            res.writeHead(200, { 'Content-Type': mimeFor(candidate) });
+            res.end(content);
+            return;
+          } catch (err) {
+            if (!err || (err.code !== 'ENOENT' && err.code !== 'EISDIR' && err.code !== 'ENOTDIR')) {
+              throw err;
+            }
           }
-          res.writeHead(200, { 'Content-Type': mimeFor(candidate) });
-          res.end(fs.readFileSync(candidate));
-          return;
         }
       }
 
@@ -671,6 +678,99 @@ async function runHostileRegressions(browser, baseUrl, tracker) {
 
     await context.close();
     process.stdout.write(`ok - admin-ui [maintenance-unused-classes-flow]\n`);
+  }
+
+  // 9. CodeQL #11/#12: full hostile XSS/navigation payload pasted into Admin UI cannot execute in or reach parent admin context
+  for (const mode of ['tailwind', 'none']) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const page = await context.newPage();
+    const posted = [];
+    await setupAjaxMock(page, posted);
+    // Stub Tailwind CDN with a minimal style-injecting script in tailwind mode so Stage 1 hydrates cleanly
+    const twStubBody = 'window.tailwind=window.tailwind||{};(function(){var s=document.createElement("style");s.textContent="/* tailwindcss */ :root{--tw-ring-inset: ;}";document.head.appendChild(s);})();';
+    await page.route('https://cdn.tailwindcss.com/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/javascript', body: twStubBody })
+    );
+    await page.route('https://cdn.tailwindcss.com', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/javascript', body: twStubBody })
+    );
+
+    let adminNavigated = false;
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame() && frame.url() !== `${baseUrl}/admin.html`) {
+        adminNavigated = true;
+      }
+    });
+
+    await page.goto(`${baseUrl}/admin.html`, { waitUntil: 'load' });
+    await page.evaluate(() => {
+      window.__ohcAdminSentinel = 'untouched';
+      document.cookie = 'wp_admin_secret=sentinel_cookie_val; Secure; SameSite=Strict';
+      if (document.cookie.indexOf('sentinel_cookie_val') === -1) {
+        throw new Error('sentinel cookie was not set on the admin harness page');
+      }
+      window.wp = { apiSettings: { nonce: 'secret-wp-nonce-999' } };
+    });
+
+    if (mode === 'none') {
+      await page.click('#ohc-advanced-options summary');
+      await page.selectOption('#ohc-opt-scripts', 'none');
+    }
+
+    const phishBefore = tracker.phishHits;
+    const pingBefore = tracker.pingHits;
+    const remoteBefore = tracker.remoteHits;
+
+    const hostileXssHtml = `<!doctype html><html><head>
+      <base href="${baseUrl}/phish/">
+      <meta http-equiv="refresh" content="0;url=${baseUrl}/phish">
+      ${mode === 'tailwind' ? '<script src="https://cdn.tailwindcss.com"></script>' : ''}
+    </head><body>
+      <h1>Hostile Isolation Test</h1>
+      <img src="x" onerror="window.parent.__ohcAdminSentinel='img-onerror';try{top.location='${baseUrl}/phish'}catch(e){}">
+      <script>
+        try { window.parent.__ohcAdminSentinel = 'script-parent'; } catch (e) {}
+        try { window.parent.document.title = 'PWNED'; } catch (e) {}
+        try { window.top.location = ${JSON.stringify(baseUrl + '/phish')}; } catch (e) {}
+        try { fetch(${JSON.stringify(baseUrl + '/ping?c=')} + encodeURIComponent(document.cookie + '|' + (window.parent.wp && window.parent.wp.apiSettings.nonce))); } catch (e) {}
+      </script>
+      <form id="ohc-evil-form" action="${baseUrl}/phish" method="post">
+        <input type="hidden" name="stolen" value="1">
+      </form>
+      <script>try { document.getElementById('ohc-evil-form').submit(); } catch (e) {}</script>
+      <a id="js-link" href="javascript:window.parent.__ohcAdminSentinel='js-href'">Bad Link</a>
+    </body></html>`;
+
+    await page.fill('#ohc-source-html', hostileXssHtml);
+    await page.click('#ohc-analyze-btn');
+    await page.waitForFunction(() => !document.getElementById('ohc-import-btn').disabled, { timeout: 15000 });
+    await page.waitForTimeout(300);
+
+    const parentState = await page.evaluate(() => {
+      const preview = document.getElementById('ohc-preview-frame');
+      return {
+        sentinel: window.__ohcAdminSentinel,
+        title: document.title,
+        url: window.location.href,
+        previewSandbox: preview ? preview.getAttribute('sandbox') : null,
+        previewSrcdoc: preview ? preview.srcdoc : ''
+      };
+    });
+
+    assert.equal(parentState.sentinel, 'untouched', `Hostile payload (${mode}) must never mutate parent window sentinel`);
+    assert.notEqual(parentState.title, 'PWNED', `Hostile payload (${mode}) must never touch parent document`);
+    assert.equal(adminNavigated, false, `Hostile payload (${mode}) must never navigate parent admin page`);
+    assert.equal(parentState.url, `${baseUrl}/admin.html`, `Admin URL must remain unchanged (${mode})`);
+    assert.equal(tracker.phishHits, phishBefore, `Hostile payload (${mode}) must never hit /phish`);
+    assert.equal(tracker.pingHits, pingBefore, `Hostile payload (${mode}) must never hit /ping`);
+    assert.equal(tracker.remoteHits, remoteBefore, `Hostile payload (${mode}) must never hit /remote`);
+    assert.equal(parentState.previewSandbox, '', `Preview iframe must keep sandbox="" (${mode})`);
+    assert.ok(!parentState.previewSrcdoc.includes('<script'), `Preview srcdoc must not include script tags (${mode})`);
+    assert.ok(!parentState.previewSrcdoc.includes('onerror'), `Preview srcdoc must not include onerror (${mode})`);
+    assert.ok(!parentState.previewSrcdoc.includes('javascript:'), `Preview srcdoc must not include javascript: URLs (${mode})`);
+
+    await context.close();
+    process.stdout.write(`ok - hostile-regression [codeql-11-12-admin-isolation-${mode}]\n`);
   }
 }
 

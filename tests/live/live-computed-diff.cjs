@@ -7,6 +7,10 @@ const {
   COMPUTED_GATE_PROPS,
   isComputedPropEqual
 } = require('../../bin/ohc-compile.cjs');
+const {
+  captureImagesInPage,
+  compareImageLists,
+} = require('../visual/image-integrity.cjs');
 
 const VIEWPORT_HEIGHT = 900;
 const STABILIZE_CSS =
@@ -214,6 +218,19 @@ async function waitForPageReady(page, offline) {
     false
   );
   await raceTimeout(
+    page.evaluate(() => {
+      const decodes = [];
+      for (const img of Array.from(document.images)) {
+        if (img.complete && img.naturalWidth > 0 && typeof img.decode === 'function') {
+          decodes.push(img.decode().catch(() => {}));
+        }
+      }
+      return Promise.all(decodes).then(() => true);
+    }),
+    2000,
+    false
+  );
+  await raceTimeout(
     page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))),
     1000,
     null
@@ -236,11 +253,16 @@ async function captureSourceAtWidths(browser, sourcePath, widths, expectedClassM
       st.setAttribute('data-ohc-harness', '1');
       st.textContent = css;
       (document.head || document.documentElement).appendChild(st);
-      for (const img of document.querySelectorAll('img[loading="lazy"]')) img.loading = 'eager';
+      for (const img of document.querySelectorAll('img[loading="lazy"]')) {
+        img.removeAttribute('loading');
+        img.loading = 'eager';
+      }
     }, STABILIZE_CSS);
     await waitForPageReady(page, Boolean(opts.offline));
 
     const byWidth = {};
+    const imagesByWidth = {};
+    Object.defineProperty(byWidth, '__images', { value: imagesByWidth, enumerable: false });
     for (const w of widths) {
       await page.setViewportSize({ width: w, height: VIEWPORT_HEIGHT });
       await page.evaluate(() => { void document.documentElement.offsetHeight; }).catch(() => {});
@@ -286,6 +308,10 @@ async function captureSourceAtWidths(browser, sourcePath, widths, expectedClassM
 
       attachExpectedClassesToSource(snap, expectedClassMap);
       byWidth[w] = snap;
+      imagesByWidth[w] = await captureImagesInPage(page, {
+        compiledSide: false,
+        prefix: opts.prefix || 'ohc-',
+      });
     }
     return byWidth;
   } finally {
@@ -315,11 +341,16 @@ async function captureLiveAtWidths(browser, liveUrl, widths, opts = {}) {
       st.setAttribute('data-ohc-harness', '1');
       st.textContent = css;
       (document.head || document.documentElement).appendChild(st);
-      for (const img of document.querySelectorAll('img[loading="lazy"]')) img.loading = 'eager';
+      for (const img of document.querySelectorAll('img[loading="lazy"]')) {
+        img.removeAttribute('loading');
+        img.loading = 'eager';
+      }
     }, STABILIZE_CSS + hideCss);
     await waitForPageReady(page, false);
 
     const byWidth = {};
+    const imagesByWidth = {};
+    Object.defineProperty(byWidth, '__images', { value: imagesByWidth, enumerable: false });
     for (const w of widths) {
       await page.setViewportSize({ width: w, height: VIEWPORT_HEIGHT });
       await page.evaluate(() => { void document.documentElement.offsetHeight; }).catch(() => {});
@@ -426,6 +457,11 @@ async function captureLiveAtWidths(browser, liveUrl, widths, opts = {}) {
       }, { props: COMPUTED_GATE_PROPS, skipTags: SKIP_TAGS, pfx: prefix });
 
       byWidth[w] = snap;
+      imagesByWidth[w] = await captureImagesInPage(page, {
+        compiledSide: true,
+        hideSelectors,
+        prefix,
+      });
     }
     return byWidth;
   } finally {
@@ -542,7 +578,7 @@ function isLiveComputedPropEqual(prop, sv, lv, sEl, lEl) {
 
 async function compareLiveComputedStyles(browser, caseInfo, liveUrl, widths, opts = {}) {
   const maxOffenders = opts.maxOffenders || 30;
-  const compiledHtmlPath = path.join(caseInfo.caseDir, 'compiled.html');
+  const compiledHtmlPath = caseInfo.caseDir ? path.join(caseInfo.caseDir, 'compiled.html') : (caseInfo.compiledPath || null);
   const expectedClassMap = parseExpectedClassesFromCompiledHtml(compiledHtmlPath, opts.prefix || 'ohc-');
 
   const srcByWidth = await captureSourceAtWidths(browser, caseInfo.sourcePath, widths, expectedClassMap, opts);
@@ -552,6 +588,8 @@ async function compareLiveComputedStyles(browser, caseInfo, liveUrl, widths, opt
   let totalDiffs = 0;
   let unmatchedSource = 0;
   let unmatchedLive = 0;
+  let totalImageDiffs = 0;
+  const imageFailures = [];
   const diffElementSet = new Set();
   const diffCountsByProp = {};
   const offenders = [];
@@ -561,6 +599,26 @@ async function compareLiveComputedStyles(browser, caseInfo, liveUrl, widths, opt
     const srcList = srcByWidth[w] || [];
     const liveList = liveByWidth[w] || [];
     const { pairs, unmatchedSrc, unmatchedLive: uLive } = alignSourceAndLiveLcs(srcList, liveList);
+
+    const srcImgs = (srcByWidth.__images && srcByWidth.__images[w]) || [];
+    const liveImgs = (liveByWidth.__images && liveByWidth.__images[w]) || [];
+    const imgCheck = compareImageLists(srcImgs, liveImgs);
+    totalImageDiffs += imgCheck.failed;
+    for (const f of imgCheck.failures) {
+      imageFailures.push({ width: w, ...f });
+      diffCountsByProp.__image__ = (diffCountsByProp.__image__ || 0) + 1;
+      if (offenders.length < maxOffenders) {
+        offenders.push({
+          width: w,
+          tag: 'img',
+          liveTag: f.compiled ? f.compiled.tag : '(missing)',
+          cls: f.selector,
+          prop: '__image__',
+          source: f.source ? (f.source.pixelHash || f.source.rawSrc || '(img)') : '(none)',
+          live: `${f.reason}${f.oxygenPlaceholder ? ' [OXYGEN_PLACEHOLDER]' : ''}: ${f.message}`,
+        });
+      }
+    }
 
     let wDiffs = 0;
     unmatchedSource += unmatchedSrc.length;
@@ -614,11 +672,12 @@ async function compareLiveComputedStyles(browser, caseInfo, liveUrl, widths, opt
       diffs: wDiffs,
       unmatchedSource: unmatchedSrc.length,
       unmatchedLive: uLive.length,
+      imageCheck: imgCheck,
     };
   }
 
   return {
-    passed: totalDiffs === 0 && unmatchedSource === 0,
+    passed: totalDiffs === 0 && unmatchedSource === 0 && totalImageDiffs === 0,
     widths,
     elements: (srcByWidth[widths[0]] || []).length,
     totalElPropsChecked,
@@ -626,10 +685,55 @@ async function compareLiveComputedStyles(browser, caseInfo, liveUrl, widths, opt
     diffElements: diffElementSet.size,
     unmatchedSource,
     unmatchedLive,
+    imagePassed: totalImageDiffs === 0,
+    imageDiffs: totalImageDiffs,
+    imageFailures,
     perWidth,
     diffCountsByProp,
     offenders,
   };
+}
+
+async function runCli() {
+  const { chromium } = require('playwright');
+  const argv = process.argv.slice(2);
+  let sourcePath = null;
+  let liveUrl = null;
+  let compiledPath = null;
+  let widths = [1440];
+  let prefix = 'ohc-';
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--source' && argv[i + 1]) sourcePath = path.resolve(argv[++i]);
+    else if (a === '--live' && argv[i + 1]) liveUrl = argv[++i];
+    else if (a === '--compiled' && argv[i + 1]) compiledPath = path.resolve(argv[++i]);
+    else if (a === '--prefix' && argv[i + 1]) prefix = argv[++i];
+    else if (a === '--widths' && argv[i + 1]) {
+      widths = argv[++i].split(',').map((n) => parseInt(n.trim(), 10)).filter((n) => Number.isFinite(n) && n > 0);
+    }
+  }
+  if (!sourcePath || !liveUrl) {
+    console.error('Usage: node tests/live/live-computed-diff.cjs --source <source.html> --live <url> [--compiled <compiled.html>] [--widths 1440]');
+    process.exit(2);
+  }
+  const browser = await chromium.launch({
+    executablePath: process.env.OHC_CHROMIUM || '/usr/bin/chromium',
+    headless: true,
+  });
+  try {
+    const res = await compareLiveComputedStyles(browser, { sourcePath, compiledPath }, liveUrl, widths, { prefix });
+    console.log(JSON.stringify(res, null, 2));
+    process.exit(res.passed ? 0 : 1);
+  } finally {
+    await browser.close();
+  }
+}
+
+if (require.main === module) {
+  runCli().catch((err) => {
+    console.error(err && err.stack ? err.stack : err);
+    process.exit(1);
+  });
 }
 
 module.exports = {

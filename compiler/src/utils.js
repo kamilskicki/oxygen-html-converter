@@ -503,17 +503,126 @@ function hashBase36(str, len) {
   return combined.slice(0, len || 5);
 }
 
+function trimChar(str, ch) {
+  let start = 0;
+  let end = str.length;
+  while (start < end && str[start] === ch) start++;
+  while (end > start && str[end - 1] === ch) end--;
+  return start === 0 && end === str.length ? str : str.slice(start, end);
+}
+
+function trimEndChar(str, ch) {
+  let end = str.length;
+  while (end > 0 && str[end - 1] === ch) end--;
+  return end === str.length ? str : str.slice(0, end);
+}
+
+function matchCssRemAt(str, start) {
+  const len = str.length;
+  let p = start;
+  if (p < len && (str[p] === '+' || str[p] === '-')) p++;
+  const digitStart = p;
+  while (p < len && str.charCodeAt(p) >= 48 && str.charCodeAt(p) <= 57) p++;
+  const hasInt = p > digitStart;
+  if (p < len && str[p] === '.') {
+    p++;
+    const fracStart = p;
+    while (p < len && str.charCodeAt(p) >= 48 && str.charCodeAt(p) <= 57) p++;
+    if (!hasInt && p === fracStart) return null;
+  } else if (!hasInt) {
+    return null;
+  }
+  const numEnd = p;
+  if (p + 3 > len || str.slice(p, p + 3).toLowerCase() !== 'rem') return null;
+  p += 3;
+  if (p < len && /[a-zA-Z0-9_-]/.test(str[p])) return null;
+  return { numStr: str.slice(start, numEnd), totalLen: p - start };
+}
+
+function scanSvgDataUrls(val, visitor) {
+  if (!val || val.length < 23) return;
+  // ASCII-only lowercasing keeps string length, so indexes stay valid on the original ("\u0130".toLowerCase() is two chars).
+  const lower = val.replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
+  if (lower.indexOf('data:image/svg+xml') === -1) return;
+  const len = val.length;
+  const lastCloseParen = val.lastIndexOf(')');
+  if (lastCloseParen === -1) return;
+
+  let i = 0;
+  let noMoreDbl = false;
+  let noMoreSgl = false;
+  let unquotedFailUntil = -1;
+
+  while (i < lastCloseParen) {
+    const idx = lower.indexOf('url(', i);
+    if (idx === -1 || idx >= lastCloseParen) break;
+
+    let p = idx + 4;
+    while (p < len && /\s/.test(val[p])) p++;
+    if (p >= lastCloseParen) break;
+
+    const ch = val[p];
+    if (ch === '"' || ch === "'") {
+      if ((ch === '"' && !noMoreDbl) || (ch === "'" && !noMoreSgl)) {
+        if (lower.startsWith('data:image/svg+xml', p + 1)) {
+          const qEnd = val.indexOf(ch, p + 1);
+          if (qEnd === -1) {
+            if (ch === '"') noMoreDbl = true;
+            else noMoreSgl = true;
+          } else {
+            let afterWs = qEnd + 1;
+            while (afterWs < len && /\s/.test(val[afterWs])) afterWs++;
+            if (afterWs < len && val[afterWs] === ')') {
+              const stop = visitor({
+                start: idx,
+                end: afterWs + 1,
+                rawInner: val.slice(p, qEnd + 1),
+                unquotedInner: val.slice(p + 1, qEnd)
+              });
+              if (stop === true) return;
+              i = afterWs + 1;
+              continue;
+            }
+          }
+        }
+      }
+      i = idx + 4;
+      continue;
+    }
+
+    if (p >= unquotedFailUntil && lower.startsWith('data:image/svg+xml', p)) {
+      let uEnd = p + 18;
+      while (uEnd < len && val[uEnd] !== ')' && !/\s/.test(val[uEnd])) uEnd++;
+      let afterWs = uEnd;
+      while (afterWs < len && /\s/.test(val[afterWs])) afterWs++;
+      if (afterWs < len && val[afterWs] === ')') {
+        const inner = val.slice(p, uEnd);
+        const stop = visitor({
+          start: idx,
+          end: afterWs + 1,
+          rawInner: inner,
+          unquotedInner: inner
+        });
+        if (stop === true) return;
+        i = afterWs + 1;
+        continue;
+      }
+      unquotedFailUntil = Math.max(unquotedFailUntil, uEnd);
+    }
+    i = idx + 4;
+  }
+}
+
 function sanitizeSemantic(raw) {
   if (!raw) return '';
-  const cleaned = String(raw)
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-{2,}/g, '-');
+  const cleaned = trimChar(
+    String(raw).toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
+    '-'
+  ).replace(/-{2,}/g, '-');
   if (!cleaned || /^[0-9]/.test(cleaned)) {
     return cleaned ? 'el-' + cleaned : '';
   }
-  return cleaned.slice(0, 28).replace(/-+$/, '');
+  return trimEndChar(cleaned.slice(0, 28), '-');
 }
 
 function isUtilityOrStateClass(cls) {
@@ -720,6 +829,34 @@ function trackClassifiedUrl(info, tracker) {
   }
 }
 
+function escapeCssString(str, quote) {
+  const q = quote === "'" ? "'" : '"';
+  const s = String(str == null ? '' : str);
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    const code = s.charCodeAt(i);
+    if (ch === '\\') {
+      out += '\\\\';
+    } else if (ch === q) {
+      out += '\\' + q;
+    } else if (code === 0x0a) {
+      out += '\\a ';
+    } else if (code === 0x0d) {
+      out += '\\d ';
+    } else if (code === 0x0c) {
+      out += '\\c ';
+    } else if (code === 0x00) {
+      out += '\\fffd ';
+    } else if (ch === '<' && s[i + 1] === '/') {
+      out += '\\3c ';
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
   if (!val || typeof val !== 'string') return val;
   if (
@@ -750,7 +887,7 @@ function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
         const info = classifyAndNormalizeUrl(inner, baseUrl);
         trackClassifiedUrl(info, tracker);
         if (info.url && info.url !== inner) {
-          out += ch + info.url.replace(/\\/g, '\\\\').replace(new RegExp(ch, 'g'), '\\' + ch) + ch;
+          out += ch + escapeCssString(info.url, ch) + ch;
         } else {
           out += rawStr;
         }
@@ -779,7 +916,7 @@ function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
             const info = classifyAndNormalizeUrl(rawInner, baseUrl);
             trackClassifiedUrl(info, tracker);
             const emitted = info.url && info.url !== rawInner ? info.url : rawInner;
-            out += ident + '(' + (/[\s"'()\\]/.test(emitted) ? '"' + emitted.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"' : emitted) + ')';
+            out += ident + '(' + (/[\x00\s"'()\\]/.test(emitted) ? '"' + escapeCssString(emitted, '"') + '"' : emitted) + ')';
             i = close < len ? close + 1 : len;
             continue;
           }

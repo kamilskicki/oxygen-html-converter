@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "description": "Canonical 41-fixture HTML regression corpus for the Oxygen HTML Converter compiler.",
+  "description": "Canonical 42-fixture HTML regression corpus for the Oxygen HTML Converter compiler.",
   "stableHtmlFixtures": [
     {
       "fixture": "site-kit/service-audit.html",
@@ -165,6 +165,10 @@
     {
       "fixture": "regressions/rtl-layout.html",
       "title": "RTL layout direction, logical properties, and bidi island"
+    },
+    {
+      "fixture": "regressions/data-uri-svg-img.html",
+      "title": "Data-URI SVG image logos (percent-encoded UTF-8 and base64)"
     }
   ]
 }

@@ -23,7 +23,7 @@ module.exports = async function run() {
   assert.equal(sandbox.isTailwindLoaderSrc('https://unpkg.com/feather-icons@4.29.2/dist/feather.min.js'), true);
   assert.equal(sandbox.isTailwindLoaderSrc('https://cdn.jsdelivr.net/npm/iconify-icon@2.1.0/dist/iconify-icon.min.js'), true);
 
-  // Reject arbitrary packages/paths on shared CDNs, non-https, traversal, unexpected queries
+  // Reject arbitrary packages/paths on shared CDNs, non-https, traversal, unexpected queries, lookalikes
   assert.equal(sandbox.isTailwindLoaderSrc('http://cdn.tailwindcss.com'), false, 'must reject non-https');
   assert.equal(sandbox.isTailwindLoaderSrc('https://cdn.tailwindcss.com/evil.js'), false, 'must reject arbitrary path on play CDN');
   assert.equal(sandbox.isTailwindLoaderSrc('https://cdn.tailwindcss.com?evil=1'), false, 'must reject unknown query param');
@@ -32,6 +32,38 @@ module.exports = async function run() {
   assert.equal(sandbox.isTailwindLoaderSrc('https://unpkg.com/lucide/../evil@1.0.0/index.js'), false, 'must reject path traversal');
   assert.equal(sandbox.isTailwindLoaderSrc('https://evil.example/tailwindcss.js'), false, 'must reject unknown host');
   assert.equal(sandbox.isTailwindLoaderSrc('javascript:alert(1)'), false);
+  for (const lookalike of [
+    'https://evil.example/unpkg.com/lucide@latest',
+    'https://notunpkg.com/lucide@latest',
+    'https://unpkg.com.evil.example/lucide@latest',
+    'https://evil.example/cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js',
+    'https://notcdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js',
+    'https://cdn.jsdelivr.net.evil.example/npm/@tailwindcss/browser@4',
+    'https://evil.example/cdn.tailwindcss.com',
+    'https://notcdn.tailwindcss.com/',
+    'https://cdn.tailwindcss.com.evil.example/',
+    'https://cdn.tailwindcss.com@evil.example/'
+  ]) {
+    assert.equal(sandbox.isTailwindLoaderSrc(lookalike), false, `must reject lookalike host: ${lookalike}`);
+  }
+
+  // Tailwind metadata URL detector requires https: and rejects ports/userinfo/relative paths
+  assert.equal(sandbox.isTailwindMetadataSrc('https://cdn.tailwindcss.com'), true);
+  assert.equal(sandbox.isTailwindMetadataSrc('//cdn.tailwindcss.com/3.4.17'), true);
+  assert.equal(sandbox.isTailwindMetadataSrc('https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4'), true);
+  assert.equal(sandbox.isTailwindMetadataSrc('https://unpkg.com/@tailwindcss/browser@4'), true);
+  for (const badMeta of [
+    'http://cdn.tailwindcss.com',
+    'http://cdn.jsdelivr.net/npm/@tailwindcss/browser@4',
+    'http://unpkg.com/@tailwindcss/browser@4',
+    'https://cdn.tailwindcss.com:8443/',
+    'https://user@cdn.tailwindcss.com/',
+    'tailwindcss.js',
+    '/js/tailwindcss.min.js',
+    'https://evil.example/cdn.tailwindcss.com'
+  ]) {
+    assert.equal(sandbox.isTailwindMetadataSrc(badMeta), false, `isTailwindMetadataSrc must reject: ${badMeta}`);
+  }
 
   // Pure-data tailwind.config parser (H1 — rejects all executable JS)
   const parsedMaximus = sandbox.parseTailwindConfigData(`
@@ -68,21 +100,61 @@ module.exports = async function run() {
   const safeScript = sandbox.buildSafeTailwindConfigScript({ darkMode: 'class' });
   assert.ok(safeScript.includes('!(window.tailwind instanceof Element)'));
 
+  // Helper to parse CSP directives and URL source tokens without substring matching
+  function parseCspDirectives(csp) {
+    const map = Object.create(null);
+    for (const part of String(csp || '').split(';')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const tokens = trimmed.split(/\s+/);
+      map[tokens[0].toLowerCase()] = tokens.slice(1);
+    }
+    return map;
+  }
+
+  function parseCspUrls(tokens) {
+    const urls = [];
+    for (const tok of tokens || []) {
+      if (!/^https?:\/\//i.test(tok)) continue;
+      urls.push(new URL(tok));
+    }
+    return urls;
+  }
+
   // Stage 1 CSP never includes any compiler nonce or whole unpkg/jsdelivr hosts
   const s1Csp = sandbox.buildStage1Csp('tailwind', ['https://cdn.tailwindcss.com', 'https://unpkg.com/lucide@latest'], ['hash123'], true);
-  assert.ok(s1Csp.includes("form-action 'none'"));
-  assert.ok(s1Csp.includes('https://cdn.tailwindcss.com'));
-  assert.ok(s1Csp.includes('https://unpkg.com/lucide@latest'));
-  assert.ok(s1Csp.includes("'sha256-hash123'"));
-  assert.ok(!s1Csp.includes('nonce-'), 'Stage 1 must NEVER receive a nonce');
-  assert.ok(!s1Csp.includes('https://unpkg.com '), 'Stage 1 must not whitelist whole unpkg.com host');
-  assert.ok(!s1Csp.includes('https://cdn.jsdelivr.net '), 'Stage 1 must not whitelist whole jsdelivr host');
+  const s1Dirs = parseCspDirectives(s1Csp);
+  const s1ScriptTokens = s1Dirs['script-src'] || [];
+  const s1ScriptUrls = parseCspUrls(s1ScriptTokens);
+  assert.deepEqual(s1Dirs['form-action'], ["'none'"]);
+  assert.ok(
+    s1ScriptUrls.some((u) => u.protocol === 'https:' && u.hostname === 'cdn.tailwindcss.com' && u.pathname === '/'),
+    'Stage 1 script-src must allow exact https://cdn.tailwindcss.com origin'
+  );
+  assert.ok(
+    s1ScriptUrls.some((u) => u.protocol === 'https:' && u.hostname === 'unpkg.com' && u.pathname === '/lucide@latest'),
+    'Stage 1 script-src must allow exact unpkg lucide path'
+  );
+  assert.ok(s1ScriptTokens.includes("'sha256-hash123'"));
+  assert.ok(!s1ScriptTokens.some((tok) => tok.startsWith("'nonce-")), 'Stage 1 must NEVER receive a nonce');
+  assert.ok(
+    !s1ScriptUrls.some((u) => u.hostname === 'unpkg.com' && u.pathname === '/'),
+    'Stage 1 must not whitelist whole unpkg.com host'
+  );
+  assert.ok(
+    !s1ScriptUrls.some((u) => u.hostname === 'cdn.jsdelivr.net' && u.pathname === '/'),
+    'Stage 1 must not whitelist whole jsdelivr host'
+  );
 
   // Stage 2 CSP allows ONLY compiler nonce — zero CDN hosts, zero unsafe-inline in script-src
   const s2Csp = sandbox.buildStage2Csp('abc123');
-  assert.ok(s2Csp.includes("script-src 'nonce-abc123';"));
-  assert.ok(!s2Csp.includes('cdn.tailwindcss.com'));
-  assert.ok(!s2Csp.includes("script-src 'unsafe-inline'"));
+  const s2Dirs = parseCspDirectives(s2Csp);
+  assert.deepEqual(s2Dirs['script-src'], ["'nonce-abc123'"]);
+  for (const tokens of Object.values(s2Dirs)) {
+    const hosts = parseCspUrls(tokens).map((u) => u.hostname.toLowerCase());
+    assert.ok(hosts.every((h) => h !== 'cdn.tailwindcss.com'), 'Stage 2 CSP must never reference cdn.tailwindcss.com');
+  }
+  assert.ok(!s2Dirs['script-src'].includes("'unsafe-inline'"));
 
   const previewCsp = sandbox.buildPreviewCsp();
   assert.ok(previewCsp.includes("script-src 'none'"));
@@ -227,4 +299,90 @@ module.exports = async function run() {
   assert.equal(adminApp.isSupportedChromiumBrowser(chromeNav, { ...goodWin, MessageChannel: undefined }), false, 'Missing MessageChannel must be rejected');
   assert.equal(adminApp.isSupportedChromiumBrowser(chromeNav, { ...goodWin, CSSStyleSheet: function () {} }), false, 'Missing CSSStyleSheet.replaceSync must be rejected');
   assert.equal(adminApp.isSupportedChromiumBrowser(chromeNav, { ...goodWin, document: { createElement: () => ({}) } }), false, 'Missing iframe.srcdoc must be rejected');
+
+  // CodeQL #11/#12: centralised sandboxed iframe helper enforces sandbox before srcdoc and forbids allow-same-origin
+  {
+    const order = [];
+    const mockDoc = {
+      createElement(tag) {
+        assert.equal(tag, 'iframe');
+        const attrs = {};
+        const el = {
+          style: {},
+          setAttribute(k, v) {
+            attrs[k] = v;
+            if (k === 'sandbox') order.push('sandbox:' + v);
+          },
+          getAttribute(k) {
+            return k in attrs ? attrs[k] : null;
+          },
+          addEventListener() {}
+        };
+        Object.defineProperty(el, 'srcdoc', {
+          set(v) {
+            order.push('srcdoc:' + v.length);
+            this._srcdoc = v;
+          },
+          get() {
+            return this._srcdoc || '';
+          }
+        });
+        return el;
+      }
+    };
+
+    const frame = sandbox.createSandboxedIframe({
+      document: mockDoc,
+      sandbox: 'allow-scripts',
+      srcdoc: '<!doctype html><p>ok</p>'
+    });
+    assert.deepEqual(order, ['sandbox:allow-scripts', 'srcdoc:24'], 'sandbox must be set BEFORE srcdoc');
+    assert.equal(frame.getAttribute('sandbox'), 'allow-scripts');
+
+    const previewMock = mockDoc.createElement('iframe');
+    sandbox.setSandboxedIframeSrcdoc(previewMock, '<!doctype html><p>p</p>', '');
+    assert.equal(previewMock.getAttribute('sandbox'), '');
+    assert.equal(previewMock.srcdoc, '<!doctype html><p>p</p>');
+
+    for (const badTokens of [
+      'allow-same-origin allow-scripts',
+      'allow-scripts allow-same-origin',
+      'Allow-Same-Origin Allow-Scripts',
+      'allow-same-origin'
+    ]) {
+      assert.throws(
+        () => sandbox.createSandboxedIframe({ document: mockDoc, sandbox: badTokens, srcdoc: '<p>x</p>' }),
+        /allow-same-origin/,
+        `Must refuse unsafe sandbox token list: ${badTokens}`
+      );
+      assert.throws(
+        () => sandbox.setSandboxedIframeSrcdoc(previewMock, '<p>x</p>', badTokens),
+        /allow-same-origin/,
+        `setSandboxedIframeSrcdoc must refuse unsafe sandbox token list: ${badTokens}`
+      );
+    }
+
+    // Fixed allowlist rejects every token outside { '', 'allow-scripts' }
+    for (const disallowed of [
+      'allow-top-navigation',
+      'allow-scripts allow-top-navigation',
+      'allow-popups-to-escape-sandbox',
+      'allow-forms',
+      'allow-modals',
+      'allow-popups',
+      'toString',
+      'constructor'
+    ]) {
+      assert.throws(
+        () => sandbox.createSandboxedIframe({ document: mockDoc, sandbox: disallowed, srcdoc: '<p>x</p>' }),
+        /disallowed sandbox token/,
+        `Must refuse non-allowlisted sandbox token: ${disallowed}`
+      );
+      assert.throws(
+        () => sandbox.setSandboxedIframeSrcdoc(previewMock, '<p>x</p>', disallowed),
+        /disallowed sandbox token/,
+        `setSandboxedIframeSrcdoc must refuse non-allowlisted sandbox token: ${disallowed}`
+      );
+    }
+  }
 };

@@ -19,7 +19,7 @@ if (!defined('OHC_LIVE_BOOTSTRAPPED')) {
         if (is_file($file)) {
             require_once $file;
         }
-    });
+    }, true, true);
 }
 
 /**
@@ -27,6 +27,16 @@ if (!defined('OHC_LIVE_BOOTSTRAPPED')) {
  */
 function ohc_live_create_service(): array
 {
+    // Guard against silently testing the plugin copy installed on the site
+    // instead of the freshly synced code.
+    $baseDir = rtrim((string) (getenv('OHC_IMPORT_DIR') ?: '/tmp/ohc-import'), '/') . '/';
+    foreach ([ImportService::class, OxygenRuntime::class, \OxyHtmlConverter\Import\DialectSanitizer::class] as $class) {
+        $file = (string) (new ReflectionClass($class))->getFileName();
+        if (strpos($file, $baseDir) !== 0) {
+            throw new RuntimeException("Live gate loaded {$class} from {$file}, expected {$baseDir}");
+        }
+    }
+
     $runtime = new OxygenRuntime();
     $service = new ImportService($runtime);
     return ['runtime' => $runtime, 'service' => $service];

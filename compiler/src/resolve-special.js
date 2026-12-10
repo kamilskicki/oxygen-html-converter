@@ -486,9 +486,9 @@ function rewriteRemInCssValue(val, mode, ratio, remVarName) {
     const prev = i > 0 ? val[i - 1] : '';
     const canStartNum = !/[a-zA-Z0-9_.]/.test(prev);
     if (canStartNum && (/[0-9.]/.test(ch) || ((ch === '-' || ch === '+') && i + 1 < len && /[0-9.]/.test(val[i + 1])))) {
-      const m = /^([+-]?(?:\d+\.?\d*|\.\d+))rem(?![a-zA-Z0-9_-])/i.exec(val.slice(i));
+      const m = matchCssRemAt(val, i);
       if (m) {
-        const num = parseFloat(m[1]);
+        const num = parseFloat(m.numStr);
         if (Number.isFinite(num)) {
           count++;
           if (num === 0) {
@@ -500,7 +500,7 @@ function rewriteRemInCssValue(val, mode, ratio, remVarName) {
             const expr = num + ' * var(' + remVarName + ')';
             out += calcDepth > 0 ? '(' + expr + ')' : 'calc(' + expr + ')';
           }
-          i += m[0].length;
+          i += m.totalLen;
           continue;
         }
       }
@@ -546,7 +546,7 @@ function rewriteRemUnitsIfNeeded(htmlFin, rootFin, allFins, bands, keyframes, pr
 
   function normalizeHtmlFsForVar(val) {
     if (!val) return '1rem';
-    const pct = /^(\d*\.?\d+)%$/.exec(val.trim());
+    const pct = /^((?:\d+(?:\.\d+)?|\.\d+))%$/.exec(val.trim());
     if (pct) return parseFloat((parseFloat(pct[1]) / 100).toFixed(6)) + 'rem';
     return val;
   }

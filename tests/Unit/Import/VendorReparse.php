@@ -165,7 +165,7 @@ final class VendorReparse
                 if (str_starts_with($name, 'bd-') || str_starts_with($local, 'bd-')) {
                     $violations[] = 'Found vendor marker attribute ' . $name . ' on <' . $tag . '>.';
                 }
-                if (self::containsScriptScheme($val)) {
+                if (self::containsScriptScheme($val, $tag, $name)) {
                     $violations[] = 'Found script-scheme URL in ' . $name . '="' . $val . '" on <' . $tag . '>.';
                 }
             }
@@ -176,7 +176,7 @@ final class VendorReparse
         }
     }
 
-    private static function containsScriptScheme(string $value): bool
+    private static function containsScriptScheme(string $value, string $tag = '', string $attrName = ''): bool
     {
         $decoded = html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
         $compact = strtolower((string) preg_replace('/[\x00-\x20\x7F]+/', '', $decoded));
@@ -185,10 +185,44 @@ final class VendorReparse
             return true;
         }
 
+        if ($tag === 'img' && $attrName === 'src' && str_starts_with($compact, 'data:image/svg+xml')) {
+            return !self::isSafeSvgDataPayload($value);
+        }
+
         if (preg_match('/data:(?:text\/html|image\/svg\+xml|text\/xml|application\/xhtml\+xml|text\/javascript|application\/javascript|,)/', $compact) === 1) {
             return true;
         }
 
         return false;
+    }
+
+    private static function isSafeSvgDataPayload(string $raw): bool
+    {
+        $trimmed = trim($raw);
+        $comma = strpos($trimmed, ',');
+        if ($comma === false) {
+            return false;
+        }
+        $header = strtolower(substr($trimmed, 5, $comma - 5));
+        $payload = substr($trimmed, $comma + 1);
+        $svg = str_contains($header, ';base64')
+            ? base64_decode((string) preg_replace('/\s+/', '', rawurldecode($payload)), true)
+            : rawurldecode($payload);
+        if (!is_string($svg) || trim($svg) === '') {
+            return false;
+        }
+        if (preg_match('/<\s*(?:[a-z0-9_-]+:)?(?:script|foreignobject|iframe|object|embed|applet)\b/i', $svg) === 1) {
+            return false;
+        }
+        if (preg_match('/(?:^|[\s\/"\'>])on[a-z0-9_-]+\s*=/i', $svg) === 1) {
+            return false;
+        }
+        if (preg_match('/(?:javascript|vbscript|data):/i', (string) preg_replace('/[\x00-\x20\x7F]+/', '', $svg)) === 1) {
+            return false;
+        }
+        if (preg_match('/<!\s*(?:DOCTYPE|ENTITY|\[CDATA\[)/i', $svg) === 1) {
+            return false;
+        }
+        return true;
     }
 }

@@ -306,6 +306,40 @@
         return classifyTailwindModeScriptSrc(src) !== null;
     }
 
+    function isTailwindMetadataSrc(src) {
+        var cls = classifyTailwindModeScriptSrc(src);
+        if (cls !== null && cls.kind === 'tailwind') {
+            return true;
+        }
+        var trimmed = normalizeProtocolRelativeUrl(src);
+        if (!trimmed) {
+            return false;
+        }
+        try {
+            var u = new URL(trimmed);
+            if (u.protocol !== 'https:' || u.username || u.password || u.port) {
+                return false;
+            }
+            var host = u.hostname.toLowerCase();
+            var pathname = u.pathname || '/';
+            if (pathname.indexOf('..') !== -1 || pathname.indexOf('%') !== -1 || pathname.indexOf('\\') !== -1) {
+                return false;
+            }
+            if (host === 'cdn.tailwindcss.com') {
+                return PLAY_CDN_PATH_RE.test(pathname);
+            }
+            if (host === 'cdn.jsdelivr.net') {
+                return JSDELIVR_TW_BROWSER_RE.test(pathname);
+            }
+            if (host === 'unpkg.com') {
+                return UNPKG_TW_BROWSER_RE.test(pathname);
+            }
+            return false;
+        } catch (e) {
+            return false;
+        }
+    }
+
     /**
      * Strict recursive-descent pure-data parser for `tailwind.config = { ... };`.
      * Accepts ONLY object/array/string/number/boolean/null literals (JSON5 subset
@@ -705,7 +739,7 @@
             scriptsKept = scripts.length;
             for (var a = 0; a < scripts.length; a++) {
                 var aSrc = normalizeProtocolRelativeUrl(SAFE_DOM.getAttr(scripts[a], 'src') || '');
-                if (aSrc && /cdn\.tailwindcss\.com|@tailwindcss\/browser|tailwindcss/i.test(aSrc)) {
+                if (aSrc && isTailwindMetadataSrc(aSrc)) {
                     tailwindExpected = true;
                     tailwindScriptUrl = aSrc;
                 }
@@ -1018,6 +1052,68 @@
         ].join('\n');
     }
 
+    // Fixed allowlist of iframe sandbox tokens actually required by our three sinks:
+    // stage 1 ('allow-scripts'), stage 2 ('allow-scripts'), and preview ('').
+    var ALLOWED_SANDBOX_TOKENS = Object.freeze(Object.assign(Object.create(null), {
+        'allow-scripts': true
+    }));
+
+    function normalizeSafeSandboxTokens(sandboxValue) {
+        if (typeof sandboxValue !== 'string') {
+            throw new Error('Sandboxed iframe requires an explicit string sandbox attribute.');
+        }
+        var tokens = sandboxValue.trim() ? sandboxValue.trim().toLowerCase().split(/\s+/) : [];
+        var normalized = [];
+        var seen = Object.create(null);
+        for (var i = 0; i < tokens.length; i++) {
+            var tok = tokens[i];
+            if (ALLOWED_SANDBOX_TOKENS[tok] !== true) {
+                throw new Error('Refusing to create iframe with disallowed sandbox token: ' + tok + '.');
+            }
+            if (!seen[tok]) {
+                seen[tok] = true;
+                normalized.push(tok);
+            }
+        }
+        return normalized.join(' ');
+    }
+
+    function createSandboxedIframe(options) {
+        var opts = options && typeof options === 'object' ? options : {};
+        var doc = opts.document || document;
+        var safeSandbox = normalizeSafeSandboxTokens(typeof opts.sandbox === 'string' ? opts.sandbox : '');
+        var iframe = doc.createElement('iframe');
+        // Always set sandbox BEFORE srcdoc so the frame is guaranteed an opaque origin.
+        iframe.setAttribute('sandbox', safeSandbox);
+        if (opts.ariaHidden !== false) {
+            iframe.setAttribute('aria-hidden', 'true');
+        }
+        if (typeof opts.cssText === 'string') {
+            iframe.style.cssText = opts.cssText;
+        }
+        if (typeof opts.onLoad === 'function') {
+            iframe.addEventListener('load', opts.onLoad);
+        }
+        if (typeof opts.srcdoc === 'string') {
+            iframe.srcdoc = opts.srcdoc;
+        }
+        return iframe;
+    }
+
+    function setSandboxedIframeSrcdoc(iframe, srcdoc, expectedSandbox) {
+        if (!iframe) return;
+        var sandboxVal = typeof expectedSandbox === 'string'
+            ? expectedSandbox
+            : (typeof iframe.getAttribute === 'function' && iframe.getAttribute('sandbox') !== null
+                ? iframe.getAttribute('sandbox')
+                : '');
+        var safeSandbox = normalizeSafeSandboxTokens(sandboxVal);
+        iframe.setAttribute('sandbox', safeSandbox);
+        iframe.srcdoc = String(srcdoc || '');
+    }
+
+    var SANDBOX_IFRAME_CSS = 'position:fixed;left:0;top:0;width:1440px;height:900px;opacity:0;pointer-events:none;border:0;z-index:-1;';
+
     function runStage1Hydration(prepared, scriptPolicy, timeoutMs) {
         return new Promise(function (resolve, reject) {
             var doc = prepared.doc;
@@ -1050,11 +1146,7 @@
             SAFE_DOM.appendChild(docBody, collectorScript);
 
             var srcdoc = serializeDocument(doc);
-
-            var iframe = document.createElement('iframe');
-            iframe.setAttribute('sandbox', 'allow-scripts');
-            iframe.setAttribute('aria-hidden', 'true');
-            iframe.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px;opacity:0;pointer-events:none;border:0;z-index:-1;';
+            var iframe = null;
 
             var settled = false;
             var bootReceived = false;
@@ -1072,9 +1164,11 @@
                 clearTimeout(timer);
                 if (navCheckTimer) clearTimeout(navCheckTimer);
                 window.removeEventListener('message', onMessage);
-                iframe.removeEventListener('load', onLoad);
-                if (iframe.parentNode) {
-                    iframe.parentNode.removeChild(iframe);
+                if (iframe) {
+                    iframe.removeEventListener('load', onLoad);
+                    if (iframe.parentNode) {
+                        iframe.parentNode.removeChild(iframe);
+                    }
                 }
             }
 
@@ -1101,7 +1195,7 @@
             }
 
             function onMessage(event) {
-                if (settled || event.source !== iframe.contentWindow) {
+                if (settled || !iframe || event.source !== iframe.contentWindow) {
                     return;
                 }
                 var msg = event.data;
@@ -1129,9 +1223,13 @@
                 }
             }
 
+            iframe = createSandboxedIframe({
+                sandbox: 'allow-scripts',
+                cssText: SANDBOX_IFRAME_CSS,
+                onLoad: onLoad,
+                srcdoc: srcdoc
+            });
             window.addEventListener('message', onMessage);
-            iframe.addEventListener('load', onLoad);
-            iframe.srcdoc = srcdoc;
             document.body.appendChild(iframe);
         });
     }
@@ -1173,11 +1271,7 @@
             SAFE_DOM.appendChild(docBody, bootScript);
 
             var srcdoc = serializeDocument(doc);
-
-            var iframe = document.createElement('iframe');
-            iframe.setAttribute('sandbox', 'allow-scripts');
-            iframe.setAttribute('aria-hidden', 'true');
-            iframe.style.cssText = 'position:fixed;left:0;top:0;width:1440px;height:900px;opacity:0;pointer-events:none;border:0;z-index:-1;';
+            var iframe = null;
 
             var channel = new MessageChannel();
             var settled = false;
@@ -1196,10 +1290,12 @@
                 clearTimeout(timer);
                 if (navCheckTimer) clearTimeout(navCheckTimer);
                 window.removeEventListener('message', onSignal);
-                iframe.removeEventListener('load', onLoad);
                 try { channel.port1.close(); } catch (e) {}
-                if (iframe.parentNode) {
-                    iframe.parentNode.removeChild(iframe);
+                if (iframe) {
+                    iframe.removeEventListener('load', onLoad);
+                    if (iframe.parentNode) {
+                        iframe.parentNode.removeChild(iframe);
+                    }
                 }
             }
 
@@ -1232,7 +1328,7 @@
 
                 if (msg.type === 'resize') {
                     var width = Math.max(200, Math.min(3840, parseInt(msg.width, 10) || 1440));
-                    iframe.style.width = width + 'px';
+                    if (iframe) iframe.style.width = width + 'px';
                     requestAnimationFrame(function () {
                         requestAnimationFrame(function () {
                             if (!settled) {
@@ -1255,7 +1351,7 @@
             };
 
             function onSignal(event) {
-                if (settled || event.source !== iframe.contentWindow) {
+                if (settled || !iframe || event.source !== iframe.contentWindow) {
                     return;
                 }
                 var msg = event.data;
@@ -1275,9 +1371,13 @@
                 }
             }
 
+            iframe = createSandboxedIframe({
+                sandbox: 'allow-scripts',
+                cssText: SANDBOX_IFRAME_CSS,
+                onLoad: onLoad,
+                srcdoc: srcdoc
+            });
             window.addEventListener('message', onSignal);
-            iframe.addEventListener('load', onLoad);
-            iframe.srcdoc = srcdoc;
             document.body.appendChild(iframe);
         });
     }
@@ -1333,6 +1433,45 @@
         } catch (e) {}
     }
 
+    function forEachQuotedString(text, cb) {
+        var len = text.length;
+        var i = 0;
+        while (i < len) {
+            var ch = text.charAt(i);
+            if (ch === '"' || ch === "'") {
+                var q = ch;
+                var start = i + 1;
+                i++;
+                var closed = false;
+                while (i < len) {
+                    var c = text.charAt(i);
+                    if (c === '\\') {
+                        if (i + 1 < len && text.charAt(i + 1) !== '\n' && text.charAt(i + 1) !== '\r') {
+                            i += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    if (c === q) {
+                        closed = true;
+                        break;
+                    }
+                    i++;
+                }
+                if (closed) {
+                    if (i > start) {
+                        cb(text.slice(start, i));
+                    }
+                    i++;
+                } else if (i < len) {
+                    i++;
+                }
+                continue;
+            }
+            i++;
+        }
+    }
+
     function parseImageSetArgs(cssText, urlsSet, hostsSet, relativeSet) {
         var re = /(?:^|[^a-zA-Z0-9_-])(?:-webkit-image-set|image-set|image|cross-fade|element)\s*\(/gi;
         var m;
@@ -1356,43 +1495,158 @@
                 else if (ch === ')') depth--;
                 pos++;
             }
-            var body = cssText.slice(start, Math.max(start, pos - 1));
+            var body = cssText.slice(start, Math.max(start, pos - (depth === 0 ? 1 : 0)));
             // Extract bare quoted strings (e.g. image-set("//cdn.example/a.png" 1x, "img/b.png" 2x))
             // Skip type("...") arguments
             var cleanBody = body.replace(/\btype\s*\(\s*(?:"[^"]*"|'[^']*')\s*\)/gi, ' ');
-            var strRe = /"((?:\\.|[^"\\])+)"|'((?:\\.|[^'\\])+)'/g;
-            var sm;
-            while ((sm = strRe.exec(cleanBody)) !== null) {
-                classifyUrlCandidate(sm[1] || sm[2] || '', urlsSet, hostsSet, relativeSet);
-            }
+            forEachQuotedString(cleanBody, function (candidate) {
+                classifyUrlCandidate(candidate, urlsSet, hostsSet, relativeSet);
+            });
+            // Advance past the matched call body so nested/unclosed calls stay O(n)
+            re.lastIndex = pos;
         }
+    }
+
+    function isCssPropIdentCode(code) {
+        return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) ||
+            (code >= 48 && code <= 57) || code === 95 || code === 45;
+    }
+
+    function isAsciiWordCode(code) {
+        return (code >= 97 && code <= 122) || (code >= 65 && code <= 90) ||
+            (code >= 48 && code <= 57) || code === 95;
     }
 
     function collectCustomPropStringUrls(cssText, urlsSet, hostsSet) {
         // Report external http(s) / protocol-relative // URLs held in quoted custom property or @property initial-value strings.
-        var propRe = /(?:--[a-zA-Z0-9_-]+|\binitial-value)\s*:\s*([^;{}]+)/gi;
-        var pm;
-        while ((pm = propRe.exec(cssText)) !== null) {
-            var val = pm[1] || '';
-            var strRe = /"((?:\\.|[^"\\])+)"|'((?:\\.|[^'\\])+)'/g;
-            var sm;
-            while ((sm = strRe.exec(val)) !== null) {
-                var candidate = (sm[1] || sm[2] || '').trim();
-                if (/^(?:https?:\/\/|\/\/)/i.test(candidate)) {
-                    classifyUrlCandidate(candidate, urlsSet, hostsSet, null);
+        var text = String(cssText || '');
+        var len = text.length;
+        var i = 0;
+
+        while (i < len) {
+            var code = text.charCodeAt(i);
+            var matched = false;
+            var p = i;
+
+            if (code === 45 && i + 2 < len && text.charCodeAt(i + 1) === 45 && isCssPropIdentCode(text.charCodeAt(i + 2))) {
+                p = i + 3;
+                while (p < len && isCssPropIdentCode(text.charCodeAt(p))) p++;
+                matched = true;
+            } else if ((code === 105 || code === 73) && i + 13 <= len &&
+                (i === 0 || !isAsciiWordCode(text.charCodeAt(i - 1))) &&
+                text.slice(i, i + 13).toLowerCase() === 'initial-value') {
+                p = i + 13;
+                matched = true;
+            }
+
+            if (!matched) {
+                i++;
+                continue;
+            }
+
+            while (p < len && /\s/.test(text.charAt(p))) p++;
+            if (p < len && text.charCodeAt(p) === 58) { // ':'
+                p++;
+                while (p < len && /\s/.test(text.charAt(p))) p++;
+                var valStart = p;
+                while (p < len) {
+                    var vc = text.charCodeAt(p);
+                    if (vc === 59 || vc === 123 || vc === 125) break; // ';', '{', '}'
+                    p++;
+                }
+                if (p > valStart) {
+                    forEachQuotedString(text.slice(valStart, p), function (rawCand) {
+                        var candidate = rawCand.trim();
+                        if (/^(?:https?:\/\/|\/\/)/i.test(candidate)) {
+                            classifyUrlCandidate(candidate, urlsSet, hostsSet, null);
+                        }
+                    });
                 }
             }
+            i = p;
         }
     }
 
     function collectCssExternalUrls(cssText, urlsSet, hostsSet, relativeSet) {
         var text = String(cssText || '');
-        var re = /(?:url|src)\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s"']+))\s*\)|@import\s+(?:"([^"]+)"|'([^']+)')/gi;
-        var m;
-        while ((m = re.exec(text)) !== null) {
-            var candidate = m[1] || m[2] || m[3] || m[4] || m[5] || '';
-            classifyUrlCandidate(candidate, urlsSet, hostsSet, relativeSet);
+        var len = text.length;
+        // ASCII-only lowercasing keeps string length, so indexes stay valid on the original ("\u0130".toLowerCase() is two chars).
+        var lower = text.replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
+        var i = 0;
+        var noMoreDbl = false;
+        var noMoreSgl = false;
+        var unquotedFailUntil = -1;
+
+        while (i < len) {
+            var ch = lower.charCodeAt(i);
+            if ((ch === 117 && lower.startsWith('url(', i)) || (ch === 115 && lower.startsWith('src(', i))) {
+                var p = i + 4;
+                while (p < len && /\s/.test(text.charAt(p))) p++;
+                if (p < len) {
+                    var qc = text.charAt(p);
+                    if (qc === '"' || qc === "'") {
+                        if ((qc === '"' && !noMoreDbl) || (qc === "'" && !noMoreSgl)) {
+                            var qEnd = text.indexOf(qc, p + 1);
+                            if (qEnd === -1) {
+                                if (qc === '"') noMoreDbl = true;
+                                else noMoreSgl = true;
+                            } else if (qEnd > p + 1) {
+                                var afterWs = qEnd + 1;
+                                while (afterWs < len && /\s/.test(text.charAt(afterWs))) afterWs++;
+                                if (afterWs < len && text.charCodeAt(afterWs) === 41) { // ')'
+                                    classifyUrlCandidate(text.slice(p + 1, qEnd), urlsSet, hostsSet, relativeSet);
+                                    i = afterWs + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                    } else if (p >= unquotedFailUntil) {
+                        var uEnd = p;
+                        while (uEnd < len) {
+                            var uc = text.charAt(uEnd);
+                            if (uc === ')' || uc === '"' || uc === "'" || /\s/.test(uc)) break;
+                            uEnd++;
+                        }
+                        if (uEnd > p) {
+                            var afterU = uEnd;
+                            while (afterU < len && /\s/.test(text.charAt(afterU))) afterU++;
+                            if (afterU < len && text.charCodeAt(afterU) === 41) { // ')'
+                                classifyUrlCandidate(text.slice(p, uEnd), urlsSet, hostsSet, relativeSet);
+                                i = afterU + 1;
+                                continue;
+                            }
+                        }
+                        if (uEnd > unquotedFailUntil) unquotedFailUntil = uEnd;
+                    }
+                }
+                i += 4;
+                continue;
+            }
+
+            if (ch === 64 && lower.startsWith('@import', i) && i + 7 < len && /\s/.test(text.charAt(i + 7))) {
+                var ip = i + 8;
+                while (ip < len && /\s/.test(text.charAt(ip))) ip++;
+                if (ip < len) {
+                    var iq = text.charAt(ip);
+                    if ((iq === '"' && !noMoreDbl) || (iq === "'" && !noMoreSgl)) {
+                        var iqEnd = text.indexOf(iq, ip + 1);
+                        if (iqEnd === -1) {
+                            if (iq === '"') noMoreDbl = true;
+                            else noMoreSgl = true;
+                        } else if (iqEnd > ip + 1) {
+                            classifyUrlCandidate(text.slice(ip + 1, iqEnd), urlsSet, hostsSet, relativeSet);
+                            i = iqEnd + 1;
+                            continue;
+                        }
+                    }
+                }
+                i += 7;
+                continue;
+            }
+
+            i++;
         }
+
         parseImageSetArgs(text, urlsSet, hostsSet, relativeSet);
         collectCustomPropStringUrls(text, urlsSet, hostsSet);
     }
@@ -1415,20 +1669,42 @@
     function collectHiddenCssClasses(cssText) {
         var hiddenClasses = Object.create(null);
         var text = String(cssText || '');
-        var ruleRe = /([^{}@]+)\{([^{}]+)\}/g;
-        var m;
-        while ((m = ruleRe.exec(text)) !== null) {
-            var sel = m[1];
-            var decls = m[2];
-            if (/(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(decls)) {
-                var clsRe = /^\s*\.([a-zA-Z0-9_-]+)\s*$/;
-                var parts = sel.split(',');
-                for (var i = 0; i < parts.length; i++) {
-                    var cm = clsRe.exec(parts[i]);
-                    if (cm) {
-                        hiddenClasses[cm[1]] = true;
+        var len = text.length;
+        var clsRe = /^\s*\.([a-zA-Z0-9_-]+)\s*$/;
+        var hideRe = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i;
+
+        // Single-pass O(n) scan equivalent to /([^{}@]+)\{([^{}]+)\}/g
+        var segStart = 0;
+        var inBlock = false;
+        var selStart = 0;
+        var selEnd = 0;
+        var blockStart = 0;
+
+        for (var i = 0; i < len; i++) {
+            var code = text.charCodeAt(i);
+            if (code === 64) { // '@'
+                segStart = i + 1;
+            } else if (code === 123) { // '{'
+                selStart = segStart;
+                selEnd = i;
+                blockStart = i + 1;
+                inBlock = true;
+                segStart = i + 1;
+            } else if (code === 125) { // '}'
+                if (inBlock && selEnd > selStart && i > blockStart) {
+                    var decls = text.slice(blockStart, i);
+                    if (hideRe.test(decls)) {
+                        var parts = text.slice(selStart, selEnd).split(',');
+                        for (var p = 0; p < parts.length; p++) {
+                            var cm = clsRe.exec(parts[p]);
+                            if (cm) {
+                                hiddenClasses[cm[1]] = true;
+                            }
+                        }
                     }
                 }
+                inBlock = false;
+                segStart = i + 1;
             }
         }
         return hiddenClasses;
@@ -1532,7 +1808,7 @@
             // Lightweight fallback for Node unit tests without DOMParser.
             var tagMatches = html.match(/<[a-zA-Z][a-zA-Z0-9:-]*\b/g) || [];
             elementCount = tagMatches.length;
-            var linkMatches = html.match(/<(?:a|area)\b[^>]*\bhref\s*=/gi) || [];
+            var linkMatches = html.match(/<(?:a|area)\b[^<>]*\bhref\s*=/gi) || [];
             linkCount = linkMatches.length;
             var clsRe = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
             var cm;
@@ -1654,6 +1930,7 @@
         normalizeProtocolRelativeUrl: normalizeProtocolRelativeUrl,
         classifyTailwindModeScriptSrc: classifyTailwindModeScriptSrc,
         isTailwindLoaderSrc: isTailwindLoaderSrc,
+        isTailwindMetadataSrc: isTailwindMetadataSrc,
         parseTailwindConfigData: parseTailwindConfigData,
         isTailwindConfigInlineScript: isTailwindConfigInlineScript,
         buildSafeTailwindConfigScript: buildSafeTailwindConfigScript,
@@ -1661,6 +1938,9 @@
         buildStage2Csp: buildStage2Csp,
         buildCompilerCsp: buildCompilerCsp,
         buildPreviewCsp: buildPreviewCsp,
+        normalizeSafeSandboxTokens: normalizeSafeSandboxTokens,
+        createSandboxedIframe: createSandboxedIframe,
+        setSandboxedIframeSrcdoc: setSandboxedIframeSrcdoc,
         stripNavigationHazardsInRoot: stripNavigationHazardsInRoot,
         stripUnsafeAttributesInRoot: stripUnsafeAttributesInRoot,
         serializeDocument: serializeDocument,

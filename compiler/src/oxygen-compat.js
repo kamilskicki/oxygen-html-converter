@@ -84,14 +84,17 @@ function hasUnsafeSvgDataUrl(val) {
   if (!val || val.indexOf('data:image/svg+xml') === -1) return false;
   // Oxygen strips outer quotes in url("data:image/svg+xml,...") inside selectors.css,
   // which breaks any non-base64 SVG data URI containing spaces, quotes, or parens.
-  const re = /url\(\s*(?:"(data:image\/svg\+xml[^"]*)"|'(data:image\/svg\+xml[^']*)'|(data:image\/svg\+xml[^)\s]*))\s*\)/gi;
-  let m;
-  while ((m = re.exec(val)) !== null) {
-    const inner = m[1] || m[2] || m[3] || '';
-    if (/;base64,/i.test(inner)) continue;
-    if (/[\s'"()<>]/.test(inner)) return true;
-  }
-  return false;
+  let found = false;
+  scanSvgDataUrls(val, (hit) => {
+    const inner = hit.unquotedInner || '';
+    if (/;base64,/i.test(inner)) return false;
+    if (/[\s'"()<>]/.test(inner)) {
+      found = true;
+      return true;
+    }
+    return false;
+  });
+  return found;
 }
 
 function moveWholePropsToLeftover(fin, bands, propsToMove, reason, stats) {

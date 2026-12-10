@@ -648,8 +648,9 @@ final class ImportService
                             $selRegRestore[$regKey] = $row;
                         }
                     }
+                    $evictedSel = 0;
                     if ($selRegRestore !== []) {
-                        $this->journal->recordSelectorsInRegistry($selRegRestore);
+                        $evictedSel = $this->journal->recordSelectorsInRegistry($selRegRestore);
                     }
 
                     $varRegRestore = [];
@@ -667,8 +668,9 @@ final class ImportService
                             $varRegRestore[$regKey] = $row;
                         }
                     }
+                    $evictedVar = 0;
                     if ($varRegRestore !== []) {
-                        $this->journal->recordVariablesInRegistry($varRegRestore);
+                        $evictedVar = $this->journal->recordVariablesInRegistry($varRegRestore);
                     }
 
                     $this->journal->deleteCleanupSnapshot();
@@ -719,6 +721,7 @@ final class ImportService
                         implode(', ', $skipped)
                     );
                 }
+                $this->appendRegistryEvictionNotices($notices, $evictedSel, $evictedVar);
 
                 return [
                     'success' => true,
@@ -1096,8 +1099,9 @@ final class ImportService
                     $registryUpdates[$ovEntry['name']] = $ovUpdate;
                 }
             }
+            $evictedSelectors = 0;
             if ($registryUpdates !== []) {
-                $this->journal->recordSelectorsInRegistry($registryUpdates);
+                $evictedSelectors = $this->journal->recordSelectorsInRegistry($registryUpdates);
             }
             if ($prunedDuringReplace['selectors'] !== []) {
                 $prunedNames = [];
@@ -1136,9 +1140,11 @@ final class ImportService
                     $varRegistryUpdates[$varRegKey] = $varUpdate;
                 }
             }
+            $evictedVariables = 0;
             if ($varRegistryUpdates !== []) {
-                $this->journal->recordVariablesInRegistry($varRegistryUpdates);
+                $evictedVariables = $this->journal->recordVariablesInRegistry($varRegistryUpdates);
             }
+            $this->appendRegistryEvictionNotices($notices, $evictedSelectors, $evictedVariables);
             if ($prunedDuringReplace['variables'] !== []) {
                 $prunedVarNames = [];
                 foreach ($prunedDuringReplace['variables'] as $prunedVarEntry) {
@@ -4279,6 +4285,43 @@ final class ImportService
 
         $this->journal->pruneSelectorsMissingIds($liveSelIds);
         $this->journal->pruneVariablesMissingIds($liveVarIds);
+    }
+
+    /**
+     * Surface registry cap eviction to the caller via operational notices so users know
+     * automatic undo and unused-class cleanup may not detect evicted older entries.
+     *
+     * @param list<string> $notices
+     */
+    private function appendRegistryEvictionNotices(array &$notices, int $evictedSelectors, int $evictedVariables): void
+    {
+        $cap = $this->journal->maxRegistryEntries();
+        if ($evictedSelectors > 0) {
+            $notices[] = sprintf(
+                /* translators: 1: number of evicted selector entries, 2: maximum tracked selector registry limit. */
+                _n(
+                    'Class tracking registry reached its %2$d-entry limit and dropped %1$d oldest entry. Automatic undo and unused-class cleanup may not detect older imported classes.',
+                    'Class tracking registry reached its %2$d-entry limit and dropped %1$d oldest entries. Automatic undo and unused-class cleanup may not detect older imported classes.',
+                    $evictedSelectors,
+                    'oxygen-html-converter'
+                ),
+                $evictedSelectors,
+                $cap
+            );
+        }
+        if ($evictedVariables > 0) {
+            $notices[] = sprintf(
+                /* translators: 1: number of evicted variable entries, 2: maximum tracked variable registry limit. */
+                _n(
+                    'Variable tracking registry reached its %2$d-entry limit and dropped %1$d oldest entry. Automatic undo and unused-class cleanup may not detect older imported variables.',
+                    'Variable tracking registry reached its %2$d-entry limit and dropped %1$d oldest entries. Automatic undo and unused-class cleanup may not detect older imported variables.',
+                    $evictedVariables,
+                    'oxygen-html-converter'
+                ),
+                $evictedVariables,
+                $cap
+            );
+        }
     }
 
     private function elapsedMs(int $startNs): float

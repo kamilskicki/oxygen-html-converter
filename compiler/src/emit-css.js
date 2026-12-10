@@ -124,14 +124,19 @@ function compactBorders(pMap) {
 
 function sanitizeCssValueForEmit(val) {
   if (!val || (val.indexOf('<') === -1 && val.indexOf('</') === -1)) return val;
-  let out = val.replace(
-    /url\(\s*("data:image\/svg\+xml[^"]*"|'data:image\/svg\+xml[^']*'|data:image\/svg\+xml[^)\s]*)\s*\)/gi,
-    (m, inner) => {
-      if (/;base64,/i.test(inner)) return m;
-      const encoded = inner.replace(/</g, '%3C').replace(/>/g, '%3E');
-      return 'url(' + encoded + ')';
+  let out = '';
+  let last = 0;
+  scanSvgDataUrls(val, (hit) => {
+    out += val.slice(last, hit.start);
+    if (/;base64,/i.test(hit.rawInner)) {
+      out += val.slice(hit.start, hit.end);
+    } else {
+      const encoded = hit.rawInner.replace(/</g, '%3C').replace(/>/g, '%3E');
+      out += 'url(' + encoded + ')';
     }
-  );
+    last = hit.end;
+  });
+  out = last === 0 ? val : (out + val.slice(last));
   if (out.indexOf('</') !== -1) {
     out = out.replace(/<\//g, '\\3c /');
   }
@@ -355,7 +360,7 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
   // 4. Verbatim @media rules
   const leftoverLines = [];
   for (let i = 0; i < fontImports.length; i++) {
-    leftoverLines.push('@import url("' + fontImports[i].replace(/"/g, '\\"') + '");');
+    leftoverLines.push('@import url("' + escapeCssString(fontImports[i], '"') + '");');
   }
   for (let i = 0; i < usedFontFaces.length; i++) {
     leftoverLines.push(usedFontFaces[i]);

@@ -509,17 +509,126 @@ function hashBase36(str, len) {
   return combined.slice(0, len || 5);
 }
 
+function trimChar(str, ch) {
+  let start = 0;
+  let end = str.length;
+  while (start < end && str[start] === ch) start++;
+  while (end > start && str[end - 1] === ch) end--;
+  return start === 0 && end === str.length ? str : str.slice(start, end);
+}
+
+function trimEndChar(str, ch) {
+  let end = str.length;
+  while (end > 0 && str[end - 1] === ch) end--;
+  return end === str.length ? str : str.slice(0, end);
+}
+
+function matchCssRemAt(str, start) {
+  const len = str.length;
+  let p = start;
+  if (p < len && (str[p] === '+' || str[p] === '-')) p++;
+  const digitStart = p;
+  while (p < len && str.charCodeAt(p) >= 48 && str.charCodeAt(p) <= 57) p++;
+  const hasInt = p > digitStart;
+  if (p < len && str[p] === '.') {
+    p++;
+    const fracStart = p;
+    while (p < len && str.charCodeAt(p) >= 48 && str.charCodeAt(p) <= 57) p++;
+    if (!hasInt && p === fracStart) return null;
+  } else if (!hasInt) {
+    return null;
+  }
+  const numEnd = p;
+  if (p + 3 > len || str.slice(p, p + 3).toLowerCase() !== 'rem') return null;
+  p += 3;
+  if (p < len && /[a-zA-Z0-9_-]/.test(str[p])) return null;
+  return { numStr: str.slice(start, numEnd), totalLen: p - start };
+}
+
+function scanSvgDataUrls(val, visitor) {
+  if (!val || val.length < 23) return;
+  // ASCII-only lowercasing keeps string length, so indexes stay valid on the original ("\u0130".toLowerCase() is two chars).
+  const lower = val.replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
+  if (lower.indexOf('data:image/svg+xml') === -1) return;
+  const len = val.length;
+  const lastCloseParen = val.lastIndexOf(')');
+  if (lastCloseParen === -1) return;
+
+  let i = 0;
+  let noMoreDbl = false;
+  let noMoreSgl = false;
+  let unquotedFailUntil = -1;
+
+  while (i < lastCloseParen) {
+    const idx = lower.indexOf('url(', i);
+    if (idx === -1 || idx >= lastCloseParen) break;
+
+    let p = idx + 4;
+    while (p < len && /\s/.test(val[p])) p++;
+    if (p >= lastCloseParen) break;
+
+    const ch = val[p];
+    if (ch === '"' || ch === "'") {
+      if ((ch === '"' && !noMoreDbl) || (ch === "'" && !noMoreSgl)) {
+        if (lower.startsWith('data:image/svg+xml', p + 1)) {
+          const qEnd = val.indexOf(ch, p + 1);
+          if (qEnd === -1) {
+            if (ch === '"') noMoreDbl = true;
+            else noMoreSgl = true;
+          } else {
+            let afterWs = qEnd + 1;
+            while (afterWs < len && /\s/.test(val[afterWs])) afterWs++;
+            if (afterWs < len && val[afterWs] === ')') {
+              const stop = visitor({
+                start: idx,
+                end: afterWs + 1,
+                rawInner: val.slice(p, qEnd + 1),
+                unquotedInner: val.slice(p + 1, qEnd)
+              });
+              if (stop === true) return;
+              i = afterWs + 1;
+              continue;
+            }
+          }
+        }
+      }
+      i = idx + 4;
+      continue;
+    }
+
+    if (p >= unquotedFailUntil && lower.startsWith('data:image/svg+xml', p)) {
+      let uEnd = p + 18;
+      while (uEnd < len && val[uEnd] !== ')' && !/\s/.test(val[uEnd])) uEnd++;
+      let afterWs = uEnd;
+      while (afterWs < len && /\s/.test(val[afterWs])) afterWs++;
+      if (afterWs < len && val[afterWs] === ')') {
+        const inner = val.slice(p, uEnd);
+        const stop = visitor({
+          start: idx,
+          end: afterWs + 1,
+          rawInner: inner,
+          unquotedInner: inner
+        });
+        if (stop === true) return;
+        i = afterWs + 1;
+        continue;
+      }
+      unquotedFailUntil = Math.max(unquotedFailUntil, uEnd);
+    }
+    i = idx + 4;
+  }
+}
+
 function sanitizeSemantic(raw) {
   if (!raw) return '';
-  const cleaned = String(raw)
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-{2,}/g, '-');
+  const cleaned = trimChar(
+    String(raw).toLowerCase().replace(/[^a-z0-9_-]+/g, '-'),
+    '-'
+  ).replace(/-{2,}/g, '-');
   if (!cleaned || /^[0-9]/.test(cleaned)) {
     return cleaned ? 'el-' + cleaned : '';
   }
-  return cleaned.slice(0, 28).replace(/-+$/, '');
+  return trimEndChar(cleaned.slice(0, 28), '-');
 }
 
 function isUtilityOrStateClass(cls) {
@@ -726,6 +835,34 @@ function trackClassifiedUrl(info, tracker) {
   }
 }
 
+function escapeCssString(str, quote) {
+  const q = quote === "'" ? "'" : '"';
+  const s = String(str == null ? '' : str);
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    const code = s.charCodeAt(i);
+    if (ch === '\\') {
+      out += '\\\\';
+    } else if (ch === q) {
+      out += '\\' + q;
+    } else if (code === 0x0a) {
+      out += '\\a ';
+    } else if (code === 0x0d) {
+      out += '\\d ';
+    } else if (code === 0x0c) {
+      out += '\\c ';
+    } else if (code === 0x00) {
+      out += '\\fffd ';
+    } else if (ch === '<' && s[i + 1] === '/') {
+      out += '\\3c ';
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
   if (!val || typeof val !== 'string') return val;
   if (
@@ -756,7 +893,7 @@ function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
         const info = classifyAndNormalizeUrl(inner, baseUrl);
         trackClassifiedUrl(info, tracker);
         if (info.url && info.url !== inner) {
-          out += ch + info.url.replace(/\\/g, '\\\\').replace(new RegExp(ch, 'g'), '\\' + ch) + ch;
+          out += ch + escapeCssString(info.url, ch) + ch;
         } else {
           out += rawStr;
         }
@@ -785,7 +922,7 @@ function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
             const info = classifyAndNormalizeUrl(rawInner, baseUrl);
             trackClassifiedUrl(info, tracker);
             const emitted = info.url && info.url !== rawInner ? info.url : rawInner;
-            out += ident + '(' + (/[\s"'()\\]/.test(emitted) ? '"' + emitted.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"' : emitted) + ')';
+            out += ident + '(' + (/[\x00\s"'()\\]/.test(emitted) ? '"' + escapeCssString(emitted, '"') + '"' : emitted) + ')';
             i = close < len ? close + 1 : len;
             continue;
           }
@@ -1383,7 +1520,7 @@ function stripHoverHover(cond) {
   let s = cond;
   s = s.replace(/\(\s*(?:any-)?hover\s*:\s*hover\s*\)/gi, 'all');
   s = s.replace(/\ball\s+and\s+/gi, '');
-  s = s.replace(/\s+and\s+all\b/gi, '');
+  s = s.replace(/(?<!\s)\s+and\s+all\b/gi, '');
   return s.trim() || 'all';
 }
 
@@ -1412,12 +1549,96 @@ function isPureWidthMediaQuery(cond) {
 
 function extractWidthBreakpointsPx(cond) {
   const widths = [];
-  const re = /(\d*\.?\d+)\s*(px|em|rem|pt|cm|mm|in)\b/gi;
-  let m;
-  while ((m = re.exec(cond)) !== null) {
-    const val = parseFloat(m[1]);
+  const s = String(cond || '');
+  const len = s.length;
+  let i = 0;
+  // Track start of immediately preceding contiguous digit run so chained dots like `10.20.30px`
+  // match `20.30px` identically to /(\d*\.?\d+)\s*(px|...)\b/gi while keeping a single O(n) pass.
+  let prevDigitStart = -1;
+
+  while (i < len) {
+    const c = s.charCodeAt(i);
+    let numStart = -1;
+    let numEnd = -1;
+    let nextPrevDigitStart = -1;
+
+    if (c >= 48 && c <= 57) {
+      numStart = i;
+      i++;
+      while (i < len) {
+        const d = s.charCodeAt(i);
+        if (d >= 48 && d <= 57) i++;
+        else break;
+      }
+      if (i < len && s.charCodeAt(i) === 46 && i + 1 < len) {
+        const nextD = s.charCodeAt(i + 1);
+        if (nextD >= 48 && nextD <= 57) {
+          nextPrevDigitStart = i + 1;
+          i += 2;
+          while (i < len) {
+            const d = s.charCodeAt(i);
+            if (d >= 48 && d <= 57) i++;
+            else break;
+          }
+        }
+      }
+      numEnd = i;
+    } else if (c === 46 && i + 1 < len) {
+      const nextD = s.charCodeAt(i + 1);
+      if (nextD >= 48 && nextD <= 57) {
+        numStart = prevDigitStart !== -1 ? prevDigitStart : i;
+        nextPrevDigitStart = i + 1;
+        i += 2;
+        while (i < len) {
+          const d = s.charCodeAt(i);
+          if (d >= 48 && d <= 57) i++;
+          else break;
+        }
+        numEnd = i;
+      } else {
+        prevDigitStart = -1;
+        i++;
+        continue;
+      }
+    } else {
+      prevDigitStart = -1;
+      i++;
+      continue;
+    }
+
+    // Advance past optional whitespace (never revisited on non-match because whitespace cannot start a number)
+    const afterNum = i;
+    while (i < len && /\s/.test(s[i])) i++;
+    if (i >= len) break;
+
+    let unit = '';
+    let unitLen = 0;
+    if (i + 3 <= len && s.slice(i, i + 3).toLowerCase() === 'rem') {
+      unit = 'rem';
+      unitLen = 3;
+    } else if (i + 2 <= len) {
+      const u2 = s.slice(i, i + 2).toLowerCase();
+      if (u2 === 'px' || u2 === 'em' || u2 === 'pt' || u2 === 'cm' || u2 === 'mm' || u2 === 'in') {
+        unit = u2;
+        unitLen = 2;
+      }
+    }
+    if (!unitLen) {
+      prevDigitStart = i === afterNum ? nextPrevDigitStart : -1;
+      continue;
+    }
+
+    // Require word boundary \b after unit (next char must not be [A-Za-z0-9_])
+    const afterUnit = i + unitLen;
+    if (afterUnit < len && /[A-Za-z0-9_]/.test(s[afterUnit])) {
+      prevDigitStart = -1;
+      continue;
+    }
+
+    i = afterUnit;
+    prevDigitStart = -1;
+    const val = parseFloat(s.slice(numStart, numEnd));
     if (!Number.isFinite(val) || val <= 0) continue;
-    const unit = m[2].toLowerCase();
     let px = val;
     if (unit === 'em' || unit === 'rem') px = val * 16;
     else if (unit === 'pt') px = val * (96 / 72);
@@ -1472,7 +1693,7 @@ function assignBandProbes(bands, extraWidths, strict) {
 }
 
 function parseMediaLengthPx(raw) {
-  const m = /^([+-]?(?:\d+\.?\d*|\.\d+))\s*(px|em|rem|pt|cm|mm|in|pc)?$/i.exec(String(raw || '').trim());
+  const m = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*(px|em|rem|pt|cm|mm|in|pc)?$/i.exec(String(raw || '').trim());
   if (!m) return null;
   const val = parseFloat(m[1]);
   if (!Number.isFinite(val)) return null;
@@ -1505,18 +1726,18 @@ function evalWidthFeatureAtPx(inner, w) {
     if (op === '=') return Math.abs(a - b) < 0.001;
     return false;
   }
-  const tri = /^(.+?)\s*(<=|>=|<|>|=)\s*width\s*(<=|>=|<|>|=)\s*(.+)$/.exec(s);
+  const tri = /^([^<>=]+)(<=|>=|<|>|=)\s*width\s*(<=|>=|<|>|=)([^<>=]+)$/.exec(s);
   if (tri) {
     const lo = parseMediaLengthPx(tri[1]);
     const hi = parseMediaLengthPx(tri[4]);
     return lo !== null && hi !== null && cmp(lo, tri[2], w) && cmp(w, tri[3], hi);
   }
-  const lhs = /^width\s*(<=|>=|<|>|=)\s*(.+)$/.exec(s);
+  const lhs = /^width\s*(<=|>=|<|>|=)([^<>=]+)$/.exec(s);
   if (lhs) {
     const px = parseMediaLengthPx(lhs[2]);
     return px !== null && cmp(w, lhs[1], px);
   }
-  const rhs = /^(.+?)\s*(<=|>=|<|>|=)\s*width$/.exec(s);
+  const rhs = /^([^<>=]+)(<=|>=|<|>|=)\s*width$/.exec(s);
   if (rhs) {
     const px = parseMediaLengthPx(rhs[1]);
     return px !== null && cmp(px, rhs[2], w);
@@ -1832,10 +2053,9 @@ function parseDeclBlock(cssText) {
       continue;
     }
     let important = false;
-    const impMatch = /\s*!important\s*$/i.exec(rawVal);
-    if (impMatch) {
+    if (/!important$/i.test(rawVal)) {
       important = true;
-      rawVal = rawVal.slice(0, impMatch.index).trim();
+      rawVal = rawVal.slice(0, -10).trim();
     }
     if (rawVal || (prop.startsWith('--') && rawSlice.length > 0)) {
       decls.push({ prop, value: rawVal || ' ', important });
@@ -1883,7 +2103,7 @@ function tryExpandVarBorderShorthand(prop, value, important) {
     const t = tokens[i];
     if (BORDER_STYLES.has(t.toLowerCase()) && style === null) {
       style = t;
-    } else if (/^(?:0|\d*\.?\d+(?:px|em|rem|%|pt|vw|vh)|thin|medium|thick)$/i.test(t) && width === null) {
+    } else if (/^(?:0|(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|pt|vw|vh)|thin|medium|thick)$/i.test(t) && width === null) {
       width = t;
     } else if (color === null) {
       color = t;
@@ -2094,21 +2314,181 @@ function resolveNestedSelector(parentSel, childSel) {
   return combined.join(', ');
 }
 
+function parseImportLayerPrefix(rest) {
+  if (!rest || rest.length < 5 || rest.slice(0, 5).toLowerCase() !== 'layer') {
+    return { layerName: null, rest: rest || '' };
+  }
+  if (rest.length === 5) {
+    return { layerName: '', rest: '' };
+  }
+  const afterKw = rest[5];
+  // CSS functional token `layer(<name>)` has no whitespace between `layer` and `(`.
+  if (afterKw === '(') {
+    const closeIdx = rest.indexOf(')', 6);
+    if (closeIdx === -1) {
+      return { layerName: null, rest };
+    }
+    const inner = rest.slice(6, closeIdx);
+    if (inner.indexOf('(') !== -1) {
+      return { layerName: null, rest };
+    }
+    return {
+      layerName: inner.trim(),
+      rest: rest.slice(closeIdx + 1).trim()
+    };
+  }
+  // Bare keyword `layer` must be followed by CSS whitespace (e.g. `layer print`, `layer (min-width: 600px)`).
+  // Identifiers like `layerx` or `layer-foo` are not the `layer` keyword.
+  if (afterKw === ' ' || afterKw === '\t' || afterKw === '\n' || afterKw === '\r' || afterKw === '\f') {
+    return {
+      layerName: '',
+      rest: rest.slice(6).trim()
+    };
+  }
+  return { layerName: null, rest };
+}
+
 function extractImportsFromCssText(cssText) {
   const imports = [];
-  const stripped = cssText.replace(/@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^)\s;]+))(?:\s*\))?([^;]*);/gi, (m, u1, u2, u3, tail) => {
-    const url = u1 || u2 || u3 || '';
-    let rest = (tail || '').trim();
-    let layerName = null;
-    const layerMatch = /^layer(?:\(\s*([^)]*)\s*\))?\b/i.exec(rest);
-    if (layerMatch) {
-      layerName = layerMatch[1] !== undefined ? layerMatch[1].trim() : '';
-      rest = rest.slice(layerMatch[0].length).trim();
+  if (!cssText || (cssText.indexOf('@') === -1)) {
+    return { imports, stripped: cssText || '' };
+  }
+
+  const len = cssText.length;
+  let out = '';
+  let i = 0;
+  let noMoreSemi = false;
+
+  while (i < len) {
+    const ch = cssText[i];
+
+    // Preserve CSS comments verbatim
+    if (ch === '/' && i + 1 < len && cssText[i + 1] === '*') {
+      const end = cssText.indexOf('*/', i + 2);
+      const next = end === -1 ? len : end + 2;
+      out += cssText.slice(i, next);
+      i = next;
+      continue;
     }
-    if (url) imports.push({ url: url.trim(), layerName, media: rest });
-    return '';
-  });
-  return { imports, stripped };
+
+    // Preserve string literals verbatim
+    if (ch === '"' || ch === "'") {
+      const next = skipString(cssText, i);
+      out += cssText.slice(i, next);
+      i = next;
+      continue;
+    }
+
+    // Match @import followed by whitespace (ASCII case-insensitive)
+    if (
+      !noMoreSemi &&
+      ch === '@' &&
+      i + 7 < len &&
+      cssText.slice(i, i + 7).toLowerCase() === '@import' &&
+      /\s/.test(cssText[i + 7])
+    ) {
+      let p = i + 7;
+      while (p < len && /\s/.test(cssText[p])) p++;
+
+      let hasUrlFn = false;
+      if (p + 4 <= len && cssText.slice(p, p + 4).toLowerCase() === 'url(') {
+        hasUrlFn = true;
+        p += 4;
+        while (p < len && /\s/.test(cssText[p])) p++;
+      }
+
+      let url = '';
+      let validUrl = false;
+      if (p < len && (cssText[p] === '"' || cssText[p] === "'")) {
+        const endStr = skipString(cssText, p);
+        if (endStr > p + 1 && cssText[endStr - 1] === cssText[p]) {
+          url = cssText.slice(p + 1, endStr - 1);
+          validUrl = url.length > 0;
+          p = endStr;
+        }
+      } else {
+        const uStart = p;
+        while (p < len && !/[\s);]/.test(cssText[p])) p++;
+        if (p > uStart) {
+          url = cssText.slice(uStart, p);
+          validUrl = true;
+        }
+      }
+
+      if (validUrl && hasUrlFn) {
+        while (p < len && /\s/.test(cssText[p])) p++;
+        if (p < len && cssText[p] === ')') {
+          p++;
+        } else {
+          validUrl = false;
+        }
+      }
+
+      if (validUrl) {
+        const tailStart = p;
+        let semiIdx = -1;
+        let parenDepth = 0;
+        while (p < len) {
+          const c = cssText[p];
+          if (c === '"' || c === "'") {
+            p = skipString(cssText, p);
+            continue;
+          }
+          if (c === '/' && p + 1 < len && cssText[p + 1] === '*') {
+            const cEnd = cssText.indexOf('*/', p + 2);
+            p = cEnd === -1 ? len : cEnd + 2;
+            continue;
+          }
+          if (c === '(') {
+            parenDepth++;
+            p++;
+            continue;
+          }
+          if (c === ')' && parenDepth > 0) {
+            parenDepth--;
+            p++;
+            continue;
+          }
+          if (c === ';' && parenDepth === 0) {
+            semiIdx = p;
+            break;
+          }
+          if ((c === '{' || c === '}') && parenDepth === 0) {
+            break;
+          }
+          p++;
+        }
+
+        if (semiIdx !== -1) {
+          const parsedLayer = parseImportLayerPrefix(cssText.slice(tailStart, semiIdx).trim());
+          const layerName = parsedLayer.layerName;
+          const rest = parsedLayer.rest;
+          if (url) imports.push({ url: url.trim(), layerName, media: rest });
+          i = semiIdx + 1;
+          continue;
+        }
+        if (p >= len) {
+          noMoreSemi = true;
+        }
+      }
+      // Malformed @import: emit up to p (or at least '@') and keep scanning linearly
+      const advance = Math.max(i + 1, p);
+      out += cssText.slice(i, advance);
+      i = advance;
+      continue;
+    }
+
+    const start = i;
+    i++;
+    while (i < len) {
+      const c = cssText[i];
+      if (c === '@' || c === '"' || c === "'" || c === '/') break;
+      i++;
+    }
+    out += cssText.slice(start, i);
+  }
+
+  return { imports, stripped: out };
 }
 
 function recordFailedResource(reportData, kind, url, reason) {
@@ -2649,10 +3029,27 @@ function rewriteRootTagsForShadow(cssText, outerRootFontSizePx) {
   // If outer page changed html font-size away from 16px, convert rem in hostResetCss
   // so shadow probe evaluates rem relative to a clean 16px iframe root.
   if (Number.isFinite(outerRootFontSizePx) && Math.abs(outerRootFontSizePx - 16) > 0.05 && /rem\b/i.test(src)) {
-    src = src.replace(/(?<![a-zA-Z0-9_.])([+-]?(?:\d+\.?\d*|\.\d+))rem(?![a-zA-Z0-9_-])/gi, (_, n) => {
-      const val = parseFloat(n);
-      return Number.isFinite(val) ? formatNum(val * 16) + 'px' : _ ;
-    });
+    let rewritten = '';
+    let pos = 0;
+    const sLen = src.length;
+    while (pos < sLen) {
+      const ch = src[pos];
+      if ((ch >= '0' && ch <= '9') || ch === '.' || ch === '+' || ch === '-') {
+        const prev = pos > 0 ? src[pos - 1] : '';
+        if (!/[a-zA-Z0-9_.]/.test(prev)) {
+          const m = matchCssRemAt(src, pos);
+          if (m) {
+            const val = parseFloat(m.numStr);
+            rewritten += Number.isFinite(val) ? (formatNum(val * 16) + 'px') : src.slice(pos, pos + m.totalLen);
+            pos += m.totalLen;
+            continue;
+          }
+        }
+      }
+      rewritten += ch;
+      pos++;
+    }
+    src = rewritten;
   }
 
   let out = '';
@@ -3241,7 +3638,7 @@ function createHostDefaultInspector(hostResetCss) {
     // Never elide a fixed px/rem length against an em-scaled host default (e.g. classic.css p{margin:1em} vs margin-top:16px on 14.4px p)
     if (hostCache.get(key).scalesWithEm.has(prop)) {
       const low = rawVal.trim().toLowerCase();
-      if (low !== 'initial' && low !== 'unset' && !/^-?\d*\.?\d+em$/.test(low)) {
+      if (low !== 'initial' && low !== 'unset' && !/^-?(?:\d+(?:\.\d+)?|\.\d+)em$/.test(low)) {
         return false;
       }
     }
@@ -4425,9 +4822,9 @@ function rewriteRemInCssValue(val, mode, ratio, remVarName) {
     const prev = i > 0 ? val[i - 1] : '';
     const canStartNum = !/[a-zA-Z0-9_.]/.test(prev);
     if (canStartNum && (/[0-9.]/.test(ch) || ((ch === '-' || ch === '+') && i + 1 < len && /[0-9.]/.test(val[i + 1])))) {
-      const m = /^([+-]?(?:\d+\.?\d*|\.\d+))rem(?![a-zA-Z0-9_-])/i.exec(val.slice(i));
+      const m = matchCssRemAt(val, i);
       if (m) {
-        const num = parseFloat(m[1]);
+        const num = parseFloat(m.numStr);
         if (Number.isFinite(num)) {
           count++;
           if (num === 0) {
@@ -4439,7 +4836,7 @@ function rewriteRemInCssValue(val, mode, ratio, remVarName) {
             const expr = num + ' * var(' + remVarName + ')';
             out += calcDepth > 0 ? '(' + expr + ')' : 'calc(' + expr + ')';
           }
-          i += m[0].length;
+          i += m.totalLen;
           continue;
         }
       }
@@ -4485,7 +4882,7 @@ function rewriteRemUnitsIfNeeded(htmlFin, rootFin, allFins, bands, keyframes, pr
 
   function normalizeHtmlFsForVar(val) {
     if (!val) return '1rem';
-    const pct = /^(\d*\.?\d+)%$/.exec(val.trim());
+    const pct = /^((?:\d+(?:\.\d+)?|\.\d+))%$/.exec(val.trim());
     if (pct) return parseFloat((parseFloat(pct[1]) / 100).toFixed(6)) + 'rem';
     return val;
   }
@@ -4706,14 +5103,17 @@ function hasUnsafeSvgDataUrl(val) {
   if (!val || val.indexOf('data:image/svg+xml') === -1) return false;
   // Oxygen strips outer quotes in url("data:image/svg+xml,...") inside selectors.css,
   // which breaks any non-base64 SVG data URI containing spaces, quotes, or parens.
-  const re = /url\(\s*(?:"(data:image\/svg\+xml[^"]*)"|'(data:image\/svg\+xml[^']*)'|(data:image\/svg\+xml[^)\s]*))\s*\)/gi;
-  let m;
-  while ((m = re.exec(val)) !== null) {
-    const inner = m[1] || m[2] || m[3] || '';
-    if (/;base64,/i.test(inner)) continue;
-    if (/[\s'"()<>]/.test(inner)) return true;
-  }
-  return false;
+  let found = false;
+  scanSvgDataUrls(val, (hit) => {
+    const inner = hit.unquotedInner || '';
+    if (/;base64,/i.test(inner)) return false;
+    if (/[\s'"()<>]/.test(inner)) {
+      found = true;
+      return true;
+    }
+    return false;
+  });
+  return found;
 }
 
 function moveWholePropsToLeftover(fin, bands, propsToMove, reason, stats) {
@@ -5130,8 +5530,8 @@ function isZeroCssLength(val) {
 function addCssLengths(a, b) {
   if (!a || isZeroCssLength(a)) return b || '0px';
   if (!b || isZeroCssLength(b)) return a;
-  const ma = /^(-?\d*\.?\d+)(px|rem|em|%|vw|vh)$/i.exec(a.trim());
-  const mb = /^(-?\d*\.?\d+)(px|rem|em|%|vw|vh)$/i.exec(b.trim());
+  const ma = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|rem|em|%|vw|vh)$/i.exec(a.trim());
+  const mb = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|rem|em|%|vw|vh)$/i.exec(b.trim());
   if (ma && mb && ma[2].toLowerCase() === mb[2].toLowerCase()) {
     const sum = parseFloat((parseFloat(ma[1]) + parseFloat(mb[1])).toFixed(4));
     return sum + ma[2].toLowerCase();
@@ -6486,12 +6886,67 @@ function simplifyTransformValue(val) {
 
 function cleanTwEmptyHack(val) {
   if (!val) return '';
-  if (val.indexOf('--tw-empty') !== -1) {
-    const cleaned = val.replace(/var\(\s*--tw-empty\s*,\s*(?:\/\*[\s\S]*?\*\/\s*)*\)/gi, '');
-    if (cleaned.trim() === '') return '';
-    return cleaned;
+  if (val.indexOf('--tw-empty') === -1) return val;
+
+  const len = val.length;
+  let out = '';
+  let i = 0;
+
+  while (i < len) {
+    const ch = val.charCodeAt(i);
+    // Match 'var(' case-insensitively (ASCII only, so indices stay exact).
+    if (
+      (ch === 118 || ch === 86) && // v / V
+      i + 3 < len &&
+      (val.charCodeAt(i + 1) === 97 || val.charCodeAt(i + 1) === 65) && // a / A
+      (val.charCodeAt(i + 2) === 114 || val.charCodeAt(i + 2) === 82) && // r / R
+      val.charCodeAt(i + 3) === 40 // (
+    ) {
+      let p = i + 4;
+      while (p < len && /\s/.test(val[p])) p++;
+      if (val.startsWith('--tw-empty', p)) {
+        p += 10;
+        while (p < len && /\s/.test(val[p])) p++;
+        if (p < len && val.charCodeAt(p) === 44) { // ','
+          p++;
+          let unclosedComment = false;
+          while (p < len) {
+            while (p < len && /\s/.test(val[p])) p++;
+            if (p + 1 < len && val.charCodeAt(p) === 47 && val.charCodeAt(p + 1) === 42) { // '/*'
+              const closeIdx = val.indexOf('*/', p + 2);
+              if (closeIdx === -1) {
+                unclosedComment = true;
+                p = len;
+                break;
+              }
+              p = closeIdx + 2;
+              continue;
+            }
+            break;
+          }
+          if (!unclosedComment && p < len && val.charCodeAt(p) === 41) { // ')'
+            i = p + 1;
+            continue;
+          }
+        }
+      }
+      out += val.slice(i, p);
+      i = p;
+      continue;
+    }
+
+    const start = i;
+    i++;
+    while (i < len) {
+      const c = val.charCodeAt(i);
+      if (c === 118 || c === 86) break;
+      i++;
+    }
+    out += val.slice(start, i);
   }
-  return val;
+
+  if (out.trim() === '') return '';
+  return out;
 }
 
 function unwrapNestedCalc(val) {
@@ -6563,8 +7018,8 @@ function zeroForCssUnit(unit) {
 
 function simplifyCalcExprBody(rawBody) {
   let s = rawBody.replace(/\s+/g, ' ').trim();
-  const NUM = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))';
-  const DIM = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))(px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)';
+  const NUM = '([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))';
+  const DIM = '([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+))(px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)';
 
   for (let pass = 0; pass < 8; pass++) {
     const prev = s;
@@ -6583,7 +7038,7 @@ function simplifyCalcExprBody(rawBody) {
     });
 
     // 2. Single-token parens: (2rem) -> 2rem, (1) -> 1
-    s = s.replace(/\(\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[a-z%]+)?)\s*\)/gi, '$1');
+    s = s.replace(/\(\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[a-z%]+)?)\s*\)/gi, '$1');
 
     // 3. Dimension * 0 or 0 * Dimension (only when isolated from other * or /)
     s = s.replace(new RegExp('(^|[\\s(+-])' + DIM + '\\s*\\*\\s*0(?:\\.0+)?(?=$|[\\s)+-])', 'gi'), (_, pre, _n, unit) => {
@@ -6657,7 +7112,7 @@ function simplifyCalcInValue(val) {
       const end = skipBalanced(flat, i + 4, '(', ')');
       const inner = flat.slice(i + 5, end - 1);
       const simp = simplifyCalcExprBody(inner);
-      if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)?$/i.test(simp)) {
+      if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:px|rem|em|%|vw|vh|vmin|vmax|ch|ex|cm|mm|in|pt|pc|deg|rad|grad|turn|s|ms)?$/i.test(simp)) {
         out += simp;
       } else {
         out += 'calc(' + simp + ')';
@@ -7223,8 +7678,8 @@ function isSafeToElideInheritedProp(prop, val, parentVal, canonicalize) {
   if (RELATIVE_INH_VALUE_RE.test(val) || RELATIVE_INH_VALUE_RE.test(parentVal)) return false;
 
   if (prop === 'line-height') {
-    const uNum = /^\d*\.?\d+$/;
-    const pxNum = /^\d*\.?\d+px$/i;
+    const uNum = /^(?:\d+(?:\.\d+)?|\.\d+)$/;
+    const pxNum = /^(?:\d+(?:\.\d+)?|\.\d+)px$/i;
     if (val === 'normal' && parentVal === 'normal') return true;
     if (uNum.test(val) && uNum.test(parentVal)) {
       return Math.abs(parseFloat(val) - parseFloat(parentVal)) < 0.0001;
@@ -7925,7 +8380,7 @@ const RADIUS_TOKEN_PROPS = new Set([
 ]);
 
 const CONCRETE_COLOR_RE = /^(?:#[0-9a-f]{3,8}|rgba?\([^()]+\)|hsla?\([^()]+\)|oklch\([^()]+\)|oklab\([^()]+\))$/i;
-const CONCRETE_LEN_RE = /^\d*\.?\d+(?:px|rem)$/i;
+const CONCRETE_LEN_RE = /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|rem)$/i;
 
 function isTrivialTokenColor(val) {
   const s = val.replace(/\s+/g, '').toLowerCase();
@@ -8996,14 +9451,19 @@ function compactBorders(pMap) {
 
 function sanitizeCssValueForEmit(val) {
   if (!val || (val.indexOf('<') === -1 && val.indexOf('</') === -1)) return val;
-  let out = val.replace(
-    /url\(\s*("data:image\/svg\+xml[^"]*"|'data:image\/svg\+xml[^']*'|data:image\/svg\+xml[^)\s]*)\s*\)/gi,
-    (m, inner) => {
-      if (/;base64,/i.test(inner)) return m;
-      const encoded = inner.replace(/</g, '%3C').replace(/>/g, '%3E');
-      return 'url(' + encoded + ')';
+  let out = '';
+  let last = 0;
+  scanSvgDataUrls(val, (hit) => {
+    out += val.slice(last, hit.start);
+    if (/;base64,/i.test(hit.rawInner)) {
+      out += val.slice(hit.start, hit.end);
+    } else {
+      const encoded = hit.rawInner.replace(/</g, '%3C').replace(/>/g, '%3E');
+      out += 'url(' + encoded + ')';
     }
-  );
+    last = hit.end;
+  });
+  out = last === 0 ? val : (out + val.slice(last));
   if (out.indexOf('</') !== -1) {
     out = out.replace(/<\//g, '\\3c /');
   }
@@ -9227,7 +9687,7 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
   // 4. Verbatim @media rules
   const leftoverLines = [];
   for (let i = 0; i < fontImports.length; i++) {
-    leftoverLines.push('@import url("' + fontImports[i].replace(/"/g, '\\"') + '");');
+    leftoverLines.push('@import url("' + escapeCssString(fontImports[i], '"') + '");');
   }
   for (let i = 0; i < usedFontFaces.length; i++) {
     leftoverLines.push(usedFontFaces[i]);
@@ -9415,16 +9875,38 @@ function escapeHtmlAttr(str) {
     .replace(/>/g, '&gt;');
 }
 
-function isUnsafeUrl(val) {
+const ALLOWED_RASTER_DATA_MIMES = new Set([
+  'image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/avif'
+]);
+
+function isAllowedDataUrl(compactLower, allowSvgImage) {
+  const commaIdx = compactLower.indexOf(',');
+  if (commaIdx === -1) return false;
+  const meta = compactLower.slice(5, commaIdx);
+  const semiIdx = meta.indexOf(';');
+  const mime = semiIdx === -1 ? meta : meta.slice(0, semiIdx);
+  if (ALLOWED_RASTER_DATA_MIMES.has(mime)) {
+    return true;
+  }
+  if (allowSvgImage && mime === 'image/svg+xml') {
+    return true;
+  }
+  return (
+    /^(?:font\/|application\/font-)[a-z0-9._-]+$/.test(mime) &&
+    mime.indexOf('svg') === -1 &&
+    mime.indexOf('xml') === -1 &&
+    mime.indexOf('html') === -1
+  );
+}
+
+function isUnsafeUrl(val, opts) {
   if (!val) return false;
   const compact = String(val).replace(/[\x00-\x20]+/g, '').toLowerCase();
+  const allowSvgImage = Boolean(opts && opts.allowSvgImage);
   return (
     compact.startsWith('javascript:') ||
     compact.startsWith('vbscript:') ||
-    compact.startsWith('data:text/html') ||
-    compact.startsWith('data:application/xhtml') ||
-    compact.startsWith('data:text/javascript') ||
-    compact.startsWith('data:application/javascript')
+    (compact.startsWith('data:') && !isAllowedDataUrl(compact, allowSvgImage))
   );
 }
 
@@ -9520,7 +10002,7 @@ function normalizeSrcsetAttr(rawSrcset, baseUrl, urlTracker) {
     let urlToken = s.slice(start, i);
     let desc = '';
     if (urlToken.endsWith(',')) {
-      urlToken = urlToken.replace(/,+$/, '');
+      urlToken = trimEndChar(urlToken, ',');
     } else {
       const descStart = i;
       let paren = 0;
@@ -9838,7 +10320,7 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, svgBox
       if (lower === 'srcset') {
         val = normalizeSrcsetAttr(val, explicitBaseUrl, urlTracker);
       } else if (URL_ATTRS.has(lower)) {
-        if (isUnsafeUrl(val)) {
+        if (isUnsafeUrl(val, { allowSvgImage: tagLower === 'img' && lower === 'src' })) {
           val = '#';
         } else {
           const info = classifyAndNormalizeUrl(val, explicitBaseUrl);
@@ -9995,6 +10477,40 @@ function captureSvgBoxes() {
   return boxes;
 }
 
+function replaceHostFunctionalPseudo(sel, hostAttrSel) {
+  // ASCII-only lowercasing keeps string length, so indexes stay valid on the original ("\u0130".toLowerCase() is two chars).
+  const lower = sel.replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
+  if (lower.indexOf(':host(') === -1) return sel;
+  const len = sel.length;
+  let out = '';
+  let i = 0;
+  while (i < len) {
+    const idx = lower.indexOf(':host(', i);
+    if (idx === -1) {
+      out += sel.slice(i);
+      break;
+    }
+    const closeIdx = sel.indexOf(')', idx + 6);
+    if (closeIdx === -1) {
+      // No ')' anywhere in the remainder: no further :host(...) can match.
+      out += sel.slice(i);
+      break;
+    }
+    if (closeIdx === idx + 6) {
+      // Empty :host() does not match :host(<compound-selector>)
+      out += sel.slice(i, idx + 6);
+      i = idx + 6;
+      continue;
+    }
+    // Strip leading whitespace inside (...), preserving at least 1 char (matching greedy \s*([^)]+))
+    let innerStart = idx + 6;
+    while (innerStart < closeIdx - 1 && /\s/.test(sel[innerStart])) innerStart++;
+    out += sel.slice(i, idx) + hostAttrSel + sel.slice(innerStart, closeIdx);
+    i = closeIdx + 1;
+  }
+  return out;
+}
+
 function scopeShadowCssText(cssText, hostAttrSel) {
   if (!cssText || !cssText.trim()) return '';
   const clean = stripCssComments(cssText);
@@ -10034,7 +10550,7 @@ function scopeShadowCssText(cssText, hostAttrSel) {
           const s = sel.trim();
           if (!s) return s;
           if (/:host\b/i.test(s)) {
-            return s.replace(/:host\(\s*([^)]+)\s*\)/gi, hostAttrSel + '$1').replace(/:host\b/gi, hostAttrSel);
+            return replaceHostFunctionalPseudo(s, hostAttrSel).replace(/:host\b/gi, hostAttrSel);
           }
           return hostAttrSel + ' ' + s;
         }).filter(Boolean);
@@ -10180,6 +10696,34 @@ function inspectAndFlattenShadowDom(reportData) {
   };
 }
 
+function isTailwindCdnScriptUrl(rawSrc) {
+  const norm = normalizeProtocolRelativeUrl(rawSrc);
+  if (!norm) return false;
+  try {
+    const u = new URL(norm);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) {
+      return false;
+    }
+    const host = u.hostname.toLowerCase();
+    const pathname = u.pathname || '/';
+    if (pathname.indexOf('..') !== -1 || pathname.indexOf('%') !== -1 || pathname.indexOf('\\') !== -1) {
+      return false;
+    }
+    if (host === 'cdn.tailwindcss.com') {
+      return /^\/(?:[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?)?$/.test(pathname);
+    }
+    if (host === 'cdn.jsdelivr.net') {
+      return /^\/npm\/@tailwindcss\/browser@[0-9a-zA-Z._-]+(?:\/dist\/[a-zA-Z0-9._-]+\.js)?$/.test(pathname);
+    }
+    if (host === 'unpkg.com') {
+      return /^\/@tailwindcss\/browser@[0-9a-zA-Z._-]+(?:\/dist\/[a-zA-Z0-9._-]+\.js)?$/.test(pathname);
+    }
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
 function detectFailedTailwindCdn(options, collected, reportData) {
   if (options && options.scriptsPolicy === 'none') return;
   let twUrl = (options && typeof options.tailwindScriptUrl === 'string') ? options.tailwindScriptUrl : '';
@@ -10187,7 +10731,7 @@ function detectFailedTailwindCdn(options, collected, reportData) {
     const scripts = SAFE_DOM.docQSA(document, 'script[src]');
     for (let i = 0; i < scripts.length; i++) {
       const src = SAFE_DOM.getAttr(scripts[i], 'src') || '';
-      if (/cdn\.tailwindcss\.com|@tailwindcss\/browser|tailwindcss/i.test(src)) {
+      if (isTailwindCdnScriptUrl(src)) {
         twUrl = normalizeProtocolRelativeUrl(src);
         break;
       }

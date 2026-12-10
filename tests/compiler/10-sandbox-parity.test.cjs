@@ -50,10 +50,38 @@ const SYNTHETIC_EDGE_HTML = `<!doctype html><html><head><style>
   <a href="#top">Link</a>
 </body></html>`;
 
-function stripScriptsForDeterministicParity(rawHtml) {
-  return String(rawHtml)
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+async function stripScriptsForDeterministicParity(browser, rawHtmlList) {
+  const ctx = await browser.newContext({ javaScriptEnabled: true });
+  try {
+    const page = await ctx.newPage();
+    return await page.evaluate((docs) => {
+      function cleanRoot(root) {
+        if (!root) return;
+        const scripts = Array.from(root.querySelectorAll('script'));
+        for (const s of scripts) s.remove();
+        const all = root.querySelectorAll('*');
+        for (const el of all) {
+          for (const attr of Array.from(el.attributes)) {
+            if (attr.name.toLowerCase().startsWith('on')) {
+              el.removeAttribute(attr.name);
+            }
+          }
+          if (el.tagName.toLowerCase() === 'template' && el.content) {
+            cleanRoot(el.content);
+          }
+        }
+      }
+      const parser = new DOMParser();
+      return docs.map((raw) => {
+        const doc = parser.parseFromString(String(raw || ''), 'text/html');
+        cleanRoot(doc);
+        const dt = doc.doctype && doc.doctype.name ? `<!doctype ${doc.doctype.name}>\n` : '<!doctype html>\n';
+        return dt + (doc.documentElement ? doc.documentElement.outerHTML : '');
+      });
+    }, rawHtmlList);
+  } finally {
+    await ctx.close();
+  }
 }
 
 function escapeScriptTagClose(js) {
@@ -252,9 +280,11 @@ async function run() {
   const { server, baseUrl } = await startHostServer();
   const browser = await launchBrowser();
   try {
-    const cases = REPRESENTATIVE_FIXTURES.map((f) => ({
+    const rawFixtureHtmls = REPRESENTATIVE_FIXTURES.map((f) => fs.readFileSync(path.join(ROOT, f.relPath), 'utf8'));
+    const cleanedFixtureHtmls = await stripScriptsForDeterministicParity(browser, rawFixtureHtmls);
+    const cases = REPRESENTATIVE_FIXTURES.map((f, idx) => ({
       name: f.name,
-      html: stripScriptsForDeterministicParity(fs.readFileSync(path.join(ROOT, f.relPath), 'utf8')),
+      html: cleanedFixtureHtmls[idx],
       hostResetCss: loadHostResetCss(f.hostReset)
     }));
     cases.push({

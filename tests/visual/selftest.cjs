@@ -11,6 +11,12 @@ const path = require('path');
 const COMPARE_SCRIPT = path.join(__dirname, 'compare.cjs');
 const LINT_SCRIPT = path.join(__dirname, 'dialect-lint.cjs');
 const { diffLayout, alignTagLcs } = require(COMPARE_SCRIPT);
+const {
+  OXYGEN_PLACEHOLDER_MARKER,
+  compareImageLists,
+  compareImagePair,
+  isOxygenPlaceholderSrc,
+} = require('./image-integrity.cjs');
 
 function runNode(scriptPath, args) {
   return spawnSync(process.execPath, [scriptPath, ...args], {
@@ -241,17 +247,62 @@ function makeWarningsOnlyDoc() {
 `;
 }
 
+function makeLogoPage({ logoMarkup } = {}) {
+  const defaultLogoSrc =
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%230f766e'/%3E%3Cpath d='M6 19L11 9l4 7 3-4 4 7H6z' fill='%23ffffff'/%3E%3C/svg%3E";
+  const imgTag =
+    logoMarkup !== undefined
+      ? logoMarkup
+      : `<img id="brand-logo" alt="Meridian mark" width="28" height="28" src="${defaultLogoSrc}">`;
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Image Integrity Self-Test</title>
+  <style>
+    body { margin: 0; padding: 32px; background: #ffffff; color: #111827; font-family: sans-serif; min-height: 900px; }
+    .topbar { display: flex; align-items: center; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid #e2e8f0; }
+    .brand-title { font-size: 20px; font-weight: 700; margin: 0; }
+    .hero-block { margin-top: 32px; padding: 48px; background: #f8fafc; border-radius: 12px; min-height: 600px; }
+    .hero-block h1 { margin: 0 0 12px; font-size: 36px; }
+    .hero-block p { margin: 0; font-size: 16px; color: #475569; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    ${imgTag}
+    <span class="brand-title">Meridian Treasury</span>
+  </header>
+  <main class="hero-block">
+    <h1>Treasury Visibility Across Entities</h1>
+    <p>Large static content area ensuring a 28x28 logo swap stays well below the 2% full-page pixel threshold.</p>
+  </main>
+</body>
+</html>
+`;
+}
+
 async function run() {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ohc-visual-selftest-'));
   const pairsDir = path.join(tmpRoot, 'pairs');
   const outIdentical = path.join(tmpRoot, 'out-identical');
   const outMutated = path.join(tmpRoot, 'out-mutated');
   const outLiveChrome = path.join(tmpRoot, 'out-live-chrome');
+  const outImgSwapped = path.join(tmpRoot, 'out-img-swapped');
+  const outImgPlaceholder = path.join(tmpRoot, 'out-img-placeholder');
+  const outImgMissing = path.join(tmpRoot, 'out-img-missing');
+  const outImgBroken = path.join(tmpRoot, 'out-img-broken');
+  const outImgEquiv = path.join(tmpRoot, 'out-img-equiv');
   const lintDir = path.join(tmpRoot, 'lint');
 
   fs.mkdirSync(path.join(pairsDir, 'identical'), { recursive: true });
   fs.mkdirSync(path.join(pairsDir, 'mutated'), { recursive: true });
   fs.mkdirSync(path.join(pairsDir, 'live-chrome'), { recursive: true });
+  fs.mkdirSync(path.join(pairsDir, 'img-swapped'), { recursive: true });
+  fs.mkdirSync(path.join(pairsDir, 'img-placeholder'), { recursive: true });
+  fs.mkdirSync(path.join(pairsDir, 'img-missing'), { recursive: true });
+  fs.mkdirSync(path.join(pairsDir, 'img-broken'), { recursive: true });
+  fs.mkdirSync(path.join(pairsDir, 'img-equiv'), { recursive: true });
   fs.mkdirSync(lintDir, { recursive: true });
 
   const results = [];
@@ -287,7 +338,7 @@ async function run() {
       assert.ok(fs.existsSync(check.artifacts.compiled), `Missing ${w}-compiled.png`);
       assert.ok(fs.existsSync(check.artifacts.diff), `Missing ${w}-diff.png`);
     }
-    results.push('PASS [1/7] compare.cjs identical pair: 0 mismatch, 0 height diff, 0 layout diffs at 1440 & 768px');
+    results.push('PASS [1/12] compare.cjs identical pair: 0 mismatch, 0 height diff, 0 layout diffs at 1440 & 768px');
 
     // 2. Mutated pair (heading color changed + shifted box + background change) -> fail & name element
     fs.writeFileSync(path.join(pairsDir, 'mutated', 'source.html'), baseHtml);
@@ -331,7 +382,7 @@ async function run() {
     );
     assert.strictEqual(headingOffender.boxDelta.dx, 48, 'Expected heading boxDelta.dx === 48');
     results.push(
-      `PASS [2/7] compare.cjs mutated pair: failed as expected (mismatch ${(mutCheck.mismatchRatio * 100).toFixed(2)}%, named "${headingOffender.selector}" with dx=+48 & color diff)`
+      `PASS [2/12] compare.cjs mutated pair: failed as expected (mismatch ${(mutCheck.mismatchRatio * 100).toFixed(2)}%, named "${headingOffender.selector}" with dx=+48 & color diff)`
     );
 
     // 3. Dialect lint on crafted dirty document -> flags rules 1-9 & exempts leftover rules 4-8
@@ -361,7 +412,7 @@ async function run() {
     }
     const countsSummary = dirtyFile.rules.map((r) => `R${r.rule}=${r.count}`).join(' ');
     results.push(
-      `PASS [3/7] dialect-lint.cjs dirty doc: flagged all rules 1-9 (${countsSummary}), dialect=${dirtyFile.dialectCssBytes}B leftover=${dirtyFile.leftoverCssBytes}B`
+      `PASS [3/12] dialect-lint.cjs dirty doc: flagged all rules 1-9 (${countsSummary}), dialect=${dirtyFile.dialectCssBytes}B leftover=${dirtyFile.leftoverCssBytes}B`
     );
 
     // 4. Dialect lint on clean document -> pass with 0 errors, 0 warnings
@@ -378,7 +429,7 @@ async function run() {
     assert.ok(cleanReport.files[0].dialectCssBytes > 0, 'Clean report should have dialectCssBytes > 0');
     assert.ok(cleanReport.files[0].leftoverCssBytes > 0, 'Clean report should have leftoverCssBytes > 0');
     results.push(
-      `PASS [4/7] dialect-lint.cjs clean doc: 0 errors, 0 warnings, dialect=${cleanReport.files[0].dialectCssBytes}B leftover=${cleanReport.files[0].leftoverCssBytes}B`
+      `PASS [4/12] dialect-lint.cjs clean doc: 0 errors, 0 warnings, dialect=${cleanReport.files[0].dialectCssBytes}B leftover=${cleanReport.files[0].leftoverCssBytes}B`
     );
 
     // 5. Dialect lint on warnings-only document -> exit 0 with warnings > 0
@@ -391,7 +442,7 @@ async function run() {
     assert.strictEqual(warnReport.passed, true, 'Warnings-only report should pass');
     assert.strictEqual(warnReport.totals.errors, 0, 'Warnings-only report should have 0 errors');
     assert.strictEqual(warnReport.totals.warnings, 3, `Expected 3 warnings (1 comma + 2 tailwind), got ${warnReport.totals.warnings}`);
-    results.push('PASS [5/7] dialect-lint.cjs warnings-only doc: exited 0 with 0 errors and 3 warnings');
+    results.push('PASS [5/12] dialect-lint.cjs warnings-only doc: exited 0 with 0 errors and 3 warnings');
 
     // 6. LCS layout alignment unit check: one inserted wrapper must not shift subsequent elements
     const makeEl = (tag, y, color = 'rgb(0, 0, 0)') => ({
@@ -425,7 +476,7 @@ async function run() {
     assert.strictEqual(lcsDiff.boxDiffCount, 0, 'Expected 0 box diffs after LCS alignment');
     assert.strictEqual(lcsDiff.styleDiffCount, 0, 'Expected 0 style diffs after LCS alignment');
     assert.strictEqual(lcsDiff.totalOffenders, 0, 'Expected 0 offenders after LCS alignment');
-    results.push('PASS [6/7] diffLayout LCS alignment: inserted wrapper skipped without shifting subsequent rows');
+    results.push('PASS [6/12] diffLayout LCS alignment: inserted wrapper skipped without shifting subsequent rows');
 
     // 7. Live-URL + --compiled-root + --hide: hides fixed chrome & skip-link, skips wrappers, LCS aligns extra SVG wrapper
     const liveHtml = makeLiveChromePage({ includeExtraWrapper: true });
@@ -460,12 +511,209 @@ async function run() {
     assert.strictEqual(liveCheck.layoutDiff.alignment, 'lcs', 'Expected LCS alignment for extra oxy-svg-icon2 wrapper');
     assert.strictEqual(liveCheck.layoutDiff.boxDiffCount, 0, 'Expected 0 boxDiffCount after LCS alignment');
     assert.strictEqual(liveCheck.layoutDiff.styleDiffCount, 0, 'Expected 0 styleDiffCount after LCS alignment');
-    results.push('PASS [7/7] compare.cjs compiled.url + --compiled-root + --hide: 0 mismatch, chrome hidden, LCS aligned');
+    results.push('PASS [7/12] compare.cjs compiled.url + --compiled-root + --hide: 0 mismatch, chrome hidden, LCS aligned');
+
+    // 8. Tiny logo swapped -> pixel diff far below 2% MUST STILL FAIL image integrity gate
+    const logoSourceHtml = makeLogoPage();
+    const swappedLogoSrc =
+      "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Ccircle cx='14' cy='14' r='13' fill='%23dc2626'/%3E%3C/svg%3E";
+    fs.writeFileSync(path.join(pairsDir, 'img-swapped', 'source.html'), logoSourceHtml);
+    fs.writeFileSync(
+      path.join(pairsDir, 'img-swapped', 'compiled.html'),
+      makeLogoPage({
+        logoMarkup: `<img id="brand-logo" alt="Meridian mark" width="28" height="28" src="${swappedLogoSrc}">`,
+      })
+    );
+    const swapRun = runNode(COMPARE_SCRIPT, [
+      '--pairs', pairsDir,
+      '--only', 'img-swapped',
+      '--widths', '1440',
+      '--out', outImgSwapped,
+      '--offline',
+    ]);
+    assert.notStrictEqual(swapRun.status, 0, 'Swapped tiny logo must exit non-zero even when pixel diff < 2%');
+    const swapSummary = JSON.parse(fs.readFileSync(path.join(outImgSwapped, 'summary.json'), 'utf8'));
+    assert.strictEqual(swapSummary.passed, false, 'Swapped tiny logo summary must fail');
+    const swapCheck = swapSummary.cases[0].widths['1440'];
+    assert.ok(
+      swapCheck.mismatchRatio < 0.005,
+      `Expected tiny logo pixel mismatch << 2% (<0.005), got ${swapCheck.mismatchRatio}`
+    );
+    assert.strictEqual(swapCheck.passed, false, 'Swapped tiny logo check must fail despite low pixel diff');
+    assert.strictEqual(swapCheck.imageCheck.passed, false, 'imageCheck must fail on swapped logo');
+    assert.strictEqual(swapCheck.imageCheck.failures.length, 1);
+    assert.strictEqual(swapCheck.imageCheck.failures[0].reason, 'image_pixel_mismatch');
+    assert.ok(
+      swapCheck.imageCheck.failures[0].selector.includes('img#brand-logo'),
+      `Expected selector to name img#brand-logo, got ${swapCheck.imageCheck.failures[0].selector}`
+    );
+    results.push(
+      `PASS [8/12] image integrity swapped tiny logo: failed despite ${(swapCheck.mismatchRatio * 100).toFixed(4)}% pixel diff (${swapCheck.imageCheck.failures[0].reason} on ${swapCheck.imageCheck.failures[0].selector})`
+    );
+
+    // 9. Oxygen grey placeholder SVG (M0 0h140v140H0z) -> explicitly flagged and fails even when pixel diff << 2%
+    const oxyPlaceholderSrc =
+      "data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' width='540' height='540' viewBox='0 0 140 140'%3e%3cpath d='M0 0h140v140H0z' fill='%23e5e7eb'/%3e%3cpath d='M88 82.46H51.8v-4.52l6.74-6.74a1.13 1.13 0 011.6 0l5.23 5.23 12.76-12.77a1.13 1.13 0 011.6 0L88 71.91z' fill='%23d1d5db'/%3e%3c/svg%3e";
+    fs.writeFileSync(path.join(pairsDir, 'img-placeholder', 'source.html'), logoSourceHtml);
+    fs.writeFileSync(
+      path.join(pairsDir, 'img-placeholder', 'compiled.html'),
+      makeLogoPage({
+        logoMarkup: `<img id="brand-logo" alt="Meridian mark" width="28" height="28" src="${oxyPlaceholderSrc}">`,
+      })
+    );
+    const phRun = runNode(COMPARE_SCRIPT, [
+      '--pairs', pairsDir,
+      '--only', 'img-placeholder',
+      '--widths', '1440',
+      '--out', outImgPlaceholder,
+      '--offline',
+    ]);
+    assert.notStrictEqual(phRun.status, 0, 'Oxygen placeholder image must fail compare.cjs');
+    const phSummary = JSON.parse(fs.readFileSync(path.join(outImgPlaceholder, 'summary.json'), 'utf8'));
+    const phCheck = phSummary.cases[0].widths['1440'];
+    assert.ok(phCheck.mismatchRatio < 0.005, `Expected placeholder mismatch << 2%, got ${phCheck.mismatchRatio}`);
+    assert.strictEqual(phCheck.passed, false);
+    assert.strictEqual(phCheck.imageCheck.passed, false);
+    assert.strictEqual(phCheck.imageCheck.failures[0].reason, 'oxygen_placeholder');
+    assert.strictEqual(phCheck.imageCheck.failures[0].oxygenPlaceholder, true);
+    assert.ok(phCheck.imageCheck.failures[0].message.includes(OXYGEN_PLACEHOLDER_MARKER));
+    results.push(
+      `PASS [9/12] image integrity Oxygen placeholder: explicitly flagged (${OXYGEN_PLACEHOLDER_MARKER}) despite ${(phCheck.mismatchRatio * 100).toFixed(4)}% pixel diff`
+    );
+
+    // 10. Missing <img> (replaced with <div>) & unloaded/broken <img> -> both fail image integrity gate
+    fs.writeFileSync(path.join(pairsDir, 'img-missing', 'source.html'), logoSourceHtml);
+    fs.writeFileSync(
+      path.join(pairsDir, 'img-missing', 'compiled.html'),
+      makeLogoPage({ logoMarkup: '<div id="brand-logo" style="width:28px;height:28px;background:#0f766e"></div>' })
+    );
+    const missRun = runNode(COMPARE_SCRIPT, [
+      '--pairs', pairsDir,
+      '--only', 'img-missing',
+      '--widths', '1440',
+      '--out', outImgMissing,
+      '--offline',
+    ]);
+    assert.notStrictEqual(missRun.status, 0, 'Missing <img> must fail');
+    const missSummary = JSON.parse(fs.readFileSync(path.join(outImgMissing, 'summary.json'), 'utf8'));
+    assert.strictEqual(missSummary.cases[0].widths['1440'].imageCheck.failures[0].reason, 'missing_img');
+
+    fs.writeFileSync(path.join(pairsDir, 'img-broken', 'source.html'), logoSourceHtml);
+    fs.writeFileSync(
+      path.join(pairsDir, 'img-broken', 'compiled.html'),
+      makeLogoPage({ logoMarkup: '<img id="brand-logo" alt="Meridian mark" width="28" height="28" src="data:image/png;base64,NOTVALID">' })
+    );
+    const brokenRun = runNode(COMPARE_SCRIPT, [
+      '--pairs', pairsDir,
+      '--only', 'img-broken',
+      '--widths', '1440',
+      '--out', outImgBroken,
+      '--offline',
+    ]);
+    assert.notStrictEqual(brokenRun.status, 0, 'Unloaded/broken <img> must fail');
+    const brokenSummary = JSON.parse(fs.readFileSync(path.join(outImgBroken, 'summary.json'), 'utf8'));
+    assert.strictEqual(brokenSummary.cases[0].widths['1440'].imageCheck.failures[0].reason, 'image_not_loaded');
+    results.push('PASS [10/12] image integrity missing & broken <img>: failed with missing_img and image_not_loaded');
+
+    // 11. Equivalent SVG data URI (percent-encoded in source vs base64 in compiled) -> passes with matching pixelHash
+    const equivRawSvg =
+      "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'><rect width='28' height='28' rx='6' fill='#0f766e'/><path d='M6 19L11 9l4 7 3-4 4 7H6z' fill='#ffffff'/></svg>";
+    const equivB64Src = 'data:image/svg+xml;base64,' + Buffer.from(equivRawSvg, 'utf8').toString('base64');
+    fs.writeFileSync(path.join(pairsDir, 'img-equiv', 'source.html'), logoSourceHtml);
+    fs.writeFileSync(
+      path.join(pairsDir, 'img-equiv', 'compiled.html'),
+      makeLogoPage({
+        logoMarkup: `<img id="brand-logo" alt="Meridian mark" width="28" height="28" src="${equivB64Src}">`,
+      })
+    );
+    const equivRun = runNode(COMPARE_SCRIPT, [
+      '--pairs', pairsDir,
+      '--only', 'img-equiv',
+      '--widths', '1440',
+      '--out', outImgEquiv,
+      '--offline',
+    ]);
+    assert.strictEqual(equivRun.status, 0, `Equivalent SVG data URI should exit 0:\n${equivRun.stdout}\n${equivRun.stderr}`);
+    const equivSummary = JSON.parse(fs.readFileSync(path.join(outImgEquiv, 'summary.json'), 'utf8'));
+    assert.strictEqual(equivSummary.passed, true);
+    assert.strictEqual(equivSummary.cases[0].widths['1440'].imageCheck.passed, true);
+    assert.strictEqual(equivSummary.cases[0].widths['1440'].imageCheck.totalSource, 1);
+    results.push('PASS [11/12] image integrity equivalent percent-encoded vs base64 SVG data URI: passed');
+
+    // 12. Tainted cross-origin fallback & wrong-element-kind unit checks
+    assert.strictEqual(isOxygenPlaceholderSrc(oxyPlaceholderSrc), true);
+    const taintedBase = {
+      index: 0,
+      tag: 'img',
+      id: 'hero-photo',
+      alt: 'Hero',
+      ohcClasses: [],
+      selector: 'img#hero-photo',
+      rawSrc: 'https://cdn.example.com/hero.jpg',
+      resolvedSrc: 'https://cdn.example.com/hero.jpg',
+      complete: true,
+      naturalWidth: 1200,
+      naturalHeight: 800,
+      pixelHash: null,
+      canvasTainted: true,
+      isOxygenPlaceholder: false,
+    };
+    assert.strictEqual(compareImageLists([taintedBase], [{ ...taintedBase }]).passed, true);
+    const badSrcRes = compareImageLists(
+      [taintedBase],
+      [{ ...taintedBase, rawSrc: 'https://cdn.example.com/other.jpg', resolvedSrc: 'https://cdn.example.com/other.jpg' }]
+    );
+    assert.strictEqual(badSrcRes.passed, false);
+    assert.strictEqual(badSrcRes.failures[0].reason, 'image_src_mismatch');
+    const badRatioRes = compareImageLists(
+      [taintedBase],
+      [{ ...taintedBase, naturalWidth: 800, naturalHeight: 800 }]
+    );
+    assert.strictEqual(badRatioRes.passed, false);
+    assert.strictEqual(badRatioRes.failures[0].reason, 'image_aspect_mismatch');
+    const wrongKindFail = compareImagePair(taintedBase, { ...taintedBase, tag: 'div' });
+    assert.strictEqual(wrongKindFail.reason, 'wrong_element_kind');
+    results.push('PASS [12/12] image integrity tainted cross-origin fallback & wrong_element_kind unit checks');
+
+    // 13. CodeQL #16/#19/#26-#29: dialect-lint URL schemes + single-pass entity decode + compare.cjs ephemeral temp dir
+    {
+      const { lintHtml } = require('./dialect-lint.cjs');
+      const schemeRes = lintHtml(
+        '<style>.ohc-a{color:#000}</style>' +
+          '<div class="ohc-a">' +
+          '<a href="vbscript:msgbox(1)">vb</a>' +
+          '<a href="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;">dh</a>' +
+          '<a href="data:image/svg+xml,&lt;svg/&gt;">ds</a>' +
+          '<a href="javascript&colon;alert(1)">js-ent</a>' +
+          '<a href="javascript&#38;colon;not-a-scheme">no-double-unescape</a>' +
+          '<img src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E" alt="ok">' +
+          '<img src="data:image/png;base64,AA==" alt="ok2">' +
+          '</div>',
+        'scheme-check.html'
+      );
+      const r2 = schemeRes.rules.find((r) => r.rule === 2);
+      assert.ok(r2, 'Expected Rule 2 entry');
+      assert.strictEqual(r2.count, 4, `Expected 4 unsafe URLs (vbscript, data:text/html, a[href=data:svg], js-ent), got ${r2.count}: ${JSON.stringify(r2.examples)}`);
+      assert.ok(!r2.examples.some((ex) => ex.includes('no-double-unescape')), 'Must not double-unescape &#38;colon;');
+      assert.ok(!r2.examples.some((ex) => ex.includes('data:image/png')), 'Allowed PNG data URI must pass');
+
+      const beforeTmp = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ohc-')));
+      const noOutRun = runNode(COMPARE_SCRIPT, [
+        '--pairs', pairsDir,
+        '--only', 'identical',
+        '--widths', '1440',
+        '--offline',
+      ]);
+      assert.strictEqual(noOutRun.status, 0, `compare.cjs without --out should exit 0:\n${noOutRun.stdout}\n${noOutRun.stderr}`);
+      const afterTmp = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ohc-') && !beforeTmp.has(n));
+      assert.deepStrictEqual(afterTmp, [], `compare.cjs must clean up its ephemeral ohc-* temp dir, left behind: ${JSON.stringify(afterTmp)}`);
+      results.push('PASS [13/13] dialect-lint URL schemes/entity decode & compare.cjs ephemeral temp dir cleanup');
+    }
 
     for (const line of results) {
       console.log(line);
     }
-    console.log('\nAll 7 self-test suites PASSED.');
+    console.log('\nAll 13 self-test suites PASSED.');
   } finally {
     if (server) {
       await new Promise((resolve) => server.close(resolve));

@@ -924,7 +924,7 @@
                 }
 
                 if (previewFrame) {
-                    previewFrame.srcdoc = compiled.previewDocument;
+                    sandbox.setSandboxedIframeSrcdoc(previewFrame, compiled.previewDocument, '');
                 }
                 reportUi.renderAnalysisReport(reportContainer, compiled.report, strings, compiled.facts, siteInfo.breakpoints);
                 var failedRes = (compiled.report && Array.isArray(compiled.report.failedResources))
@@ -1195,7 +1195,7 @@
                 resetFailedResourcesGate();
                 if (analysisSection) analysisSection.hidden = true;
                 if (resultSection) resultSection.hidden = true;
-                if (previewFrame) previewFrame.srcdoc = '';
+                if (previewFrame) sandbox.setSandboxedIframeSrcdoc(previewFrame, '', '');
                 setStatus('', '', false);
                 setInlineImportStatus('', false);
                 updateImportButtonState();

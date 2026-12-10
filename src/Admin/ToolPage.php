@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OxyHtmlConverter\Admin;
 
 use OxyHtmlConverter\Ajax\ImportController;
+use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Import\OxygenRuntime;
 use OxyHtmlConverter\Import\OxygenRuntimeInterface;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
@@ -370,7 +371,15 @@ final class ToolPage
                     <summary id="ohc-maintenance-heading"><?php echo esc_html__('Maintenance', 'oxygen-html-converter'); ?></summary>
                     <div class="ohc-maintenance-body">
                         <p class="description">
-                            <?php echo esc_html__('Deleting an imported page does not delete its classes. Scan for plugin-created classes and variables that are no longer used by any page, template, trashed post, or active selector rule.', 'oxygen-html-converter'); ?>
+                            <?php
+                            echo esc_html(
+                                sprintf(
+                                    /* translators: %s: formatted maximum number of tracked entries per registry (e.g. "5,000"). */
+                                    __('Deleting an imported page does not delete its classes. Scan for plugin-created classes and variables that are no longer used by any page, template, trashed post, or active selector rule. Up to %s most recently tracked classes and variables are remembered; older entries beyond that limit may not be detected by this scan.', 'oxygen-html-converter'),
+                                    number_format(ImportJournal::DEFAULT_MAX_REGISTRY_ENTRIES)
+                                )
+                            );
+                            ?>
                         </p>
 
                         <div class="ohc-actions">
@@ -594,6 +603,8 @@ final class ToolPage
                     'removed_svg_external_use' => __('Removed external SVG use reference', 'oxygen-html-converter'),
                     'removed_unsafe_svg_smil' => __('Removed unsafe SVG animation', 'oxygen-html-converter'),
                     'removed_attribute' => __('Removed unsafe HTML attribute', 'oxygen-html-converter'),
+                    'removed_image_src' => __('Image source removed', 'oxygen-html-converter'),
+                    'neutralized_url' => __('Neutralised disallowed URL attribute', 'oxygen-html-converter'),
                     'stripped_unsafe_url' => __('Stripped unsafe URL attribute', 'oxygen-html-converter'),
                     'stripped_unsafe_style' => __('Stripped unsafe inline style', 'oxygen-html-converter'),
                     'stripped_unsafe_css' => __('Stripped unsafe CSS rule or declaration', 'oxygen-html-converter'),

@@ -25,6 +25,40 @@ function captureSvgBoxes() {
   return boxes;
 }
 
+function replaceHostFunctionalPseudo(sel, hostAttrSel) {
+  // ASCII-only lowercasing keeps string length, so indexes stay valid on the original ("\u0130".toLowerCase() is two chars).
+  const lower = sel.replace(/[A-Z]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 32); });
+  if (lower.indexOf(':host(') === -1) return sel;
+  const len = sel.length;
+  let out = '';
+  let i = 0;
+  while (i < len) {
+    const idx = lower.indexOf(':host(', i);
+    if (idx === -1) {
+      out += sel.slice(i);
+      break;
+    }
+    const closeIdx = sel.indexOf(')', idx + 6);
+    if (closeIdx === -1) {
+      // No ')' anywhere in the remainder: no further :host(...) can match.
+      out += sel.slice(i);
+      break;
+    }
+    if (closeIdx === idx + 6) {
+      // Empty :host() does not match :host(<compound-selector>)
+      out += sel.slice(i, idx + 6);
+      i = idx + 6;
+      continue;
+    }
+    // Strip leading whitespace inside (...), preserving at least 1 char (matching greedy \s*([^)]+))
+    let innerStart = idx + 6;
+    while (innerStart < closeIdx - 1 && /\s/.test(sel[innerStart])) innerStart++;
+    out += sel.slice(i, idx) + hostAttrSel + sel.slice(innerStart, closeIdx);
+    i = closeIdx + 1;
+  }
+  return out;
+}
+
 function scopeShadowCssText(cssText, hostAttrSel) {
   if (!cssText || !cssText.trim()) return '';
   const clean = stripCssComments(cssText);
@@ -64,7 +98,7 @@ function scopeShadowCssText(cssText, hostAttrSel) {
           const s = sel.trim();
           if (!s) return s;
           if (/:host\b/i.test(s)) {
-            return s.replace(/:host\(\s*([^)]+)\s*\)/gi, hostAttrSel + '$1').replace(/:host\b/gi, hostAttrSel);
+            return replaceHostFunctionalPseudo(s, hostAttrSel).replace(/:host\b/gi, hostAttrSel);
           }
           return hostAttrSel + ' ' + s;
         }).filter(Boolean);
@@ -210,6 +244,34 @@ function inspectAndFlattenShadowDom(reportData) {
   };
 }
 
+function isTailwindCdnScriptUrl(rawSrc) {
+  const norm = normalizeProtocolRelativeUrl(rawSrc);
+  if (!norm) return false;
+  try {
+    const u = new URL(norm);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) {
+      return false;
+    }
+    const host = u.hostname.toLowerCase();
+    const pathname = u.pathname || '/';
+    if (pathname.indexOf('..') !== -1 || pathname.indexOf('%') !== -1 || pathname.indexOf('\\') !== -1) {
+      return false;
+    }
+    if (host === 'cdn.tailwindcss.com') {
+      return /^\/(?:[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?)?$/.test(pathname);
+    }
+    if (host === 'cdn.jsdelivr.net') {
+      return /^\/npm\/@tailwindcss\/browser@[0-9a-zA-Z._-]+(?:\/dist\/[a-zA-Z0-9._-]+\.js)?$/.test(pathname);
+    }
+    if (host === 'unpkg.com') {
+      return /^\/@tailwindcss\/browser@[0-9a-zA-Z._-]+(?:\/dist\/[a-zA-Z0-9._-]+\.js)?$/.test(pathname);
+    }
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
 function detectFailedTailwindCdn(options, collected, reportData) {
   if (options && options.scriptsPolicy === 'none') return;
   let twUrl = (options && typeof options.tailwindScriptUrl === 'string') ? options.tailwindScriptUrl : '';
@@ -217,7 +279,7 @@ function detectFailedTailwindCdn(options, collected, reportData) {
     const scripts = SAFE_DOM.docQSA(document, 'script[src]');
     for (let i = 0; i < scripts.length; i++) {
       const src = SAFE_DOM.getAttr(scripts[i], 'src') || '';
-      if (/cdn\.tailwindcss\.com|@tailwindcss\/browser|tailwindcss/i.test(src)) {
+      if (isTailwindCdnScriptUrl(src)) {
         twUrl = normalizeProtocolRelativeUrl(src);
         break;
       }
