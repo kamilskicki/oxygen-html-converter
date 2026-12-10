@@ -536,7 +536,7 @@ async function convertHtmlToOxygen(opts) {
           }
           if (unloaded.size === 0) return;
           const loadAll = Promise.allSettled(
-            [...unloaded].slice(0, 24).map((fam) => document.fonts.load(`16px "${fam.replace(/"/g, '\\"')}"`))
+            [...unloaded].slice(0, 24).map((fam) => document.fonts.load(`16px "${fam.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`))
           );
           await Promise.race([loadAll, new Promise((r) => setTimeout(r, 2500))]);
         })
@@ -756,7 +756,10 @@ async function convertHtmlToOxygen(opts) {
         const variableOpszGoogleFonts = new Set();
 
         const parseGoogleFontsHref = (href) => {
-          if (!href || !href.includes('fonts.googleapis.com')) return;
+          if (!href) return;
+          let fontsHost = '';
+          try { fontsHost = new URL(href, 'https://invalid.example/').hostname.toLowerCase(); } catch { return; }
+          if (fontsHost !== 'fonts.googleapis.com') return;
           for (const m of href.matchAll(/family=([^&#]+)/gi)) {
             const spec = decodeURIComponent(m[1]);
             const parts = spec.split(':');
@@ -807,7 +810,7 @@ async function convertHtmlToOxygen(opts) {
           let isLoaded = statuses.has('loaded');
           if (!isLoaded && document.fonts && typeof document.fonts.check === 'function') {
             try {
-              isLoaded = document.fonts.check(`16px "${clean.replace(/"/g, '\\"')}"`);
+              isLoaded = document.fonts.check(`16px "${clean.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
             } catch {
               isLoaded = false;
             }
