@@ -19,7 +19,7 @@ if (!defined('OHC_LIVE_BOOTSTRAPPED')) {
         if (is_file($file)) {
             require_once $file;
         }
-    });
+    }, true, true);
 }
 
 /**

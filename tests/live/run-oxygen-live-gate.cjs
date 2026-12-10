@@ -165,7 +165,7 @@ function execOrThrow(cmd, args, { secret = null, timeoutMs = 120000 } = {}) {
 
 function runWpEvalFile(opts, remotePhpFile, wpArgs = []) {
   const argStr = wpArgs.map(shellQuote).join(' ');
-  const wpCmd = `runuser -u www-data -- wp --path=${shellQuote(opts.wpRoot)} --user=1 eval-file ${shellQuote(remotePhpFile)}${argStr ? ' ' + argStr : ''}`;
+  const wpCmd = `runuser -u www-data -- wp --path=${shellQuote(opts.wpRoot)} --user=1 --skip-plugins=oxygen-html-converter eval-file ${shellQuote(remotePhpFile)}${argStr ? ' ' + argStr : ''}`;
   return execOrThrow('ssh', [opts.host, wpCmd], { timeoutMs: 180000 });
 }
 
