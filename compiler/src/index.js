@@ -545,9 +545,11 @@ async function compile(userOptions) {
     );
     // Output quality Pass (f): conservative component + modifier split (strictly disjoint property families)
     splitComponentModifiers(synth, bands, options, reportData);
-    // Output quality Pass (c): extract page-scoped design tokens (fonts, colors, spacing, radii) onto root class
+    // Output quality Pass (c): extract design tokens (shared font-token classes + page-scoped color/space/radius)
     extractDesignTokens(resolved.rootFin, synth, bands, options, reportData);
-    // Finalize collision-safe deterministic content-hashed class names (after splitting & token extraction)
+    // CSS-A Pass (g): extract deterministic cross-page shared utility classes (strictly disjoint base-self families)
+    extractSharedUtilityClasses(synth, bands, options, reportData);
+    // Finalize collision-safe deterministic content-hashed class names (after splitting, token & utility extraction)
     finalizeContentHashedNames(synth, bands, options);
     timings.synthesizeMs = Math.round(performance.now() - tSynth);
 
@@ -572,7 +574,8 @@ async function compile(userOptions) {
       options,
       reportData,
       svgBoxes,
-      urlTracker
+      urlTracker,
+      emittedCss.extraRootClasses
     );
     timings.emitMs = Math.round(performance.now() - tEmit);
   } finally {
@@ -609,5 +612,6 @@ async function compile(userOptions) {
 
 global.OHCCompiler = {
   version: VERSION,
-  compile
+  compile,
+  canonicalizeCssValue: typeof canonicalizeCssValue === 'function' ? canonicalizeCssValue : null
 };

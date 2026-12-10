@@ -17,6 +17,7 @@ const MODULE_ORDER = [
   'match-cascade.js',
   'resolve-special.js',
   'oxygen-compat.js',
+  'canonicalize.js',
   'resolve.js',
   'optimize-decls.js',
   'optimize-classes.js',

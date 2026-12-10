@@ -428,7 +428,7 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, svgBoxes, explicitB
   return out;
 }
 
-function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, svgBoxes, urlTracker) {
+function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, svgBoxes, urlTracker, extraRootClasses) {
   const body = SAFE_DOM.body(document);
   const docEl = SAFE_DOM.docEl(document);
   const explicitBaseUrl = (options && typeof options.baseUrl === 'string' && /^https?:\/\//i.test(options.baseUrl.trim()))
@@ -436,7 +436,8 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, svgBox
     : null;
 
   // H2: Preserve dir and lang from body / html onto the root wrapper
-  const rootAttrs = ['class="' + escapeHtmlAttr(rootClass) + '"'];
+  const rootClassList = [rootClass].concat(Array.isArray(extraRootClasses) ? extraRootClasses : []).filter(Boolean);
+  const rootAttrs = ['class="' + escapeHtmlAttr(rootClassList.join(' ')) + '"'];
   const rawDir = (SAFE_DOM.getAttr(body, 'dir') || SAFE_DOM.getAttr(docEl, 'dir') || '').trim().toLowerCase();
   if (rawDir === 'rtl' || rawDir === 'ltr' || rawDir === 'auto') {
     rootAttrs.push('dir="' + escapeHtmlAttr(rawDir) + '"');

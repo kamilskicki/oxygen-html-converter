@@ -280,9 +280,10 @@ final class ImportJournal
      * Read the site-wide registry of plugin-created selector creation signatures.
      * Keyed by selector name (`ohc-...`), storing creation `id`, `hash` (design-store
      * record hash at creation), `cssHash` (server-computed payload CSS signature, or ''
-     * when unavailable), and optional `createdByPostId`.
+     * when unavailable), optional `canonicalHash` (content-addressed canonical signature
+     * hash independent of class name / formatting), and optional `createdByPostId`.
      *
-     * @return array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}>
+     * @return array<string, array{id: string, hash: string, cssHash: string, canonicalHash?: string, createdByPostId?: int}>
      */
     public function readSelectorRegistry(): array
     {
@@ -309,6 +310,9 @@ final class ImportJournal
                     'hash' => $entry['hash'],
                     'cssHash' => is_string($entry['cssHash'] ?? null) ? $entry['cssHash'] : '',
                 ];
+                if (is_string($entry['canonicalHash'] ?? null) && $entry['canonicalHash'] !== '') {
+                    $row['canonicalHash'] = $entry['canonicalHash'];
+                }
                 if (isset($entry['createdByPostId']) && is_numeric($entry['createdByPostId']) && (int) $entry['createdByPostId'] > 0) {
                     $row['createdByPostId'] = (int) $entry['createdByPostId'];
                 }
@@ -321,7 +325,7 @@ final class ImportJournal
     /**
      * Record or update creation signatures for selectors created/updated by this plugin.
      *
-     * @param array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}> $entries
+     * @param array<string, array{id: string, hash: string, cssHash: string, canonicalHash?: string, createdByPostId?: int}> $entries
      * @return int Number of oldest entries evicted because the registry exceeded `maxRegistryEntries`.
      */
     public function recordSelectorsInRegistry(array $entries): int
@@ -340,6 +344,11 @@ final class ImportJournal
                 'hash' => $entry['hash'],
                 'cssHash' => $entry['cssHash'],
             ];
+            if (is_string($entry['canonicalHash'] ?? null) && $entry['canonicalHash'] !== '') {
+                $normalized['canonicalHash'] = $entry['canonicalHash'];
+            } elseif (isset($registry[$name]['canonicalHash']) && $registry[$name]['canonicalHash'] !== '') {
+                $normalized['canonicalHash'] = $registry[$name]['canonicalHash'];
+            }
             if (isset($entry['createdByPostId']) && $entry['createdByPostId'] > 0) {
                 $normalized['createdByPostId'] = $entry['createdByPostId'];
             } elseif (isset($registry[$name]['createdByPostId']) && $registry[$name]['createdByPostId'] > 0) {
@@ -408,7 +417,7 @@ final class ImportJournal
     /**
      * Replace the entire selector registry option (used for rollback).
      *
-     * @param array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}> $registry
+     * @param array<string, array{id: string, hash: string, cssHash: string, canonicalHash?: string, createdByPostId?: int}> $registry
      * @return int Number of oldest entries evicted because the registry exceeded `maxRegistryEntries`.
      */
     public function writeSelectorRegistry(array $registry): int
@@ -743,7 +752,7 @@ final class ImportJournal
     }
 
     /**
-     * @return list<array{id: string, name: string, hash: string, cssHash?: string}>
+     * @return list<array{id: string, name: string, hash: string, cssHash?: string, canonicalHash?: string}>
      */
     private function normalizeCreatedRecords(mixed $items): array
     {
@@ -760,6 +769,9 @@ final class ImportJournal
                 ];
                 if (is_string($item['cssHash'] ?? null) && $item['cssHash'] !== '') {
                     $entry['cssHash'] = $item['cssHash'];
+                }
+                if (is_string($item['canonicalHash'] ?? null) && $item['canonicalHash'] !== '') {
+                    $entry['canonicalHash'] = $item['canonicalHash'];
                 }
                 $out[] = $entry;
             }

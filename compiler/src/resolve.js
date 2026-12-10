@@ -1252,6 +1252,14 @@ function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframe
     applyOxygenRoundTripCompat(rootFin, allFins, bands, hostDefaults, reportData);
   }
 
+  // CSS-A: Provably-equivalent value canonicalization & dead-declaration pruning
+  if (typeof canonicalizeFinDeclarations === 'function') {
+    canonicalizeFinDeclarations(rootFin, allFins, bands);
+  }
+  if (typeof pruneDeadDeclarations === 'function') {
+    pruneDeadDeclarations(rootFin, allFins, bands, hostDefaults, options, reportData);
+  }
+
   reportData.hiddenElements = hiddenEveryBandCount;
 
   return { rootFin, allFins, finByEl };

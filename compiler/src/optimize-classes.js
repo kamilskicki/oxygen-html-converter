@@ -313,7 +313,7 @@ function splitComponentModifiers(synth, bands, options, reportData) {
       eligible.push({ entry, profile });
     }
   }
-  if (eligible.length < 3) return;
+  if (eligible.length < 2) return;
 
   // Map className -> list of DOM elements using it
   const elsByClass = new Map();
@@ -371,7 +371,7 @@ function splitComponentModifiers(synth, bands, options, reportData) {
         peers.push({ item: other, overlap: count });
       }
     }
-    if (peers.length < 2) continue;
+    if (peers.length < 1) continue;
 
     // Sort peers by highest overlap first and greedily add while strict intersection stays >= 70% of EVERY member
     peers.sort((a, b) => b.overlap - a.overlap || a.item.entry.firstOrder - b.item.entry.firstOrder);
@@ -399,7 +399,8 @@ function splitComponentModifiers(synth, bands, options, reportData) {
       }
     }
 
-    if (group.length >= 3 && curInterDecls >= 3) {
+    const meetsGroupThreshold = (group.length >= 3 && curInterDecls >= 3) || (group.length === 2 && curInterDecls >= 5);
+    if (meetsGroupThreshold) {
       // Only commit if splitting actually saves declarations (common core × (k-1) > overhead)
       const sharedSet = new Set(curInter.keys());
       for (let g = 0; g < group.length; g++) consumed.add(group[g].entry.className);
@@ -672,82 +673,83 @@ function extractDesignTokens(rootFin, synth, bands, options, reportData) {
   const tokenDefs = []; // { name, value }
 
   // 1. Font tokens (ALL concrete font-family values used >= 1 time to prevent Oxygen stack truncation,
-  //    single-family `, sans-serif` mutation, and unintended Google variable-font auto-loading)
+  //    single-family `, sans-serif` mutation, and unintended Google variable-font auto-loading).
+  //    Named purely by canonical font-stack content hash (never page-specific source var names) and
+  //    emitted as reusable shared font-token classes (.ohc-ft-<hash>) on the root wrapper so multiple
+  //    pages using the same font stack share ONE selector site-wide!
   const GENERIC_OR_KW_FONT_RE = /^(?:inherit|initial|unset|revert|revert-layer|sans-serif|serif|monospace|cursive|fantasy|system-ui|emoji|math|fangsong)$/i;
+  const fontTokenClasses = [];
   const sortedFonts = Array.from(fontCounts.entries())
     .filter(([, rec]) => rec.isStack || !GENERIC_OR_KW_FONT_RE.test(rec.raw.trim()))
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
   for (let i = 0; i < sortedFonts.length; i++) {
     const [key, rec] = sortedFonts[i];
-    const srcName = sourceVarNames.get(key);
-    const desired = srcName
-      ? (srcName.startsWith('font-') ? sanitizeSemantic(srcName) : 'font-' + sanitizeSemantic(srcName))
-      : ('font-' + slugFromFontStack(rec.raw));
+    const desired = 'font-' + slugFromFontStack(rec.raw);
     const varName = allocVarName(desired || 'font', 'font:' + key);
     fontTokenByKey.set(key, varName);
-    tokenDefs.push({ name: varName, value: rec.raw });
+    const ftHash = hashBase36('ft:' + varName + ':' + key, 5);
+    const ftClassName = prefix + 'ft-' + ftHash;
+    fontTokenClasses.push({ className: ftClassName, varName, value: rec.raw });
   }
 
-  // 2. Color tokens (used 3+ times across distinct rules, deterministic content-hashed names)
+  // 2. Color tokens (used 3+ times across distinct rules, pure canonical content-hashed names)
   const sortedColors = Array.from(colorCounts.entries())
     .filter(([, rec]) => rec.count >= 3)
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
   for (let i = 0; i < sortedColors.length; i++) {
     const [key, rec] = sortedColors[i];
-    const srcName = sourceVarNames.get(key);
-    let desired = 'color';
-    if (srcName) {
-      const cleaned = sanitizeSemantic(srcName);
-      if (cleaned) desired = cleaned.startsWith('color-') ? cleaned : ('color-' + cleaned);
-    }
-    const varName = allocVarName(desired, 'color:' + key);
+    const canonColor = typeof canonicalizeCssValue === 'function' ? canonicalizeCssValue('color', rec.raw) : rec.raw;
+    const canonKey = canonColor.toLowerCase();
+    const varName = allocVarName('color', 'color:' + canonKey);
     colorTokenByKey.set(key, varName);
-    tokenDefs.push({ name: varName, value: rec.raw });
+    tokenDefs.push({ name: varName, value: canonColor });
   }
 
-  // 3. Spacing tokens (used 3+ times across distinct rules, deterministic content-hashed names)
+  // 3. Spacing tokens (used 3+ times across distinct rules, pure canonical content-hashed names)
   const sortedSpace = Array.from(spaceCounts.entries())
     .filter(([, rec]) => rec.count >= 3)
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
   for (let i = 0; i < sortedSpace.length; i++) {
     const [key, rec] = sortedSpace[i];
-    const srcName = sourceVarNames.get(key);
-    const cleanSrc = srcName ? sanitizeSemantic(srcName) : '';
-    const desired = cleanSrc ? (cleanSrc.startsWith('space-') ? cleanSrc : 'space-' + cleanSrc) : 'space';
-    const varName = allocVarName(desired, 'space:' + key);
+    const canonSpace = typeof canonicalizeCssValue === 'function' ? canonicalizeCssValue('padding-top', rec.raw) : rec.raw;
+    const canonKey = canonSpace.toLowerCase();
+    const varName = allocVarName('space', 'space:' + canonKey);
     spaceTokenByKey.set(key, varName);
-    tokenDefs.push({ name: varName, value: rec.raw });
+    tokenDefs.push({ name: varName, value: canonSpace });
   }
 
-  // 4. Radius tokens (used 3+ times across distinct rules, deterministic content-hashed names)
+  // 4. Radius tokens (used 3+ times across distinct rules, pure canonical content-hashed names)
   const sortedRadii = Array.from(radiusCounts.entries())
     .filter(([, rec]) => rec.count >= 3)
     .sort((a, b) => b[1].count - a[1].count || (a[0] < b[0] ? -1 : 1));
   for (let i = 0; i < sortedRadii.length; i++) {
     const [key, rec] = sortedRadii[i];
-    const srcName = sourceVarNames.get(key);
-    const cleanSrc = srcName ? sanitizeSemantic(srcName) : '';
-    const desired = cleanSrc ? (cleanSrc.startsWith('radius-') ? cleanSrc : 'radius-' + cleanSrc) : 'radius';
-    const varName = allocVarName(desired, 'radius:' + key);
+    const canonRad = typeof canonicalizeCssValue === 'function' ? canonicalizeCssValue('border-top-left-radius', rec.raw) : rec.raw;
+    const canonKey = canonRad.toLowerCase();
+    const varName = allocVarName('radius', 'radius:' + canonKey);
     radiusTokenByKey.set(key, varName);
-    tokenDefs.push({ name: varName, value: rec.raw });
+    tokenDefs.push({ name: varName, value: canonRad });
   }
 
-  if (tokenDefs.length === 0) return;
+  synth.fontTokenClasses = fontTokenClasses;
 
-  // Declare all extracted tokens on rootFin base self rule (page-scoped, never :root)
-  let rootSelf = rootFin.compressedBands[0].get('self');
-  if (!rootSelf) {
-    rootSelf = new Map();
-    rootFin.compressedBands[0].set('self', rootSelf);
-  }
-  for (let i = 0; i < tokenDefs.length; i++) {
-    rootSelf.set(tokenDefs[i].name, {
-      value: tokenDefs[i].value,
-      important: false,
-      isVarShorthand: false,
-      afterShorthand: false
-    });
+  if (tokenDefs.length === 0 && fontTokenClasses.length === 0) return;
+
+  // Declare non-font page tokens on rootFin base self rule (page-scoped, never :root)
+  if (tokenDefs.length > 0) {
+    let rootSelf = rootFin.compressedBands[0].get('self');
+    if (!rootSelf) {
+      rootSelf = new Map();
+      rootFin.compressedBands[0].set('self', rootSelf);
+    }
+    for (let i = 0; i < tokenDefs.length; i++) {
+      rootSelf.set(tokenDefs[i].name, {
+        value: tokenDefs[i].value,
+        important: false,
+        isVarShorthand: false,
+        afterShorthand: false
+      });
+    }
   }
 
   function maybeReplace(prop, entry) {
@@ -788,7 +790,725 @@ function extractDesignTokens(rootFin, synth, bands, options, reportData) {
       colors: colorTokenByKey.size,
       spacing: spaceTokenByKey.size,
       radii: radiusTokenByKey.size,
-      total: tokenDefs.length
+      total: tokenDefs.length + fontTokenClasses.length
     };
+  }
+}
+
+// ===== Pass (g): Deterministic Cross-Page Shared Utility Extraction (CSS-A) =====
+
+const SHORT_FAMILY_SLUG = {
+  display: 'disp',
+  position: 'pos',
+  padding: 'pad',
+  margin: 'mar',
+  'border-radius': 'rad',
+  border: 'bd',
+  inset: 'ins',
+  gap: 'gap',
+  overflow: 'ovf',
+  background: 'bg',
+  flex: 'flex',
+  outline: 'out',
+  'text-decoration': 'td',
+  transition: 'tr',
+  animation: 'anim',
+  'grid-placement': 'gp',
+  color: 'col',
+  'font-family': 'ff',
+  'font-size': 'fs',
+  'font-weight': 'fw',
+  'line-height': 'lh',
+  'letter-spacing': 'ls',
+  'text-align': 'ta',
+  'text-transform': 'tt',
+  'align-items': 'ai',
+  'justify-content': 'jc',
+  'box-shadow': 'sh',
+  cursor: 'cur',
+  width: 'w',
+  height: 'h',
+  'max-width': 'mw',
+  'white-space': 'ws',
+  'pointer-events': 'pe',
+  'z-index': 'z',
+  opacity: 'op',
+  transform: 'tf'
+};
+
+const UNIVERSAL_UTILITY_DECLS = new Set([
+  'display:flex',
+  'display:inline-flex',
+  'display:grid',
+  'display:block',
+  'display:inline-block',
+  'position:relative',
+  'position:absolute',
+  'position:fixed',
+  'position:sticky',
+  'align-items:center',
+  'justify-content:center',
+  'justify-content:space-between',
+  'flex-direction:column',
+  'flex-wrap:wrap',
+  'overflow:hidden',
+  'overflow-x:hidden;overflow-y:hidden',
+  'cursor:pointer',
+  'pointer-events:none',
+  'text-transform:uppercase',
+  'text-decoration-line:none',
+  'text-align:center',
+  'white-space:nowrap',
+  'font-weight:600',
+  'font-weight:700',
+  'width:100%',
+  'margin-left:auto;margin-right:auto'
+]);
+
+const LAYOUT_COUPLED_FAMS = new Set([
+  'display', 'flex', 'align-items', 'justify-content', 'align-content',
+  'justify-items', 'place-items', 'place-content',
+  'grid-template-columns', 'grid-template-rows', 'grid-template-areas',
+  'grid-auto-columns', 'grid-auto-rows', 'grid-auto-flow'
+]);
+
+const GRID_ALIGN_FAMS = new Set([
+  'align-items', 'justify-content', 'align-content',
+  'justify-items', 'place-items', 'place-content'
+]);
+
+const EXTRACTABLE_STATE_TARGETS = new Set(['self:hover', 'self:focus-visible']);
+
+function isEntryEligibleForUtilitySplit(entry) {
+  const fin = entry.fin;
+  if (!fin || fin.isRoot || fin.isSvgDescendant) return false;
+  if (entry.isComponentBase || entry.isModifier || entry.isUtility) return false;
+  if (entry.hasAncMarkers) return false;
+  if (fin.needsFormControlWrapperContents) return false;
+  return hasAnyDeclarations(fin);
+}
+
+function estimateDeclBlockOxygenBytes(declText) {
+  if (!declText) return 0;
+  let bytes = declText.length;
+  // Padding/margin/border shorthands expand 4x in Oxygen selectors.twig; gradients add 4 background-* props
+  if (/(?:^|;)(?:padding|margin|border):/.test(declText)) {
+    bytes += Math.round(declText.length * 1.8);
+  }
+  if (declText.indexOf('gradient(') !== -1) {
+    bytes += 90;
+  }
+  return bytes;
+}
+
+function bandSignatureTag(bands, b) {
+  if (b === 0) return '0';
+  const band = bands[b];
+  if (!band) return String(b);
+  return band.query || (band.maxWidth ? ('max-' + band.maxWidth) : String(b));
+}
+
+function collectExtractableUnits(entry, bands) {
+  const fin = entry.fin;
+  const leftoverFams = new Set();
+  let leftoverTouchesBefore = false;
+  let leftoverTouchesAfter = false;
+  if (fin.compressedLeftover) {
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      leftoverFams.add(getPropFamily(it.prop));
+      if (it.targetKey && it.targetKey.indexOf('::before') !== -1) leftoverTouchesBefore = true;
+      if (it.targetKey && it.targetKey.indexOf('::after') !== -1) leftoverTouchesAfter = true;
+    }
+  }
+
+  const ctxFams = new Set();
+  let ctxTouchesBefore = false;
+  let ctxTouchesAfter = false;
+  const dynStateTargetsByFam = new Map(); // fam -> Set<tKey>
+  const blockedSelfFams = new Set(leftoverFams);
+
+  let selfHasGridAlign = false;
+  let selfHasDisplayNone = false;
+  let selfHasDisplayGrid = false;
+  let displayTouchedOutsideSelf = leftoverFams.has('display');
+
+  for (let b = 0; b < bands.length; b++) {
+    for (const [tKey, pMap] of fin.compressedBands[b].entries()) {
+      if (tKey.startsWith('ctx:')) {
+        if (tKey.indexOf('::before') !== -1) ctxTouchesBefore = true;
+        if (tKey.indexOf('::after') !== -1) ctxTouchesAfter = true;
+        for (const prop of pMap.keys()) {
+          const fam = getPropFamily(prop);
+          ctxFams.add(fam);
+          if (fam === 'display') displayTouchedOutsideSelf = true;
+        }
+        continue;
+      }
+      if (tKey === 'self') {
+        for (const [prop, e] of pMap.entries()) {
+          const fam = getPropFamily(prop);
+          if (e.isVarShorthand || e.afterShorthand || prop.startsWith('--')) {
+            blockedSelfFams.add(fam);
+          }
+          if (GRID_ALIGN_FAMS.has(fam)) selfHasGridAlign = true;
+          if (prop === 'display') {
+            const dv = String(e.value || '').trim().toLowerCase();
+            if (dv === 'none') selfHasDisplayNone = true;
+            if (dv === 'grid' || dv === 'inline-grid') selfHasDisplayGrid = true;
+          }
+        }
+        continue;
+      }
+      if (tKey.startsWith('self:') && !tKey.startsWith('self::')) {
+        for (const prop of pMap.keys()) {
+          const fam = getPropFamily(prop);
+          if (fam === 'display') displayTouchedOutsideSelf = true;
+          let stSet = dynStateTargetsByFam.get(fam);
+          if (!stSet) { stSet = new Set(); dynStateTargetsByFam.set(fam, stSet); }
+          stSet.add(tKey);
+        }
+      }
+    }
+  }
+
+  // Oxygen layout-mode guard: couple layout props when display:none, display toggled outside self,
+  // or display:grid combined with alignment controls (Oxygen css-alignment.php depends on grid display).
+  if (
+    blockedSelfFams.has('display') ||
+    displayTouchedOutsideSelf ||
+    selfHasDisplayNone ||
+    (selfHasDisplayGrid && selfHasGridAlign)
+  ) {
+    for (const lf of LAYOUT_COUPLED_FAMS) blockedSelfFams.add(lf);
+  }
+
+  const units = [];
+
+  // 1. Complete self property families (base + any @media bands for the same family together -> order-independent!)
+  const selfFamBands = new Map(); // fam -> Map<b, Map<prop, entry>>
+  for (let b = 0; b < bands.length; b++) {
+    const pMap = fin.compressedBands[b].get('self');
+    if (!pMap || pMap.size === 0) continue;
+    for (const [prop, e] of pMap.entries()) {
+      const fam = getPropFamily(prop);
+      if (blockedSelfFams.has(fam)) continue;
+      let bMap = selfFamBands.get(fam);
+      if (!bMap) { bMap = new Map(); selfFamBands.set(fam, bMap); }
+      let fp = bMap.get(b);
+      if (!fp) { fp = new Map(); bMap.set(b, fp); }
+      fp.set(prop, e);
+    }
+  }
+
+  for (const [fam, bMap] of selfFamBands.entries()) {
+    const bandNums = Array.from(bMap.keys()).sort((a, b) => a - b);
+    const sigParts = [];
+    let estOxy = 0;
+    let baseDeclText = '';
+    const slices = [];
+    for (let i = 0; i < bandNums.length; i++) {
+      const b = bandNums[i];
+      const fp = bMap.get(b);
+      const dt = formatDeclList(fp);
+      if (!dt) continue;
+      if (b === 0) baseDeclText = dt;
+      sigParts.push(bandSignatureTag(bands, b) + ':' + dt);
+      estOxy += estimateDeclBlockOxygenBytes(dt) + (b > 0 ? 28 : 0);
+      slices.push({ b, tKey: 'self', props: Array.from(fp.keys()) });
+    }
+    if (slices.length === 0) continue;
+    const isBaseOnly = bandNums.length === 1 && bandNums[0] === 0;
+    const key = 'fam:' + fam + '|' + sigParts.join('|');
+    const slug = SHORT_FAMILY_SLUG[fam] || sanitizeSemantic(fam) || 'prop';
+    units.push({
+      key,
+      kind: 'fam',
+      fam,
+      slug,
+      isBaseOnly,
+      baseDeclText,
+      isUniversal: isBaseOnly && UNIVERSAL_UTILITY_DECLS.has(baseDeclText),
+      isHeavyTransition: isBaseOnly && fam === 'transition' && baseDeclText.length >= 60,
+      estOxy,
+      slices
+    });
+  }
+
+  // 2. Complete pseudo-element targets (::before / ::after across all bands together -> order-independent!)
+  for (const pe of ['::before', '::after']) {
+    if (pe === '::before' && (leftoverTouchesBefore || ctxTouchesBefore)) continue;
+    if (pe === '::after' && (leftoverTouchesAfter || ctxTouchesAfter)) continue;
+    const tKey = 'self' + pe;
+    const sigParts = [];
+    let estOxy = 0;
+    const slices = [];
+    let unsafe = false;
+    for (let b = 0; b < bands.length; b++) {
+      const pMap = fin.compressedBands[b].get(tKey);
+      if (!pMap || pMap.size === 0) continue;
+      for (const [prop, e] of pMap.entries()) {
+        if (prop.startsWith('--') || e.isVarShorthand || e.afterShorthand) {
+          unsafe = true;
+          break;
+        }
+      }
+      if (unsafe) break;
+      const dt = formatDeclList(pMap);
+      if (!dt) continue;
+      sigParts.push(bandSignatureTag(bands, b) + ':' + dt);
+      estOxy += estimateDeclBlockOxygenBytes(dt) + 10 + (b > 0 ? 28 : 0);
+      slices.push({ b, tKey, props: Array.from(pMap.keys()) });
+    }
+    if (unsafe || slices.length === 0) continue;
+    const slug = pe === '::before' ? 'bef' : 'aft';
+    units.push({
+      key: 'pe:' + slug + '|' + sigParts.join('|'),
+      kind: 'pe',
+      fam: 'pe:' + slug,
+      slug,
+      isBaseOnly: false,
+      baseDeclText: '',
+      isUniversal: false,
+      isHeavyTransition: false,
+      estOxy,
+      slices
+    });
+  }
+
+  // 3. Complete dynamic-state property families (:hover / :focus-visible) when untouched by other states/ctx/leftover
+  for (const tKey of EXTRACTABLE_STATE_TARGETS) {
+    const stateSlug = tKey === 'self:hover' ? 'hov' : 'foc';
+    const stFamBands = new Map();
+    const blockedStFams = new Set();
+    for (let b = 0; b < bands.length; b++) {
+      const pMap = fin.compressedBands[b].get(tKey);
+      if (!pMap || pMap.size === 0) continue;
+      for (const [prop, e] of pMap.entries()) {
+        const fam = getPropFamily(prop);
+        const stSet = dynStateTargetsByFam.get(fam);
+        if (
+          !stSet || stSet.size !== 1 ||
+          leftoverFams.has(fam) || ctxFams.has(fam) ||
+          prop.startsWith('--') || e.isVarShorthand || e.afterShorthand
+        ) {
+          blockedStFams.add(fam);
+          continue;
+        }
+        let bMap = stFamBands.get(fam);
+        if (!bMap) { bMap = new Map(); stFamBands.set(fam, bMap); }
+        let fp = bMap.get(b);
+        if (!fp) { fp = new Map(); bMap.set(b, fp); }
+        fp.set(prop, e);
+      }
+    }
+    for (const [fam, bMap] of stFamBands.entries()) {
+      if (blockedStFams.has(fam)) continue;
+      const bandNums = Array.from(bMap.keys()).sort((a, b) => a - b);
+      const sigParts = [];
+      let estOxy = 0;
+      const slices = [];
+      for (let i = 0; i < bandNums.length; i++) {
+        const b = bandNums[i];
+        const fp = bMap.get(b);
+        const dt = formatDeclList(fp);
+        if (!dt) continue;
+        sigParts.push(bandSignatureTag(bands, b) + ':' + dt);
+        estOxy += estimateDeclBlockOxygenBytes(dt) + 8 + (b > 0 ? 28 : 0);
+        slices.push({ b, tKey, props: Array.from(fp.keys()) });
+      }
+      if (slices.length === 0) continue;
+      const famShort = SHORT_FAMILY_SLUG[fam] || sanitizeSemantic(fam) || 'prop';
+      units.push({
+        key: 'st:' + stateSlug + ':' + fam + '|' + sigParts.join('|'),
+        kind: 'state',
+        fam: stateSlug + ':' + fam,
+        slug: stateSlug + '-' + famShort,
+        isBaseOnly: false,
+        baseDeclText: '',
+        isUniversal: false,
+        isHeavyTransition: false,
+        estOxy,
+        slices
+      });
+    }
+  }
+
+  return units;
+}
+
+function buildFinFromSelectedUnits(srcFin, bands, selectedUnits) {
+  const compressedBands = bands.map(() => new Map());
+  let declCount = 0;
+  for (let u = 0; u < selectedUnits.length; u++) {
+    const slices = selectedUnits[u].slices;
+    for (let s = 0; s < slices.length; s++) {
+      const { b, tKey, props } = slices[s];
+      const srcMap = srcFin.compressedBands[b].get(tKey);
+      if (!srcMap) continue;
+      let dstMap = compressedBands[b].get(tKey);
+      if (!dstMap) { dstMap = new Map(); compressedBands[b].set(tKey, dstMap); }
+      for (let p = 0; p < props.length; p++) {
+        const prop = props[p];
+        const e = srcMap.get(prop);
+        if (e && !dstMap.has(prop)) {
+          dstMap.set(prop, { ...e });
+          declCount++;
+        }
+      }
+    }
+  }
+  return {
+    el: srcFin.el,
+    docOrder: srcFin.docOrder,
+    isSvgDescendant: false,
+    owningSvg: null,
+    isRoot: false,
+    tag: srcFin.tag,
+    inputType: srcFin.inputType,
+    ctxMeta: new Map(),
+    compressedBands,
+    compressedLeftover: [],
+    declCount
+  };
+}
+
+function removeUnitFromFin(fin, unit) {
+  for (let s = 0; s < unit.slices.length; s++) {
+    const { b, tKey, props } = unit.slices[s];
+    const pMap = fin.compressedBands[b].get(tKey);
+    if (!pMap) continue;
+    for (let p = 0; p < props.length; p++) {
+      pMap.delete(props[p]);
+    }
+    if (pMap.size === 0) {
+      fin.compressedBands[b].delete(tKey);
+    }
+  }
+}
+
+function canonicalResidualSignature(entry, bands) {
+  const fin = entry.fin;
+  if (!fin || fin.isRoot || fin.isSvgDescendant) return null;
+  if (entry.hasAncMarkers || entry.isComponentBase || entry.isModifier || entry.isUtility) return null;
+  if (fin.ctxMeta && fin.ctxMeta.size > 0) return null;
+  if (fin.compressedLeftover && fin.compressedLeftover.length > 0) return null;
+  if (fin.needsFormControlWrapperContents) return null;
+  const parts = [];
+  for (let b = 0; b < bands.length; b++) {
+    const tKeys = Array.from(fin.compressedBands[b].keys()).sort();
+    for (let t = 0; t < tKeys.length; t++) {
+      const tk = tKeys[t];
+      const dt = formatDeclList(fin.compressedBands[b].get(tk));
+      if (dt) parts.push(bandSignatureTag(bands, b) + '|' + tk + '{' + dt + '}');
+    }
+  }
+  return parts.length > 0 ? parts.join('\n') : null;
+}
+
+function extractSharedUtilityClasses(synth, bands, options, reportData) {
+  const prefix = (options && options.prefix) || 'ohc-';
+  const ordered = synth.orderedClasses || [];
+  if (ordered.length === 0) return;
+
+  // Map className -> elements currently carrying it (only single-class entries are eligible)
+  const elsByClass = new Map();
+  for (const [el, rawCls] of synth.elToClass.entries()) {
+    if (!rawCls || rawCls.indexOf(' ') !== -1) continue;
+    let arr = elsByClass.get(rawCls);
+    if (!arr) { arr = []; elsByClass.set(rawCls, arr); }
+    arr.push(el);
+  }
+
+  const items = [];
+  for (let i = 0; i < ordered.length; i++) {
+    const entry = ordered[i];
+    if (!isEntryEligibleForUtilitySplit(entry)) continue;
+    const els = elsByClass.get(entry.className);
+    if (!els || els.length === 0) continue;
+    const units = collectExtractableUnits(entry, bands);
+    if (units.length === 0) continue;
+    const unitMap = new Map();
+    for (let u = 0; u < units.length; u++) {
+      unitMap.set(units[u].key, units[u]);
+    }
+    items.push({
+      entry,
+      els,
+      unitMap,
+      assignedUtils: []
+    });
+  }
+
+  if (items.length === 0) return;
+
+  const addedUtils = [];
+  const utilByKey = new Map();
+  let utilitiesExtracted = 0;
+  let bundlesExtracted = 0;
+
+  function emitExtraction(unitKeys, memberIndices) {
+    const sortedKeys = unitKeys.slice().sort();
+    const isBundle = sortedKeys.length > 1;
+    const extractKey = isBundle ? ('bundle:' + sortedKeys.join('||')) : sortedKeys[0];
+    let rec = utilByKey.get(extractKey);
+    if (!rec) {
+      const firstItem = items[memberIndices[0]];
+      const selectedUnits = sortedKeys.map(k => firstItem.unitMap.get(k));
+      const semantic = isBundle ? 's' : ('u-' + selectedUnits[0].slug);
+      const tempName = prefix + semantic + '-' + hashBase36(extractKey, 8);
+      const utilFin = buildFinFromSelectedUnits(firstItem.entry.fin, bands, selectedUnits);
+      const utilEntry = {
+        className: tempName,
+        semantic,
+        fin: utilFin,
+        signature: (isBundle ? 'bundle:' : 'util:') + extractKey,
+        firstOrder: firstItem.entry.firstOrder - 0.0001,
+        hasAncMarkers: false,
+        isUtility: true
+      };
+      rec = { className: tempName, entry: utilEntry };
+      utilByKey.set(extractKey, rec);
+      addedUtils.push(utilEntry);
+      if (isBundle) bundlesExtracted++;
+      else utilitiesExtracted++;
+    }
+    for (let m = 0; m < memberIndices.length; m++) {
+      const item = items[memberIndices[m]];
+      item.assignedUtils.push(rec.className);
+      for (let k = 0; k < sortedKeys.length; k++) {
+        const u = item.unitMap.get(sortedKeys[k]);
+        if (u) {
+          removeUnitFromFin(item.entry.fin, u);
+          item.unitMap.delete(sortedKeys[k]);
+        }
+      }
+    }
+  }
+
+  // Phase 1: Extract heavy standalone transitions (>= 60B) and universal cross-page single-family utilities (count >= 2)
+  const phase1Map = new Map(); // unitKey -> Array<itemIdx>
+  for (let i = 0; i < items.length; i++) {
+    for (const [k, u] of items[i].unitMap.entries()) {
+      if (u.isHeavyTransition || u.isUniversal) {
+        let arr = phase1Map.get(k);
+        if (!arr) { arr = []; phase1Map.set(k, arr); }
+        arr.push(i);
+      }
+    }
+  }
+  const phase1Keys = Array.from(phase1Map.keys()).sort();
+  for (let i = 0; i < phase1Keys.length; i++) {
+    const k = phase1Keys[i];
+    const members = phase1Map.get(k);
+    const sample = items[members[0]].unitMap.get(k);
+    if (!sample) continue;
+    if (sample.isHeavyTransition || (sample.isUniversal && members.length >= 2)) {
+      emitExtraction([k], members);
+    }
+  }
+
+  // Phase 2: Unified Greedy Single-Unit + Multi-Unit Bicluster Factorizer (strictly shrinks Oxygen CSS bytes!)
+  const SELECTOR_OVERHEAD = 20;
+  for (let iter = 0; iter < 240; iter++) {
+    // Build inverted index of active frequent units (support >= 2)
+    const unitToMembers = new Map(); // unitKey -> Array<itemIdx>
+    const unitMeta = new Map(); // unitKey -> sample unit
+    for (let i = 0; i < items.length; i++) {
+      for (const [k, u] of items[i].unitMap.entries()) {
+        let arr = unitToMembers.get(k);
+        if (!arr) { arr = []; unitToMembers.set(k, arr); unitMeta.set(k, u); }
+        arr.push(i);
+      }
+    }
+
+    const freqUnits = new Set();
+    for (const [k, arr] of unitToMembers.entries()) {
+      if (arr.length >= 2) freqUnits.add(k);
+    }
+    if (freqUnits.size === 0) break;
+
+    let bestCandidate = null; // { keys, members, score, rawGain }
+
+    // 2a. Evaluate single-unit candidates
+    for (const k of freqUnits) {
+      const members = unitToMembers.get(k);
+      const u = unitMeta.get(k);
+      const rawGain = (members.length - 1) * u.estOxy - SELECTOR_OVERHEAD;
+      if (rawGain <= 0) continue;
+      // Small tie-break bonus for clean single-family base utilities to maximize cross-page sharing
+      const score = rawGain + (u.kind === 'fam' && u.isBaseOnly ? 6 : 0);
+      if (
+        !bestCandidate ||
+        score > bestCandidate.score ||
+        (score === bestCandidate.score && k < bestCandidate.keys[0])
+      ) {
+        bestCandidate = { keys: [k], members, score, rawGain };
+      }
+    }
+
+    // 2b. Evaluate multi-unit co-occurring bundles (pairwise intersections of frequent units)
+    const activeItemFreq = [];
+    for (let i = 0; i < items.length; i++) {
+      const fKeys = [];
+      for (const k of items[i].unitMap.keys()) {
+        if (freqUnits.has(k)) fKeys.push(k);
+      }
+      if (fKeys.length >= 2) {
+        activeItemFreq.push({ idx: i, keys: fKeys, keySet: new Set(fKeys) });
+      }
+    }
+
+    const seenBundles = new Set();
+    for (let a = 0; a < activeItemFreq.length; a++) {
+      const ka = activeItemFreq[a].keys;
+      for (let b = a + 1; b < activeItemFreq.length; b++) {
+        const sb = activeItemFreq[b].keySet;
+        const inter = [];
+        for (let t = 0; t < ka.length; t++) {
+          if (sb.has(ka[t])) inter.push(ka[t]);
+        }
+        if (inter.length < 2) continue;
+        inter.sort();
+        const sig = inter.join('||');
+        if (seenBundles.has(sig)) continue;
+        seenBundles.add(sig);
+
+        // Find all classes containing every unit in `inter`
+        const members = [];
+        for (let c = 0; c < activeItemFreq.length; c++) {
+          const sc = activeItemFreq[c].keySet;
+          let allIn = true;
+          for (let t = 0; t < inter.length; t++) {
+            if (!sc.has(inter[t])) { allIn = false; break; }
+          }
+          if (allIn) members.push(activeItemFreq[c].idx);
+        }
+        if (members.length < 2) continue;
+
+        // Anti-over-bundling guard: exclude high-frequency units that are strongly profitable
+        // across many MORE classes outside this bundle
+        const cleanInter = [];
+        for (let t = 0; t < inter.length; t++) {
+          const uk = inter[t];
+          const sup = unitToMembers.get(uk).length;
+          const uEst = unitMeta.get(uk).estOxy;
+          const soloGain = (sup - 1) * uEst - SELECTOR_OVERHEAD;
+          if (sup <= members.length + 1 || soloGain < 16) {
+            cleanInter.push(uk);
+          }
+        }
+        if (cleanInter.length < 2) continue;
+
+        const cleanSig = cleanInter.join('||');
+        let bundleMembers = members;
+        if (cleanInter.length !== inter.length) {
+          if (seenBundles.has(cleanSig)) continue;
+          seenBundles.add(cleanSig);
+          bundleMembers = [];
+          for (let c = 0; c < activeItemFreq.length; c++) {
+            const sc = activeItemFreq[c].keySet;
+            let allIn = true;
+            for (let t = 0; t < cleanInter.length; t++) {
+              if (!sc.has(cleanInter[t])) { allIn = false; break; }
+            }
+            if (allIn) bundleMembers.push(activeItemFreq[c].idx);
+          }
+          if (bundleMembers.length < 2) continue;
+        }
+
+        let oxySum = 0;
+        for (let t = 0; t < cleanInter.length; t++) {
+          oxySum += unitMeta.get(cleanInter[t]).estOxy;
+        }
+        const rawGain = (bundleMembers.length - 1) * oxySum - SELECTOR_OVERHEAD;
+        if (rawGain <= 0) continue;
+        // Prefer bundle when it strictly beats extracting units separately (saves selector overhead & class count!)
+        const score = rawGain;
+        if (
+          !bestCandidate ||
+          score > bestCandidate.score ||
+          (score === bestCandidate.score && cleanSig < bestCandidate.keys.join('||'))
+        ) {
+          bestCandidate = { keys: cleanInter, members: bundleMembers, score, rawGain };
+        }
+      }
+    }
+
+    if (!bestCandidate || bestCandidate.rawGain <= 0) break;
+    emitExtraction(bestCandidate.keys, bestCandidate.members);
+  }
+
+  // Apply assigned utilities and eliminate empty residual classes
+  const removedClassNames = new Set();
+  let classesEliminated = 0;
+
+  for (let i = 0; i < items.length; i++) {
+    const { entry, els, assignedUtils } = items[i];
+    if (assignedUtils.length === 0) continue;
+    const stillHasDecls = hasAnyDeclarations(entry.fin);
+    const mustKeepOwnClass = Boolean(entry.hasAncMarkers || (entry.fin.ctxMeta && entry.fin.ctxMeta.size > 0));
+    if (!stillHasDecls && !mustKeepOwnClass) {
+      removedClassNames.add(entry.className);
+      classesEliminated++;
+      const combined = assignedUtils.join(' ');
+      for (let eIdx = 0; eIdx < els.length; eIdx++) {
+        synth.elToClass.set(els[eIdx], combined);
+      }
+    } else {
+      const combined = assignedUtils.concat([entry.className]).join(' ');
+      for (let eIdx = 0; eIdx < els.length; eIdx++) {
+        synth.elToClass.set(els[eIdx], combined);
+      }
+    }
+  }
+
+  // Phase 3: Deduplicate any residual classes that became canonically identical after factoring
+  const residualBySig = new Map(); // sig -> canonical className
+  const residualRemap = new Map(); // oldClassName -> canonical className
+  for (let i = 0; i < ordered.length; i++) {
+    const entry = ordered[i];
+    if (removedClassNames.has(entry.className)) continue;
+    const sig = canonicalResidualSignature(entry, bands);
+    if (!sig) continue;
+    const existing = residualBySig.get(sig);
+    if (existing) {
+      residualRemap.set(entry.className, existing);
+      removedClassNames.add(entry.className);
+      classesEliminated++;
+    } else {
+      residualBySig.set(sig, entry.className);
+    }
+  }
+
+  if (residualRemap.size > 0) {
+    for (const [el, rawCls] of synth.elToClass.entries()) {
+      if (!rawCls) continue;
+      const parts = rawCls.split(' ');
+      let changed = false;
+      const nextParts = [];
+      for (let p = 0; p < parts.length; p++) {
+        const mapped = residualRemap.get(parts[p]) || parts[p];
+        if (mapped !== parts[p]) changed = true;
+        if (nextParts.indexOf(mapped) === -1) nextParts.push(mapped);
+      }
+      if (changed) {
+        synth.elToClass.set(el, nextParts.join(' '));
+      }
+    }
+  }
+
+  if (addedUtils.length === 0 && removedClassNames.size === 0) return;
+
+  synth.orderedClasses = synth.orderedClasses
+    .filter(e => !removedClassNames.has(e.className))
+    .concat(addedUtils)
+    .sort((a, b) => a.firstOrder - b.firstOrder);
+
+  if (reportData) {
+    reportData.optimizations = reportData.optimizations || {};
+    reportData.optimizations.sharedUtilities = utilitiesExtracted;
+    reportData.optimizations.sharedBundles = bundlesExtracted;
+    reportData.optimizations.utilityEliminatedClasses = classesEliminated;
   }
 }
