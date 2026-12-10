@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
+const { captureImagesInPage, compareImageLists } = require('../tests/visual/image-integrity.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const COMPILER_BUNDLE = path.join(ROOT, 'compiler', 'ohc-compiler.js');
@@ -928,7 +929,10 @@ async function waitForImagesToSettle(page, timeoutMs = 4000) {
   // Force eager loading on lazy images and flush layout so srcset/<picture> switches initiate loads.
   await page.evaluate(() => {
     for (const img of Array.from(document.images)) {
-      if (img.loading === 'lazy') img.loading = 'eager';
+      if (img.loading === 'lazy') {
+        img.removeAttribute('loading');
+        img.loading = 'eager';
+      }
     }
     void document.documentElement.offsetHeight;
   }).catch(() => {});
@@ -1017,7 +1021,10 @@ async function captureDocumentStylesAtWidths(browser, htmlOrPath, widths, opts =
       st.textContent = css;
       (document.head || document.documentElement).appendChild(st);
       for (const img of Array.from(document.images)) {
-        if (img.loading === 'lazy') img.loading = 'eager';
+        if (img.loading === 'lazy') {
+          img.removeAttribute('loading');
+          img.loading = 'eager';
+        }
       }
     }, VERIFY_STABILIZE_CSS);
 
@@ -1046,7 +1053,9 @@ async function captureDocumentStylesAtWidths(browser, htmlOrPath, widths, opts =
     }).catch(() => '');
 
     const byWidth = {};
+    const imagesByWidth = {};
     Object.defineProperty(byWidth, '__uaDefaultFont', { value: uaDefaultFont, enumerable: false });
+    Object.defineProperty(byWidth, '__images', { value: imagesByWidth, enumerable: false });
     for (const w of widths) {
       await page.setViewportSize({ width: w, height: 900 });
       if (hasImages) {
@@ -1095,6 +1104,9 @@ async function captureDocumentStylesAtWidths(browser, htmlOrPath, widths, opts =
         return out;
       }, { props: COMPUTED_GATE_PROPS, skipTags: VERIFY_SKIP_TAGS, compiledMode: Boolean(isCompiled) });
       byWidth[w] = snap;
+      imagesByWidth[w] = await captureImagesInPage(page, {
+        compiledSide: Boolean(isCompiled),
+      });
     }
     return byWidth;
   } finally {
@@ -1234,6 +1246,8 @@ async function verifyPairWithBrowser(browser, sourceHtmlOrPath, compiledHtmlOrPa
   let totalElPropsChecked = 0;
   let totalDiffs = 0;
   let unmatchedElements = 0;
+  let totalImageDiffs = 0;
+  const imageFailures = [];
   const diffElementSet = new Set();
   const offenders = [];
   const diffCountsByProp = {};
@@ -1244,6 +1258,26 @@ async function verifyPairWithBrowser(browser, sourceHtmlOrPath, compiledHtmlOrPa
     const srcList = srcByWidth[w] || [];
     const cmpList = cmpByWidth[w] || [];
     const { pairs, unmatchedSrc, unmatchedCmp } = alignVerifyElements(srcList, cmpList);
+
+    const srcImgs = (srcByWidth.__images && srcByWidth.__images[w]) || [];
+    const cmpImgs = (cmpByWidth.__images && cmpByWidth.__images[w]) || [];
+    const imgCheck = compareImageLists(srcImgs, cmpImgs);
+    totalImageDiffs += imgCheck.failed;
+    for (const f of imgCheck.failures) {
+      imageFailures.push({ width: w, ...f });
+      diffCountsByProp.__image__ = (diffCountsByProp.__image__ || 0) + 1;
+      if (offenders.length < maxOffenders) {
+        offenders.push({
+          width: w,
+          idx: f.index,
+          tag: 'img',
+          cls: f.selector,
+          prop: '__image__',
+          source: f.source ? (f.source.pixelHash || f.source.rawSrc || '(img)') : '(none)',
+          compiled: `${f.reason}${f.oxygenPlaceholder ? ' [OXYGEN_PLACEHOLDER]' : ''}: ${f.message}`
+        });
+      }
+    }
 
     let wDiffs = 0;
     const wUnmatched = unmatchedSrc.length + unmatchedCmp.length;
@@ -1307,18 +1341,22 @@ async function verifyPairWithBrowser(browser, sourceHtmlOrPath, compiledHtmlOrPa
       sourceElements: srcList.length,
       compiledElements: cmpList.length,
       diffs: wDiffs,
-      unmatched: wUnmatched
+      unmatched: wUnmatched,
+      imageCheck: imgCheck
     };
   }
 
   return {
-    passed: totalDiffs === 0 && unmatchedElements === 0,
+    passed: totalDiffs === 0 && unmatchedElements === 0 && totalImageDiffs === 0,
     widths,
     elements: (srcByWidth[widths[0]] || []).length,
     totalElPropsChecked,
     totalDiffs,
     diffElements: diffElementSet.size,
     unmatchedElements,
+    imagePassed: totalImageDiffs === 0,
+    imageDiffs: totalImageDiffs,
+    imageFailures,
     perWidth,
     diffCountsByProp,
     offenders
@@ -1365,7 +1403,7 @@ async function verifyPairsDir(browser, pairsDir, opts = {}) {
     const topStr = res.offenders.slice(0, 3)
       .map(o => `${o.tag}.${(o.cls || '').split(/\s+/)[0] || ''}[${o.prop}@${o.width}: ${o.source} -> ${o.compiled}]`)
       .join('; ');
-    console.log(`[${i + 1}/${cases.length}] ${status} ${c.name} (${res.elements} els, ${res.totalDiffs} diffs, ${res.unmatchedElements} unmatched, ${elapsedMs}ms)${topStr ? ' :: ' + topStr : ''}`);
+    console.log(`[${i + 1}/${cases.length}] ${status} ${c.name} (${res.elements} els, ${res.totalDiffs} diffs, ${res.unmatchedElements} unmatched${res.imageDiffs ? `, ${res.imageDiffs} img-fail` : ''}, ${elapsedMs}ms)${topStr ? ' :: ' + topStr : ''}`);
   }
 
   const passedCount = results.filter(r => r.passed).length;

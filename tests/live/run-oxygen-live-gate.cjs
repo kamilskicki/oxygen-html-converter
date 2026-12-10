@@ -698,6 +698,7 @@ function printCompactTable(summary) {
     safe: c.safetyOk ? 'OK' : 'FAIL',
     cDiff: c.computedDiffs !== null ? String(c.computedDiffs) : 'n/a',
     cUnm: c.computedUnmatched !== null ? String(c.computedUnmatched) : 'n/a',
+    img: c.imagePassed === null ? 'n/a' : c.imagePassed ? 'OK' : `F(${c.imageFailureCount})`,
     maxPx: c.maxMismatchPct !== null ? `${c.maxMismatchPct.toFixed(2)}%` : 'n/a',
     maxHt: c.maxHeightDiffPct !== null ? `${c.maxHeightDiffPct.toFixed(2)}%` : 'n/a',
     vis: c.visualPassed === null ? 'n/a' : c.visualPassed ? 'PASS' : 'FAIL',
@@ -714,6 +715,7 @@ function printCompactTable(summary) {
     padRight('Safe', 4),
     padLeft('CSDiff', 6),
     padLeft('Unm', 4),
+    padRight('Img', 5),
     padLeft('MaxPx%', 7),
     padLeft('MaxHt%', 7),
     padRight('Vis', 4),
@@ -733,6 +735,7 @@ function printCompactTable(summary) {
         padRight(r.safe, 4),
         padLeft(r.cDiff, 6),
         padLeft(r.cUnm, 4),
+        padRight(r.img, 5),
         padLeft(r.maxPx, 7),
         padLeft(r.maxHt, 7),
         padRight(r.vis, 4),
@@ -744,6 +747,7 @@ function printCompactTable(summary) {
   console.log(
     `\nLive Gate Summary: ${t.importPassed}/${t.cases} import OK (${t.selectorConflicts} conflicts, ${t.totalOverwrittenSelectors} overwritten), ` +
       `${t.vendorWarningCases} w/ warnings, ${t.safetyPassed}/${t.cases} safe, ` +
+      `${t.imagePassed}/${t.cases} images OK (${t.totalImageFailures} img fails), ` +
       `${t.computedPassed}/${t.cases} computed-style 0-diff (${t.totalComputedDiffs} diffs, ${t.totalComputedUnmatched} unm), ` +
       `${t.visualPassed}/${t.cases} visual PASS -> ${summary.passed ? 'PASS' : 'FAIL'}`
   );
@@ -975,6 +979,7 @@ async function main() {
           sourceHeight: wr.sourceSize ? wr.sourceSize.pageHeight : null,
           compiledHeight: wr.compiledSize ? wr.compiledSize.pageHeight : null,
           layoutDiff: wr.layoutDiff,
+          imageCheck: wr.imageCheck || null,
         };
         if (mPct >= maxMismatchPct) {
           maxMismatchPct = mPct;
@@ -991,12 +996,29 @@ async function main() {
     const computedPassed = cs ? Boolean(cs.passed) : null;
     const computedDiffs = cs && typeof cs.totalDiffs === 'number' ? cs.totalDiffs : null;
     const computedUnmatched = cs && typeof cs.unmatchedSource === 'number' ? cs.unmatchedSource : null;
+    const visualImgFailures = [];
+    if (vis && vis.widths) {
+      for (const w of opts.widths) {
+        const wr = vis.widths[String(w)];
+        if (wr && wr.imageCheck && Array.isArray(wr.imageCheck.failures)) {
+          for (const f of wr.imageCheck.failures) visualImgFailures.push({ width: w, ...f });
+        }
+      }
+    }
+    const computedImgFailures = cs && Array.isArray(cs.imageFailures) ? cs.imageFailures : [];
+    const imageFailures = visualImgFailures.length > 0 ? visualImgFailures : computedImgFailures;
+    const imageFailureCount = imageFailures.length;
+    const imagePassed =
+      vis === null && cs === null
+        ? null
+        : visualImgFailures.length === 0 && computedImgFailures.length === 0;
 
     const casePassed =
       rec.ok &&
       overwrittenSelectors === 0 &&
       unexpectedVendorWarnings.length === 0 &&
       safety.ok &&
+      imagePassed === true &&
       visualPassed === true;
 
     return {
@@ -1029,6 +1051,9 @@ async function main() {
       computedPassed,
       computedDiffs,
       computedUnmatched,
+      imagePassed,
+      imageFailureCount,
+      imageFailures,
       liveComputed: cs,
       visualPassed,
       maxMismatchPct,
@@ -1054,6 +1079,9 @@ async function main() {
     unexpectedVendorWarningCases: combinedCases.filter((c) => c.unexpectedVendorWarnings.length > 0).length,
     safetyPassed: combinedCases.filter((c) => c.safetyOk).length,
     safetyFailed: combinedCases.filter((c) => !c.safetyOk).length,
+    imagePassed: combinedCases.filter((c) => c.imagePassed === true).length,
+    imageFailed: combinedCases.filter((c) => c.imagePassed !== true).length,
+    totalImageFailures: combinedCases.reduce((acc, c) => acc + (c.imageFailureCount || 0), 0),
     computedPassed: combinedCases.filter((c) => c.computedPassed === true).length,
     totalComputedDiffs: combinedCases.reduce((acc, c) => acc + (c.computedDiffs || 0), 0),
     totalComputedUnmatched: combinedCases.reduce((acc, c) => acc + (c.computedUnmatched || 0), 0),
@@ -1068,6 +1096,7 @@ async function main() {
     totals.totalOverwrittenSelectors === 0 &&
     totals.unexpectedVendorWarningCases === 0 &&
     totals.safetyFailed === 0 &&
+    totals.imageFailed === 0 &&
     totals.visualFailed === 0;
 
   const summary = {

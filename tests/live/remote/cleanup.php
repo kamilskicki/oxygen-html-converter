@@ -31,6 +31,13 @@ foreach ($posts as $post) {
     if (strpos($post->post_title, $titlePrefix) !== 0) {
         continue;
     }
+    // Never delete benchmark evidence pages unless explicitly targeted by a bench prefix.
+    if (
+        strpos($titlePrefix, 'zz-converter-test-bench-') !== 0 &&
+        strpos($post->post_title, 'zz-converter-test-bench-') === 0
+    ) {
+        continue;
+    }
 
     $postId = (int) $post->ID;
     $deleted = wp_delete_post($postId, true);

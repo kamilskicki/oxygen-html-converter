@@ -7,6 +7,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const { chromium } = require('playwright');
 const { decodePng, encodePng, diffImages } = require('./png-util.cjs');
+const { captureImagesInPage, compareImageLists } = require('./image-integrity.cjs');
 
 const DEFAULT_WIDTHS = [1440, 1024, 768, 390];
 const VIEWPORT_HEIGHT = 900;
@@ -307,6 +308,7 @@ async function renderPage(browser, target, width, options) {
 
         const imgs = document.querySelectorAll('img[loading="lazy"]');
         for (const img of imgs) {
+          img.removeAttribute('loading');
           img.loading = 'eager';
         }
       },
@@ -444,6 +446,12 @@ async function renderPage(browser, target, width, options) {
       { styleProps: STYLE_PROPS, rootSel: compiledRoot, compiledSide: isCompiled }
     );
 
+    const images = await captureImagesInPage(page, {
+      rootSel: compiledRoot,
+      compiledSide: isCompiled,
+      hideSelectors: effectiveHide,
+    });
+
     const capped = captured.pageHeight > MAX_SCREENSHOT_HEIGHT;
     const screenshotOpts = capped
       ? {
@@ -461,6 +469,7 @@ async function renderPage(browser, target, width, options) {
       contentHeight: captured.contentHeight,
       capped,
       elements: captured.elements,
+      images,
     };
   } finally {
     await context.close();
@@ -666,9 +675,12 @@ function printTable(summary) {
     for (const width of summary.widths) {
       const r = c.widths[String(width)];
       const ld = r.layoutDiff;
-      const layoutStr = ld.countMismatch
-        ? `count ${ld.sourceCount}!=${ld.compiledCount}, box:${ld.boxDiffCount}, style:${ld.styleDiffCount}`
-        : `box:${ld.boxDiffCount}, style:${ld.styleDiffCount}`;
+      const ic = r.imageCheck;
+      const imgSuffix = ic && !ic.passed ? `, img:FAIL(${ic.failed})` : '';
+      const layoutStr =
+        (ld.countMismatch
+          ? `count ${ld.sourceCount}!=${ld.compiledCount}, box:${ld.boxDiffCount}, style:${ld.styleDiffCount}`
+          : `box:${ld.boxDiffCount}, style:${ld.styleDiffCount}`) + imgSuffix;
       rows.push({
         caseName: c.name,
         width: String(width),
@@ -715,14 +727,21 @@ function printTable(summary) {
   const failedRows = rows.filter((r) => !r.result.passed || r.result.layoutDiff.offenders.length > 0);
   const failedWithDetails = failedRows.filter((r) => !r.result.passed);
   if (failedWithDetails.length > 0) {
-    console.log('\nOffending layout elements (failed checks):');
+    console.log('\nOffending layout/image elements (failed checks):');
     for (const r of failedWithDetails) {
       const ld = r.result.layoutDiff;
-      console.log(`  [${r.caseName} @ ${r.width}px] mismatch=${r.mismatch}, heightDiff=${r.heightDiff}`);
+      const ic = r.result.imageCheck;
+      const imgSummary = ic && !ic.passed ? `, imageFailures=${ic.failed}` : '';
+      console.log(`  [${r.caseName} @ ${r.width}px] mismatch=${r.mismatch}, heightDiff=${r.heightDiff}${imgSummary}`);
+      if (ic && !ic.passed) {
+        for (const f of ic.failures) {
+          console.log(`    - [IMG:${f.reason}] ${f.selector}: ${f.message}`);
+        }
+      }
       if (ld.countMismatch) {
         console.log(`    element count mismatch: source=${ld.sourceCount}, compiled=${ld.compiledCount}`);
       }
-      if (ld.offenders.length === 0) {
+      if (ld.offenders.length === 0 && (!ic || ic.passed)) {
         console.log('    (no tracked box/style diffs; pixel-only difference)');
       } else {
         for (const off of ld.offenders) {
@@ -817,8 +836,11 @@ async function runCompare(opts) {
       const layoutDiff = diffLayout(sourceRender.elements, compiledRender.elements, {
         alignByLcs: Boolean(opts.compiledRoot),
       });
+      const imageCheck = compareImageLists(sourceRender.images, compiledRender.images);
       const passed =
-        pixelDiff.mismatchRatio <= opts.threshold && heightDiffPct <= HEIGHT_DIFF_THRESHOLD_PCT;
+        pixelDiff.mismatchRatio <= opts.threshold &&
+        heightDiffPct <= HEIGHT_DIFF_THRESHOLD_PCT &&
+        imageCheck.passed;
 
       return {
         caseName: caseInfo.name,
@@ -846,6 +868,7 @@ async function runCompare(opts) {
           heightDiffPx,
           heightDiffPct: Number(heightDiffPct.toFixed(4)),
           layoutDiff,
+          imageCheck,
           artifacts: {
             source: sourceOutPath,
             compiled: compiledOutPath,
