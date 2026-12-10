@@ -5,8 +5,11 @@ const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const path = require('path');
+const { isTruthyFlag } = require('./shared.cjs');
 
 const ABILITY_RE = /^oxygen\/[a-z0-9][a-z0-9-]*$/;
+const schemaCache = new Map();
+const warnedHttpUrls = new Set();
 
 function parseEnvText(text) {
   const parsed = {};
@@ -29,26 +32,23 @@ function parseEnvText(text) {
   return parsed;
 }
 
-function isTruthyFlag(val) {
-  if (val === true) return true;
-  if (typeof val !== 'string') return false;
-  return /^(1|true|yes|on)$/i.test(val.trim());
-}
-
 function redactSecret(text, secret) {
   const msg = String(text || '');
   if (!secret || typeof secret !== 'string' || secret.length < 3) return msg;
   return msg.split(secret).join('[REDACTED]');
 }
 
+function sanitizeUrlForError(rawUrl) {
+  const str = String(rawUrl || '');
+  return str.replace(/([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/@\s]+)@/g, '$1[REDACTED]@');
+}
+
 function loadConfig(opts = {}, env = process.env) {
   const explicitEnvFile = opts.envFile || null;
-  const fallbackEnvFile = !explicitEnvFile && env.OXY_ENV_FILE ? env.OXY_ENV_FILE : null;
-  const envFilePath = explicitEnvFile || fallbackEnvFile;
 
   let fileVars = {};
-  if (envFilePath) {
-    const resolved = path.resolve(envFilePath);
+  if (explicitEnvFile) {
+    const resolved = path.resolve(explicitEnvFile);
     if (!fs.existsSync(resolved)) {
       throw new Error(`Missing Oxygen env file at ${resolved}`);
     }
@@ -56,16 +56,14 @@ function loadConfig(opts = {}, env = process.env) {
   }
 
   // If --env-file is explicitly passed, prefer its values over inherited env;
-  // otherwise prefer explicit process.env vars and fall back to OXY_ENV_FILE.
+  // otherwise read directly from process.env.
   const pick = (key) => {
     if (explicitEnvFile) {
       return fileVars[key] !== undefined && fileVars[key] !== ''
         ? fileVars[key]
         : env[key];
     }
-    return env[key] !== undefined && env[key] !== ''
-      ? env[key]
-      : fileVars[key];
+    return env[key];
   };
 
   const url = (pick('OXY_URL') || '').trim();
@@ -84,17 +82,24 @@ function loadConfig(opts = {}, env = process.env) {
     );
   }
 
+  let parsedUrl;
   try {
-    const parsedUrl = new URL(url);
+    parsedUrl = new URL(url);
     if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
       throw new Error(`Unsupported protocol "${parsedUrl.protocol}"`);
     }
   } catch (err) {
-    throw new Error(`Invalid OXY_URL "${url}": ${err.message}`);
+    throw new Error(`Invalid OXY_URL "${redactSecret(sanitizeUrlForError(url), password)}": ${err.message}`);
+  }
+
+  const normalizedUrl = url.replace(/\/+$/, '');
+  if (parsedUrl.protocol === 'http:' && !warnedHttpUrls.has(normalizedUrl)) {
+    warnedHttpUrls.add(normalizedUrl);
+    console.error(`Warning: OXY_URL uses plain http:// (${parsedUrl.host}); Basic auth credentials will be sent unencrypted.`);
   }
 
   return {
-    url: url.replace(/\/+$/, ''),
+    url: normalizedUrl,
     user,
     password,
     insecure,
@@ -335,7 +340,12 @@ async function runAbility(cfg, ability, input) {
   let outputBytes = 0;
 
   try {
-    const schema = await getSchema(cfg, ability, { log: false });
+    const cacheKey = `${cfg.url}|${ability}`;
+    let schema = schemaCache.get(cacheKey);
+    if (!schema) {
+      schema = await getSchema(cfg, ability, { log: false });
+      schemaCache.set(cacheKey, schema);
+    }
     const method = chooseHttpMethod(schema);
     const basePath = `/wp-json/wp-abilities/v1/abilities/${ability}/run`;
 
