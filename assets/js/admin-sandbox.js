@@ -1532,7 +1532,7 @@
             // Lightweight fallback for Node unit tests without DOMParser.
             var tagMatches = html.match(/<[a-zA-Z][a-zA-Z0-9:-]*\b/g) || [];
             elementCount = tagMatches.length;
-            var linkMatches = html.match(/<(?:a|area)\b[^>]*\bhref\s*=/gi) || [];
+            var linkMatches = html.match(/<(?:a|area)\b[^<>]*\bhref\s*=/gi) || [];
             linkCount = linkMatches.length;
             var clsRe = /\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
             var cm;

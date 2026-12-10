@@ -378,12 +378,12 @@ function preprocessHtmlScripts(html, scriptMode) {
 }
 
 function injectHeadScript(html, scriptTag) {
-  const headMatch = /<head\b[^>]*>/i.exec(html);
+  const headMatch = /<head\b[^<>]*>/i.exec(html);
   if (headMatch) {
     const idx = headMatch.index + headMatch[0].length;
     return html.slice(0, idx) + '\n' + scriptTag + '\n' + html.slice(idx);
   }
-  const htmlMatch = /<html\b[^>]*>/i.exec(html);
+  const htmlMatch = /<html\b[^<>]*>/i.exec(html);
   if (htmlMatch) {
     const idx = htmlMatch.index + htmlMatch[0].length;
     return html.slice(0, idx) + '<head>' + scriptTag + '</head>' + html.slice(idx);
@@ -392,7 +392,7 @@ function injectHeadScript(html, scriptTag) {
 }
 
 function extractLangAttr(html) {
-  const m = /<html\b[^>]*\blang\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(html);
+  const m = /<html\b[^<>]*\blang\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(html);
   return m ? (m[1] || m[2] || m[3] || 'en') : 'en';
 }
 

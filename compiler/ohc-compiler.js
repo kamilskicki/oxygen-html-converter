@@ -1505,18 +1505,18 @@ function evalWidthFeatureAtPx(inner, w) {
     if (op === '=') return Math.abs(a - b) < 0.001;
     return false;
   }
-  const tri = /^(.+?)\s*(<=|>=|<|>|=)\s*width\s*(<=|>=|<|>|=)\s*(.+)$/.exec(s);
+  const tri = /^([^<>=]+)(<=|>=|<|>|=)\s*width\s*(<=|>=|<|>|=)([^<>=]+)$/.exec(s);
   if (tri) {
     const lo = parseMediaLengthPx(tri[1]);
     const hi = parseMediaLengthPx(tri[4]);
     return lo !== null && hi !== null && cmp(lo, tri[2], w) && cmp(w, tri[3], hi);
   }
-  const lhs = /^width\s*(<=|>=|<|>|=)\s*(.+)$/.exec(s);
+  const lhs = /^width\s*(<=|>=|<|>|=)([^<>=]+)$/.exec(s);
   if (lhs) {
     const px = parseMediaLengthPx(lhs[2]);
     return px !== null && cmp(w, lhs[1], px);
   }
-  const rhs = /^(.+?)\s*(<=|>=|<|>|=)\s*width$/.exec(s);
+  const rhs = /^([^<>=]+)(<=|>=|<|>|=)\s*width$/.exec(s);
   if (rhs) {
     const px = parseMediaLengthPx(rhs[1]);
     return px !== null && cmp(px, rhs[2], w);
@@ -1832,10 +1832,9 @@ function parseDeclBlock(cssText) {
       continue;
     }
     let important = false;
-    const impMatch = /\s*!important\s*$/i.exec(rawVal);
-    if (impMatch) {
+    if (/!important$/i.test(rawVal)) {
       important = true;
-      rawVal = rawVal.slice(0, impMatch.index).trim();
+      rawVal = rawVal.slice(0, -10).trim();
     }
     if (rawVal || (prop.startsWith('--') && rawSlice.length > 0)) {
       decls.push({ prop, value: rawVal || ' ', important });
@@ -2096,19 +2095,149 @@ function resolveNestedSelector(parentSel, childSel) {
 
 function extractImportsFromCssText(cssText) {
   const imports = [];
-  const stripped = cssText.replace(/@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^)\s;]+))(?:\s*\))?([^;]*);/gi, (m, u1, u2, u3, tail) => {
-    const url = u1 || u2 || u3 || '';
-    let rest = (tail || '').trim();
-    let layerName = null;
-    const layerMatch = /^layer(?:\(\s*([^)]*)\s*\))?\b/i.exec(rest);
-    if (layerMatch) {
-      layerName = layerMatch[1] !== undefined ? layerMatch[1].trim() : '';
-      rest = rest.slice(layerMatch[0].length).trim();
+  if (!cssText || (cssText.indexOf('@') === -1)) {
+    return { imports, stripped: cssText || '' };
+  }
+
+  const len = cssText.length;
+  let out = '';
+  let i = 0;
+  let noMoreSemi = false;
+
+  while (i < len) {
+    const ch = cssText[i];
+
+    // Preserve CSS comments verbatim
+    if (ch === '/' && i + 1 < len && cssText[i + 1] === '*') {
+      const end = cssText.indexOf('*/', i + 2);
+      const next = end === -1 ? len : end + 2;
+      out += cssText.slice(i, next);
+      i = next;
+      continue;
     }
-    if (url) imports.push({ url: url.trim(), layerName, media: rest });
-    return '';
-  });
-  return { imports, stripped };
+
+    // Preserve string literals verbatim
+    if (ch === '"' || ch === "'") {
+      const next = skipString(cssText, i);
+      out += cssText.slice(i, next);
+      i = next;
+      continue;
+    }
+
+    // Match @import followed by whitespace (ASCII case-insensitive)
+    if (
+      !noMoreSemi &&
+      ch === '@' &&
+      i + 7 < len &&
+      cssText.slice(i, i + 7).toLowerCase() === '@import' &&
+      /\s/.test(cssText[i + 7])
+    ) {
+      let p = i + 7;
+      while (p < len && /\s/.test(cssText[p])) p++;
+
+      let hasUrlFn = false;
+      if (p + 4 <= len && cssText.slice(p, p + 4).toLowerCase() === 'url(') {
+        hasUrlFn = true;
+        p += 4;
+        while (p < len && /\s/.test(cssText[p])) p++;
+      }
+
+      let url = '';
+      let validUrl = false;
+      if (p < len && (cssText[p] === '"' || cssText[p] === "'")) {
+        const endStr = skipString(cssText, p);
+        if (endStr > p + 1 && cssText[endStr - 1] === cssText[p]) {
+          url = cssText.slice(p + 1, endStr - 1);
+          validUrl = url.length > 0;
+          p = endStr;
+        }
+      } else {
+        const uStart = p;
+        while (p < len && !/[\s);]/.test(cssText[p])) p++;
+        if (p > uStart) {
+          url = cssText.slice(uStart, p);
+          validUrl = true;
+        }
+      }
+
+      if (validUrl && hasUrlFn) {
+        while (p < len && /\s/.test(cssText[p])) p++;
+        if (p < len && cssText[p] === ')') {
+          p++;
+        } else {
+          validUrl = false;
+        }
+      }
+
+      if (validUrl) {
+        const tailStart = p;
+        let semiIdx = -1;
+        let parenDepth = 0;
+        while (p < len) {
+          const c = cssText[p];
+          if (c === '"' || c === "'") {
+            p = skipString(cssText, p);
+            continue;
+          }
+          if (c === '/' && p + 1 < len && cssText[p + 1] === '*') {
+            const cEnd = cssText.indexOf('*/', p + 2);
+            p = cEnd === -1 ? len : cEnd + 2;
+            continue;
+          }
+          if (c === '(') {
+            parenDepth++;
+            p++;
+            continue;
+          }
+          if (c === ')' && parenDepth > 0) {
+            parenDepth--;
+            p++;
+            continue;
+          }
+          if (c === ';' && parenDepth === 0) {
+            semiIdx = p;
+            break;
+          }
+          if ((c === '{' || c === '}') && parenDepth === 0) {
+            break;
+          }
+          p++;
+        }
+
+        if (semiIdx !== -1) {
+          let rest = cssText.slice(tailStart, semiIdx).trim();
+          let layerName = null;
+          const layerMatch = /^layer(?:\(\s*([^)]*)\s*\))?\b/i.exec(rest);
+          if (layerMatch) {
+            layerName = layerMatch[1] !== undefined ? layerMatch[1].trim() : '';
+            rest = rest.slice(layerMatch[0].length).trim();
+          }
+          if (url) imports.push({ url: url.trim(), layerName, media: rest });
+          i = semiIdx + 1;
+          continue;
+        }
+        if (p >= len) {
+          noMoreSemi = true;
+        }
+      }
+      // Malformed @import: emit up to p (or at least '@') and keep scanning linearly
+      const advance = Math.max(i + 1, p);
+      out += cssText.slice(i, advance);
+      i = advance;
+      continue;
+    }
+
+    const start = i;
+    i++;
+    while (i < len) {
+      const c = cssText[i];
+      if (c === '@' || c === '"' || c === "'" || c === '/') break;
+      i++;
+    }
+    out += cssText.slice(start, i);
+  }
+
+  return { imports, stripped: out };
 }
 
 function recordFailedResource(reportData, kind, url, reason) {
@@ -6486,12 +6615,67 @@ function simplifyTransformValue(val) {
 
 function cleanTwEmptyHack(val) {
   if (!val) return '';
-  if (val.indexOf('--tw-empty') !== -1) {
-    const cleaned = val.replace(/var\(\s*--tw-empty\s*,\s*(?:\/\*[\s\S]*?\*\/\s*)*\)/gi, '');
-    if (cleaned.trim() === '') return '';
-    return cleaned;
+  if (val.indexOf('--tw-empty') === -1) return val;
+
+  const len = val.length;
+  let out = '';
+  let i = 0;
+
+  while (i < len) {
+    const ch = val.charCodeAt(i);
+    // Match 'var(' case-insensitively (ASCII only, so indices stay exact).
+    if (
+      (ch === 118 || ch === 86) && // v / V
+      i + 3 < len &&
+      (val.charCodeAt(i + 1) === 97 || val.charCodeAt(i + 1) === 65) && // a / A
+      (val.charCodeAt(i + 2) === 114 || val.charCodeAt(i + 2) === 82) && // r / R
+      val.charCodeAt(i + 3) === 40 // (
+    ) {
+      let p = i + 4;
+      while (p < len && /\s/.test(val[p])) p++;
+      if (val.startsWith('--tw-empty', p)) {
+        p += 10;
+        while (p < len && /\s/.test(val[p])) p++;
+        if (p < len && val.charCodeAt(p) === 44) { // ','
+          p++;
+          let unclosedComment = false;
+          while (p < len) {
+            while (p < len && /\s/.test(val[p])) p++;
+            if (p + 1 < len && val.charCodeAt(p) === 47 && val.charCodeAt(p + 1) === 42) { // '/*'
+              const closeIdx = val.indexOf('*/', p + 2);
+              if (closeIdx === -1) {
+                unclosedComment = true;
+                p = len;
+                break;
+              }
+              p = closeIdx + 2;
+              continue;
+            }
+            break;
+          }
+          if (!unclosedComment && p < len && val.charCodeAt(p) === 41) { // ')'
+            i = p + 1;
+            continue;
+          }
+        }
+      }
+      out += val.slice(i, p);
+      i = p;
+      continue;
+    }
+
+    const start = i;
+    i++;
+    while (i < len) {
+      const c = val.charCodeAt(i);
+      if (c === 118 || c === 86) break;
+      i++;
+    }
+    out += val.slice(start, i);
   }
-  return val;
+
+  if (out.trim() === '') return '';
+  return out;
 }
 
 function unwrapNestedCalc(val) {

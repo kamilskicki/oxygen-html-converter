@@ -184,12 +184,67 @@ function simplifyTransformValue(val) {
 
 function cleanTwEmptyHack(val) {
   if (!val) return '';
-  if (val.indexOf('--tw-empty') !== -1) {
-    const cleaned = val.replace(/var\(\s*--tw-empty\s*,\s*(?:\/\*[\s\S]*?\*\/\s*)*\)/gi, '');
-    if (cleaned.trim() === '') return '';
-    return cleaned;
+  if (val.indexOf('--tw-empty') === -1) return val;
+
+  const len = val.length;
+  let out = '';
+  let i = 0;
+
+  while (i < len) {
+    const ch = val.charCodeAt(i);
+    // Match 'var(' case-insensitively (ASCII only, so indices stay exact).
+    if (
+      (ch === 118 || ch === 86) && // v / V
+      i + 3 < len &&
+      (val.charCodeAt(i + 1) === 97 || val.charCodeAt(i + 1) === 65) && // a / A
+      (val.charCodeAt(i + 2) === 114 || val.charCodeAt(i + 2) === 82) && // r / R
+      val.charCodeAt(i + 3) === 40 // (
+    ) {
+      let p = i + 4;
+      while (p < len && /\s/.test(val[p])) p++;
+      if (val.startsWith('--tw-empty', p)) {
+        p += 10;
+        while (p < len && /\s/.test(val[p])) p++;
+        if (p < len && val.charCodeAt(p) === 44) { // ','
+          p++;
+          let unclosedComment = false;
+          while (p < len) {
+            while (p < len && /\s/.test(val[p])) p++;
+            if (p + 1 < len && val.charCodeAt(p) === 47 && val.charCodeAt(p + 1) === 42) { // '/*'
+              const closeIdx = val.indexOf('*/', p + 2);
+              if (closeIdx === -1) {
+                unclosedComment = true;
+                p = len;
+                break;
+              }
+              p = closeIdx + 2;
+              continue;
+            }
+            break;
+          }
+          if (!unclosedComment && p < len && val.charCodeAt(p) === 41) { // ')'
+            i = p + 1;
+            continue;
+          }
+        }
+      }
+      out += val.slice(i, p);
+      i = p;
+      continue;
+    }
+
+    const start = i;
+    i++;
+    while (i < len) {
+      const c = val.charCodeAt(i);
+      if (c === 118 || c === 86) break;
+      i++;
+    }
+    out += val.slice(start, i);
   }
-  return val;
+
+  if (out.trim() === '') return '';
+  return out;
 }
 
 function unwrapNestedCalc(val) {

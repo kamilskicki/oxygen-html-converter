@@ -175,18 +175,18 @@ function evalWidthFeatureAtPx(inner, w) {
     if (op === '=') return Math.abs(a - b) < 0.001;
     return false;
   }
-  const tri = /^(.+?)\s*(<=|>=|<|>|=)\s*width\s*(<=|>=|<|>|=)\s*(.+)$/.exec(s);
+  const tri = /^([^<>=]+)(<=|>=|<|>|=)\s*width\s*(<=|>=|<|>|=)([^<>=]+)$/.exec(s);
   if (tri) {
     const lo = parseMediaLengthPx(tri[1]);
     const hi = parseMediaLengthPx(tri[4]);
     return lo !== null && hi !== null && cmp(lo, tri[2], w) && cmp(w, tri[3], hi);
   }
-  const lhs = /^width\s*(<=|>=|<|>|=)\s*(.+)$/.exec(s);
+  const lhs = /^width\s*(<=|>=|<|>|=)([^<>=]+)$/.exec(s);
   if (lhs) {
     const px = parseMediaLengthPx(lhs[2]);
     return px !== null && cmp(w, lhs[1], px);
   }
-  const rhs = /^(.+?)\s*(<=|>=|<|>|=)\s*width$/.exec(s);
+  const rhs = /^([^<>=]+)(<=|>=|<|>|=)\s*width$/.exec(s);
   if (rhs) {
     const px = parseMediaLengthPx(rhs[1]);
     return px !== null && cmp(px, rhs[2], w);
