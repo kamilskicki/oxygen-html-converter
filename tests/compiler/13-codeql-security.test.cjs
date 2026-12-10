@@ -249,9 +249,56 @@ async function run() {
     assert.strictEqual(internals.isTailwindCdnScriptUrl('https://cdn.tailwindcss.com.evil.example/'), false);
   }
 
-  // End-to-end browser verification: data-uri-svg-img fixture + CSS url() + blocked data: links + CSS @import parse check
+  // End-to-end browser verification: raw-text breakout stripping via real DOM preprocessor, data-uri-svg-img, @import
   const browser = await launchBrowser();
   try {
+    // Verify the real browser-side DOM preprocessor (OHCAdminSandbox.prepareSourceDocument) strips
+    // live on*/srcdoc even on raw-text breakout payloads (xmp, iframe, noembed, noframes, noscript, etc.)
+    {
+      const adminSandboxSource = fs.readFileSync(path.join(ROOT, 'assets', 'js', 'admin-sandbox.js'), 'utf8');
+      const rawTextCases = [
+        '<xmp><a title="</xmp><img src=x onerror=alert(1)>"></xmp>',
+        '<noscript><a title="</noscript><img src=x onerror=alert(1)>"></noscript>',
+        '<iframe><a title="</iframe><img src=x onerror=alert(1)>"></iframe>',
+        '<noembed><a title="</noembed><img src=x onerror=alert(1)>"></noembed>',
+        '<noframes><a title="</noframes><img src=x onerror=alert(1)>"></noframes>',
+        '<textarea><a title="</textarea><img src=x onerror=alert(1)>"></textarea>',
+        '<!--><img src=x onerror=alert(1)>-->',
+        '<svg><style><img src=x onerror=alert(1)></style></svg>',
+        '<iframe srcdoc="<script>alert(1)</script>"></iframe>'
+      ];
+      const prepPage = await browser.newPage({ javaScriptEnabled: true });
+      const checkPage = await browser.newPage({ javaScriptEnabled: false });
+      try {
+        await prepPage.addScriptTag({ content: adminSandboxSource });
+        for (const payload of rawTextCases) {
+          const serialized = await prepPage.evaluate((html) => {
+            const prepared = window.OHCAdminSandbox.prepareSourceDocument(html, 'none');
+            return window.OHCAdminSandbox.serializeDocument(prepared.doc);
+          }, payload);
+          await checkPage.setContent(serialized);
+          const liveUnsafe = await checkPage.evaluate(() => {
+            const hits = [];
+            for (const el of document.querySelectorAll('*')) {
+              for (const a of el.attributes) {
+                if (/^on/i.test(a.name) || a.name.toLowerCase() === 'srcdoc') {
+                  hits.push(el.localName + '[' + a.name + ']');
+                }
+              }
+            }
+            return hits;
+          });
+          assert.deepStrictEqual(
+            liveUnsafe,
+            [],
+            `Real DOM preprocessor left live unsafe attrs for ${payload}: ${JSON.stringify(liveUnsafe)} in ${serialized}`
+          );
+        }
+      } finally {
+        await prepPage.close();
+        await checkPage.close();
+      }
+    }
     // Verify Chromium parses the escaped @import url("...") inside <style> as a single @import rule (no breakout into body{color:red})
     {
       const trickyUrl = 'https://fonts.googleapis.com/css2?family=Inter\\");body{color:red}\n\r\f';

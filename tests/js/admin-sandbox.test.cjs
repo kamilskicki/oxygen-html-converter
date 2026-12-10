@@ -23,7 +23,7 @@ module.exports = async function run() {
   assert.equal(sandbox.isTailwindLoaderSrc('https://unpkg.com/feather-icons@4.29.2/dist/feather.min.js'), true);
   assert.equal(sandbox.isTailwindLoaderSrc('https://cdn.jsdelivr.net/npm/iconify-icon@2.1.0/dist/iconify-icon.min.js'), true);
 
-  // Reject arbitrary packages/paths on shared CDNs, non-https, traversal, unexpected queries
+  // Reject arbitrary packages/paths on shared CDNs, non-https, traversal, unexpected queries, lookalikes
   assert.equal(sandbox.isTailwindLoaderSrc('http://cdn.tailwindcss.com'), false, 'must reject non-https');
   assert.equal(sandbox.isTailwindLoaderSrc('https://cdn.tailwindcss.com/evil.js'), false, 'must reject arbitrary path on play CDN');
   assert.equal(sandbox.isTailwindLoaderSrc('https://cdn.tailwindcss.com?evil=1'), false, 'must reject unknown query param');
@@ -32,6 +32,20 @@ module.exports = async function run() {
   assert.equal(sandbox.isTailwindLoaderSrc('https://unpkg.com/lucide/../evil@1.0.0/index.js'), false, 'must reject path traversal');
   assert.equal(sandbox.isTailwindLoaderSrc('https://evil.example/tailwindcss.js'), false, 'must reject unknown host');
   assert.equal(sandbox.isTailwindLoaderSrc('javascript:alert(1)'), false);
+  for (const lookalike of [
+    'https://evil.example/unpkg.com/lucide@latest',
+    'https://notunpkg.com/lucide@latest',
+    'https://unpkg.com.evil.example/lucide@latest',
+    'https://evil.example/cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js',
+    'https://notcdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js',
+    'https://cdn.jsdelivr.net.evil.example/npm/@tailwindcss/browser@4',
+    'https://evil.example/cdn.tailwindcss.com',
+    'https://notcdn.tailwindcss.com/',
+    'https://cdn.tailwindcss.com.evil.example/',
+    'https://cdn.tailwindcss.com@evil.example/'
+  ]) {
+    assert.equal(sandbox.isTailwindLoaderSrc(lookalike), false, `must reject lookalike host: ${lookalike}`);
+  }
 
   // Pure-data tailwind.config parser (H1 — rejects all executable JS)
   const parsedMaximus = sandbox.parseTailwindConfigData(`
