@@ -348,6 +348,7 @@ final class ImportService
 
                 return [
                     'success' => true,
+                    'dryRun' => true,
                     'items' => $items,
                     'count' => count($items),
                     'selectorCount' => $selectorCount,
@@ -380,21 +381,24 @@ final class ImportService
      *
      * Re-computes the live unused set inside Oxygen's design lock and removes ONLY the
      * intersection with `$ids`, so a stale preview can never delete a class that became
-     * used. Stores a one-level snapshot of removed records in `ohc_cleanup_snapshot`
-     * (non-autoloaded), drops removed entries from the registries, and regenerates CSS once.
+     * used. When `$options['dryRun']` is true, returns the exact preview without modifying
+     * Oxygen's design store, registries, or cleanup snapshot. Otherwise stores a one-level
+     * snapshot in `ohc_cleanup_snapshot` (non-autoloaded), drops removed entries from the
+     * registries, and regenerates CSS once.
      *
      * @param list<mixed>          $ids
-     * @param array<string, mixed> $options
+     * @param array<string, mixed> $options dryRun (bool, default false).
      * @return array<string, mixed>
      */
     public function removeUnusedImportedSelectors(array $ids, array $options = []): array
     {
-        unset($options);
+        $dryRun = !empty($options['dryRun']);
 
         $capabilityError = $this->checkCleanupCapabilities();
         if ($capabilityError !== null) {
             return [
                 'success' => false,
+                'dryRun' => $dryRun,
                 'removed' => [],
                 'removedCount' => 0,
                 'removedSelectors' => 0,
@@ -412,6 +416,7 @@ final class ImportService
             $reason = $this->runtime->unsupportedReason() ?? __('Oxygen Builder 6.2 or newer is required for this importer.', 'oxygen-html-converter');
             return [
                 'success' => false,
+                'dryRun' => $dryRun,
                 'removed' => [],
                 'removedCount' => 0,
                 'removedSelectors' => 0,
@@ -439,6 +444,7 @@ final class ImportService
         if ($requestedIds === []) {
             return [
                 'success' => false,
+                'dryRun' => $dryRun,
                 'removed' => [],
                 'removedCount' => 0,
                 'removedSelectors' => 0,
@@ -453,8 +459,8 @@ final class ImportService
         }
 
         try {
-            return $this->runtime->withDesignLock(function () use ($requestedIds): array {
-                $analysis = $this->computeUnusedDesignTokensLocked(true);
+            return $this->runtime->withDesignLock(function () use ($requestedIds, $dryRun): array {
+                $analysis = $this->computeUnusedDesignTokensLocked(!$dryRun);
                 $store = $analysis['store'];
                 $unusedSelectorsById = $analysis['unusedSelectorsById'];
                 $unusedVariablesById = $analysis['unusedVariablesById'];
@@ -529,9 +535,27 @@ final class ImportService
                     );
                 }
 
+                if ($dryRun) {
+                    return [
+                        'success' => true,
+                        'dryRun' => true,
+                        'removed' => $removedItems,
+                        'removedCount' => count($removedItems),
+                        'removedSelectors' => count($removeSelIds),
+                        'removedVariables' => count($removeVarIds),
+                        'skippedIds' => $skippedIds,
+                        'skippedCount' => count($skippedIds),
+                        'canRestore' => $this->journal->readCleanupSnapshot() !== null,
+                        'notices' => $notices,
+                        'error' => null,
+                        'errorCode' => null,
+                    ];
+                }
+
                 if ($removeSelIds === [] && $removeVarIds === []) {
                     return [
                         'success' => true,
+                        'dryRun' => false,
                         'removed' => [],
                         'removedCount' => 0,
                         'removedSelectors' => 0,
@@ -613,6 +637,7 @@ final class ImportService
 
                 return [
                     'success' => true,
+                    'dryRun' => false,
                     'removed' => $removedItems,
                     'removedCount' => count($removedItems),
                     'removedSelectors' => count($removeSelIds),
@@ -629,6 +654,7 @@ final class ImportService
         } catch (Throwable $e) {
             return [
                 'success' => false,
+                'dryRun' => $dryRun,
                 'removed' => [],
                 'removedCount' => 0,
                 'removedSelectors' => 0,

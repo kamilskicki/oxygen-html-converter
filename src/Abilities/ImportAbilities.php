@@ -256,6 +256,7 @@ final class ImportAbilities
                     'type' => 'object',
                     'properties' => [
                         'success' => ['type' => 'boolean'],
+                        'dryRun' => ['type' => 'boolean'],
                         'items' => [
                             'type' => 'array',
                             'items' => [
@@ -309,6 +310,11 @@ final class ImportAbilities
                             ],
                             'description' => __('Explicit list of unused selector or variable IDs to remove (obtained from list-unused-classes).', 'oxygen-html-converter'),
                         ],
+                        'dryRun' => [
+                            'type' => 'boolean',
+                            'default' => false,
+                            'description' => __('Preview which IDs would be removed or skipped without modifying Oxygen\'s design store.', 'oxygen-html-converter'),
+                        ],
                     ],
                     'required' => ['ids'],
                 ],
@@ -316,6 +322,7 @@ final class ImportAbilities
                     'type' => 'object',
                     'properties' => [
                         'success' => ['type' => 'boolean'],
+                        'dryRun' => ['type' => 'boolean'],
                         'removed' => ['type' => 'array'],
                         'removedCount' => ['type' => 'integer'],
                         'removedSelectors' => ['type' => 'integer'],
@@ -546,7 +553,9 @@ final class ImportAbilities
         }
 
         try {
-            $result = $this->importService()->removeUnusedImportedSelectors(array_values($rawIds));
+            $result = $this->importService()->removeUnusedImportedSelectors(array_values($rawIds), [
+                'dryRun' => !empty($input['dryRun']),
+            ]);
         } catch (Throwable $e) {
             $msg = (defined('WP_DEBUG') && WP_DEBUG && trim($e->getMessage()) !== '')
                 ? $e->getMessage()

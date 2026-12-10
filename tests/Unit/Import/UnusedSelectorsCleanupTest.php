@@ -441,6 +441,57 @@ final class UnusedSelectorsCleanupTest extends TestCase
         $this->assertSame('capability_denied', $r4['errorCode']);
     }
 
+    public function testRemoveUnusedImportedSelectorsDryRunPreviewsWithoutMutatingStoreOrRegistry(): void
+    {
+        $unusedSel = [
+            'id' => 'sel-dry-1',
+            'name' => 'ohc-dry-unused',
+            'type' => 'class',
+            'collection' => 'Imported HTML',
+            'properties' => ['breakpoint_base' => ['typography' => ['color' => '#444']]],
+            'children' => [],
+        ];
+        $unusedVar = [
+            'id' => 'var-dry-1',
+            'cssVariableName' => 'ohc-dry-var',
+            'type' => 'color',
+            'value' => '#555',
+            'collection' => 'Imported HTML',
+        ];
+        $this->runtime->designStore['selectors'] = [$unusedSel];
+        $this->runtime->designStore['variables'] = [$unusedVar];
+        $this->journal->recordSelectorsInRegistry([
+            'ohc-dry-unused' => ['id' => 'sel-dry-1', 'hash' => ImportJournal::hashValue($unusedSel), 'cssHash' => '', 'createdByPostId' => 11],
+            'ohc-dangling' => ['id' => 'sel-missing', 'hash' => 'h-missing', 'cssHash' => '', 'createdByPostId' => 11],
+        ]);
+        $this->journal->recordVariablesInRegistry([
+            'ohc-dry-var' => ['id' => 'var-dry-1', 'hash' => ImportJournal::hashValue($unusedVar), 'createdByPostId' => 11],
+        ]);
+
+        $preview = $this->service->removeUnusedImportedSelectors(
+            ['sel-dry-1', 'var-dry-1', 'sel-not-found'],
+            ['dryRun' => true]
+        );
+
+        $this->assertTrue($preview['success']);
+        $this->assertTrue($preview['dryRun']);
+        $this->assertSame(2, $preview['removedCount']);
+        $this->assertSame(1, $preview['removedSelectors']);
+        $this->assertSame(1, $preview['removedVariables']);
+        $this->assertSame(['sel-not-found'], $preview['skippedIds']);
+        $this->assertSame(1, $preview['skippedCount']);
+        $this->assertFalse($preview['canRestore']);
+
+        // Store, registries (including dangling entry), snapshot, and CSS caches remain untouched.
+        $this->assertSame([$unusedSel], $this->runtime->designStore['selectors']);
+        $this->assertSame([$unusedVar], $this->runtime->designStore['variables']);
+        $this->assertArrayHasKey('ohc-dry-unused', $this->journal->readSelectorRegistry());
+        $this->assertArrayHasKey('ohc-dangling', $this->journal->readSelectorRegistry());
+        $this->assertArrayHasKey('ohc-dry-var', $this->journal->readVariableRegistry());
+        $this->assertNull($this->journal->readCleanupSnapshot());
+        $this->assertSame([], $this->runtime->regeneratedPostIds);
+    }
+
     private function configureNamedSelectorImporter(string $className, string $selectorId): void
     {
         $this->runtime->htmlToPageHandler = static function (int $postId, string $html, array $args, FakeOxygenRuntime $rt) use ($className, $selectorId): array {
