@@ -6,18 +6,18 @@
 
 | Label / Branch | Commit | Pages (N) | `selectors.css` (raw / gz) | Mean `post-*.css` | Per-View CSS (raw / gz) | Source CSS (mean) | Ratio vs Source (target ≤ 1.00×) | Unused CSS % (target ≤ 20%) | Global Selectors (`.ohc-*` cls) | Blocking CSS | FCP local / 4G | Fidelity (offline / visual) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| `integrated` | `97c50af` | 500 | 2.91 MB / 403.1 KB | 680 B | 18.1 KB / 3.4 KB | 15.4 KB | 1.17× (FAIL) | 15.9% (PASS) | 11,979 (11,954) | 2.96 | 64.0 ms / 108.0 ms | not run |
+| `integrated` | `b130eaf` | 500 | 2.91 MB / 403.1 KB | 680 B | 18.1 KB / 3.4 KB | 15.4 KB | 1.17× (FAIL) | 15.9% (PASS) | 11,979 (11,954) | 2.96 | 56.0 ms / 112.0 ms | not run |
 
-## 2. Scale Curve — `integrated` (`97c50af`, engine: `oxygen-formatCss`)
+## 2. Scale Curve — `integrated` (`b130eaf`, engine: `oxygen-formatCss`)
 
 | Pages (N) | `selectors.css` | `selectors.css` (gz) | Mean `post-*.css` | Per-View CSS | Ratio vs Source | Unused CSS % | Global Selectors | Class Refs / Reuses | Dup Selectors (Waste) | Refcount=1 Bytes | Refcount≥2 Bytes | FCP 4G |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 10 | 141.0 KB | 16.9 KB | 572 B | 15.3 KB | 0.95× | 21.4% | 516 | 533 / 24 | 26 (11.2 KB) | 137.2 KB | 3.8 KB | 124.0 ms |
 | 50 | 572.1 KB | 69.6 KB | 867 B | 13.1 KB | 1.06× | 17.6% | 2,338 | 2,526 / 213 | 162 (25.9 KB) | 546.6 KB | 25.6 KB | 108.0 ms |
 | 58 | 630.0 KB | 77.5 KB | 919 B | 12.6 KB | 1.09× | 18.3% | 2,677 | 2,937 / 285 | 183 (27.5 KB) | 598.9 KB | 31.1 KB | 108.0 ms |
-| 100 | 823.1 KB | 106.4 KB | 800 B | 14.3 KB | 1.12× | 17.7% | 3,538 | 6,028 / 2,515 | 289 (37.6 KB) | 548.3 KB | 274.8 KB | 112.0 ms |
+| 100 | 823.1 KB | 106.4 KB | 800 B | 14.3 KB | 1.12× | 17.7% | 3,538 | 6,028 / 2,515 | 289 (37.6 KB) | 548.3 KB | 274.8 KB | 108.0 ms |
 | 250 | 1.62 MB | 219.9 KB | 726 B | 17.1 KB | 1.17× | 17.4% | 6,774 | 17,731 / 10,982 | 792 (89.1 KB) | 1.23 MB | 397.1 KB | 112.0 ms |
-| 500 | 2.91 MB | 403.1 KB | 680 B | 18.1 KB | 1.17× | 15.9% | 11,979 | 37,538 / 25,584 | 1,655 (181.0 KB) | 2.34 MB | 576.4 KB | 108.0 ms |
+| 500 | 2.91 MB | 403.1 KB | 680 B | 18.1 KB | 1.17× | 15.9% | 11,979 | 37,538 / 25,584 | 1,655 (181.0 KB) | 2.34 MB | 576.4 KB | 112.0 ms |
 
 ```text
 Site-wide selectors.css growth — integrated
