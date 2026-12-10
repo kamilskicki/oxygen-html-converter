@@ -2,44 +2,42 @@
 
 ## Auth, TLS, and REST API errors
 
-- **`HTTP 401` / `rest_forbidden`**: confirm the user has Administrator / Oxygen builder capability and the Application Password was created under Users → Profile → Application Passwords (spaces are fine in `--env-file`).
-- **`HTTP 404` on `/wp-json/wp-abilities/v1/abilities`**: requires WordPress 6.9+ and Oxygen 6.2+ with **Oxygen → Settings → Agents & MCP** enabled. Check permalinks are not set to "Plain".
-- **`DEPTH_ZERO_SELF_SIGNED_CERT` / `UNABLE_TO_VERIFY_LEAF_SIGNATURE`**: strict TLS is enabled by default. For local/staging self-signed certs only, pass `--insecure` (or `OXY_INSECURE=1`).
+- **`HTTP 401` / `rest_forbidden`**: confirm the user has Administrator / Oxygen builder capability and the Application Password was created under Users → Profile → Application Passwords.
+- **`HTTP 404` on `/wp-json/wp-abilities/v1/abilities`**: requires WordPress 6.9+ and Oxygen 6.2+ with **Oxygen → Settings → Agents & MCP** enabled and non-Plain permalinks.
+- **`DEPTH_ZERO_SELF_SIGNED_CERT` / `UNABLE_TO_VERIFY_LEAF_SIGNATURE`**: strict TLS is the default. Pass `--insecure` (or `OXY_INSECURE=1`) only for local/staging self-signed certificates.
+- **`inconclusive` when using `--status draft`**: draft URLs are not publicly readable by an unauthenticated browser; publish (`--status publish`) to verify, or pass `--no-verify` while iterating in draft.
+- **`Playwright is not installed`**: run `npm i playwright && npx playwright install chromium`, or install `playwright` on `NODE_PATH` and set `OXY_CHROMIUM=/path/to/chromium`.
+
+## Local relative images or CSS `url()` assets fail to load
+
+`convert.cjs` warns per relative asset (`img/hero.png`, `background: url(img/bg.png)`), because WordPress serves the page from its own URL where local folder paths do not exist. Fix by:
+1. Hosting the image/asset at an absolute `https://...` URL (e.g. WordPress Media Library or CDN) and updating the reference HTML, or
+2. Inlining small SVG/PNG icons as `data:image/svg+xml,...` / `data:image/png;base64,...` data URIs.
 
 ## Unexpected margins, spacing, or list bullets
 
-- Check `oxygen/site-info` → `modern_normalize_enabled`.
-- If `false`: Oxygen leaves browser defaults on headings, paragraphs, and lists. Enable Modern Normalize (`oxygen/set-settings` with `{"advanced":{"modern_normalize_enabled":true}}`) only after confirming with the site owner on an existing site.
-- If `true` and nav lists still show bullets: Modern Normalize intentionally keeps list markers; ensure `list-style-type: none` is present on the list class (`convert.cjs` adds this automatically in `merged` mode).
+- Inspect `oxygen/site-info` → `modern_normalize_enabled`.
+- If `false`: browser defaults remain on headings, paragraphs, and lists. Ask the site owner before enabling Modern Normalize (`oxygen/set-settings` with `{"advanced":{"modern_normalize_enabled":true}}`) on an existing site.
+- If `true` and lists still show bullets: Modern Normalize keeps list markers; add `list-style-type: none;` on the list class if needed.
 
 ## Pixel diff > 2% even though heights match
 
-1. Save screenshots with `verify.cjs ... --out /tmp/dbg` and open `diff-1440.png` (magenta pixels mark differences).
-2. **Font metric drift on variable Google Fonts**: check if a serif/display Google Font (like `Newsreader` or `Fraunces`) is shifting glyph width despite `font-optical-sizing: none`. Pin its optical size with `convert.cjs --opsz "FontName=16"`.
-3. **Font mismatch on webfonts vs system/emoji stacks**: inspect `verify.cjs --full` for `font-family` findings and `report.json` → `font_stack_rewrites`:
-   - **Webfonts**: confirm the font is actually loaded in the reference (`<link>` / `@font-face`) and appears first in the converted `font-family` (not behind `ui-sans-serif` or `-apple-system`).
-   - **System fallback stacks** (e.g. `-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif` without a Google Font import): do **not** emit `Roboto` first, or Oxygen will fetch Google Font Roboto while the reference renders the OS system font (13–20% pixel diff). Emit a safe generic (`sans-serif` / `system-ui` / `serif` / `monospace`); `convert.cjs` does this automatically and `verify.cjs` compares the effective rendered font.
-   - **Tailwind default stacks**: never promote `"Apple Color Emoji"` / `"Segoe UI Emoji"` ahead of `system-ui`; keep `system-ui, sans-serif`.
-4. **Remote images or CDN fonts blocked**: verify the live site and reference both loaded the same images/fonts (`--offline` blocks remote assets; omit it when testing pages with Google Fonts or CDN images).
+1. Run `verify.cjs ... --out /tmp/dbg` and open `diff-1440.png` (magenta pixels mark differences).
+2. **Variable Google Font optical-size drift**: `convert.cjs` sets `font-optical-sizing: none` only for Google Fonts requested statically without an `opsz` axis. If a static cut still differs from the variable font's default optical size, pass `--opsz "FontName=16"` explicitly.
+3. **Font mismatch on webfonts vs system/emoji stacks**: inspect `verify.cjs --full` for `font-family` findings and `report.json` → `font_stack_rewrites`. Confirm webfonts are actually loaded in the reference (`<link>` / `@font-face`), and never promote unloaded named fonts (e.g. `Roboto`) or emoji fonts ahead of safe generics (`system-ui`, `sans-serif`, `serif`, `monospace`).
+4. **Remote images or CDN fonts blocked**: `--offline` blocks remote assets; omit it when converting/verifying pages that load Google Fonts or remote images.
 
 ## Below-the-fold sections invisible (`opacity: 0`)
 
-- Reference pages with JS scroll-reveal animations (`IntersectionObserver` adding `.visible` to `.reveal { opacity: 0 }`) strip `<script>` during conversion, leaving below-the-fold elements stuck at `opacity: 0`.
-- Fix: remove the initial hidden reveal state before converting, or replace it with Oxygen's native scroll-triggered `bd-animate="fade"` / `bd-animate="slideUp"` marker (see `oxygen/get-instructions` → Animations).
+Pages using JS scroll-reveal animations (`IntersectionObserver` adding `.visible` to `.reveal { opacity: 0 }`) strip `<script>` during conversion, leaving elements stuck at `opacity: 0`. Remove the initial hidden state before converting, or replace it with Oxygen's native `bd-animate="fade"` / `bd-animate="slideUp"` marker (see `oxygen/get-instructions` → Animations).
 
-## Mobile or tablet layout ignores or shifts `@media` rules
+## Mobile or tablet layout shifts at intermediate widths
 
-- Run `node scripts/oxy.cjs run oxygen/get-breakpoints '{}' --env-file ... [--insecure] > /tmp/breakpoints.json` and pass `--breakpoints /tmp/breakpoints.json` to `convert.cjs` (or use `scripts/run.cjs`, which fetches breakpoints automatically).
-- Inspect `report.json` → `breakpoint_remaps` and `dropped_media`, plus `build.cjs` → `warnings`. Any `@media` query that does not match a registered breakpoint verbatim is either dropped (`print`, `prefers-*`) or remapped onto the nearest registered Oxygen breakpoint.
-- When `verify.cjs --report report.json` reports a `breakpoint_shift` finding at an intermediate width (e.g. `814px` for `(max-width: 860px)` mapped to `(max-width: 767px)`), that shift is expected because Oxygen does not have an `860px` breakpoint—either accept it or ask the site owner to register a custom breakpoint in Oxygen.
-- If a page uses `min-width` queries inside authored CSS, `convert.cjs` automatically switches to `merged` mode; you can also force `--mode merged` explicitly.
+- Inspect `report.json` → `breakpoint_remaps` and `dropped_media`, plus `build.json` → `warnings`.
+- `verify.cjs` classifies `≤1px` boundary shifts and clean remap probes as `info`, and larger shifts as `warn` (`summary.warnings`) without failing gate widths. Either accept the shifted transition width or ask the site owner to register a custom breakpoint in Oxygen.
+- If a page uses `min-width` queries inside authored CSS, `convert.cjs` switches to `merged` mode automatically (or force `--mode merged`).
 
-## Editing CSS and rebuilding without losing edits
+## Refused rebuild or cleanup (`no marker` / `prefix collision`)
 
-- `fragment.html` is the single editable source of truth: `build.cjs <dir>` always reads `fragment.html` and ignores stale `payload.json.html`.
-- Prefer `--patch <file.css>` on `scripts/run.cjs` or `scripts/build.cjs` for small CSS overrides (appended cleanly at build time without modifying `fragment.html`), or edit `fragment.html` and run `scripts/build.cjs <dir> --post-id <id>` (or `scripts/run.cjs ... --post-id <id> --skip-convert`).
-
-## Duplicate content or stale selectors after iterating
-
-- `oxygen/html-to-page` only appends. Always rebuild with `scripts/build.cjs --post-id <id>` (or `scripts/run.cjs --post-id <id>`), which deletes the post's existing top-level children before re-importing and prunes unused `<prefix>*` selectors.
-- If selectors were left behind from an abandoned run, run `scripts/cleanup.cjs --prefix <prefix> --dry-run --env-file ... [--insecure]` to inspect and remove them.
+- `--post-id` refuses posts without the `data-oxy-skill-prefix` root marker (or with a different prefix) so unrelated site pages cannot be wiped by accident. Confirm the post ID before passing `--force`.
+- `cleanup.cjs` refuses prefixes that do not end with `-` or that collide with another registered page's prefix/collection. Prefer `--manifest <out>/build.json` or `--post-id <id>`, and review `--dry-run` (which prints exact selector and variable names) before using `--force-prefix`.

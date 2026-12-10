@@ -2,69 +2,68 @@
 
 `scripts/verify.cjs` is a read-only Playwright comparator for `<reference.html|url>` vs `<live-url|file>`.
 
-## Usage
+## Usage & Exit Codes
 
 ```bash
-# Default compact JSON verdict (<= 2 KB, exit 0=pass, 1=fail, 2=inconclusive)
+# Default compact JSON verdict (<= 2 KB)
 node scripts/verify.cjs /path/to/reference.html https://example.com/my-page/
 
-# Full detailed JSON + save ref/live/diff PNGs
+# Full JSON + ref/live/diff PNGs + convert report remaps
 node scripts/verify.cjs /path/to/reference.html https://example.com/my-page/ \
-  --full --out /tmp/verify-out
-
-# Custom widths, extra widths, convert report remap probing, or --insecure (self-signed staging TLS only)
-node scripts/verify.cjs /path/to/reference.html https://staging.local/my-page/ \
-  --widths 1440,1100,900,600,390 --extra-widths 814 \
-  --report /tmp/lp-home/report.json \
-  --pixel-threshold 2.0 --height-threshold 2.0 --insecure
+  --report /tmp/hero-v1/report.json --full --out /tmp/verify-out [--insecure]
 ```
 
-## Determinism Controls
+Exit codes: `0` = `pass`, `1` = `fail`, `2` = `inconclusive`, `3` = CLI/Playwright/runtime error.
 
-Before capturing screenshots or DOM metrics on either side, `verify.cjs`:
-1. Sets `deviceScaleFactor: 1` and `reducedMotion: 'reduce'`.
-2. Injects `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}`.
-3. Hides Oxygen chrome (`.oxygen-built-with-badge`, `.oxy-skip-link`, and fixed elements outside `main#oxy-main`) on the live side.
-4. Forces `loading="eager"` on lazy images, waits for `networkidle`, `document.fonts.ready`, image completion + `img.decode()`, and two animation frames.
+## Checks & Severity Classes
 
-## What It Checks
+1. **Load health (`inconclusive`, exit `2`)**: HTTP ≥ 400, navigation/browser error page (`chrome-error://`), missing file, or an empty content root (0 elements and no visible text).
+2. **Gate widths (`1440, 1100, 900, 600, 390` + `--extra-widths`)**:
+   - **Pixel diff** (`pixel_mismatch`, `visual`, threshold `<= 2.0%`, channel tolerance `24`, screenshot cap 20,000px).
+   - **Height diff** (`height_mismatch`, `visual`, threshold `<= 2.0%`).
+   - **Horizontal overflow** (`horizontal_overflow`, `blocker`): live `scrollWidth > clientWidth + 1` exceeding reference overflow by `> 2px`.
+   - **Images (`blocker`)**: Oxygen grey placeholder SVG (`M0 0h140v140H0z`), `missing_image`, `image_not_loaded`, hidden/zero-size image (`visibility_mismatch`), swapped/altered pixels via 32×32 decoded RGBA hash (`image_pixel_mismatch`, falling back to URL equivalence when cross-origin tainted), and changed `alt` (`alt_mismatch`).
+   - **Text (`blocker`)**: altered/missing visible text (`text_mismatch`) and unexpected extra visible text nodes on the live page (`extra_text`), handling Oxygen's `<li class="oxy-container"><div class="oxy-text">` text wrappers cleanly without false positives.
+   - **Links (`blocker`)**: changed/dropped `href` (`href_mismatch`), missing links (`missing_link`), and dead `#anchor` targets.
+   - **Visibility & computed styles**: `visibility_mismatch` (`blocker`), and `style_mismatch` (`visual`) across color, background-color, effective rendered font (loaded `@font-face` + 72px canvas glyph metrics probe), font-size (`>1.5px`), font-weight (`>=100`), text-align, text-transform, borders, padding (`>4px`), and CSS grid column count.
+   - **Accessibility (`a11y`, non-blocker)**: changed `title` or `aria-label` (`a11y_attr_mismatch`).
+3. **Breakpoint probes (`breakpoint_shift`)**:
+   - Even **without** `--report`, `verify.cjs` reads `@media` width boundaries from the reference's own CSS and probes just above/below each boundary (deduped, capped at 12 extra widths).
+   - With `--report <report.json>`, `verify.cjs` also probes every convert remap range and always emits either a shift entry or an explicit `probed, no difference` (`info`) entry so no remap warning disappears silently.
+   - Range `≤1px` (e.g. `1024` vs `1023`, `768` vs `767`) or clean remap → `sev: "info"`; larger shifted range → `sev: "warn"` (counted in `summary.warnings`). Breakpoint shifts do **not** fail a gate-passing page.
 
-1. **Load health (`inconclusive`)**: HTTP >= 400, navigation timeout/error, missing file, or empty content root returns `verdict: "inconclusive"` (exit code `2`).
-2. **Pixel diff** (`pixel_mismatch`, threshold `<= 2.0%` per width): full-page PNG comparison with channel tolerance `24` (suppresses subpixel anti-aliasing noise). Screenshots are capped at 20,000px height.
-3. **Height diff** (`height_mismatch`, threshold `<= 2.0%` per width): compares full document height.
-4. **Horizontal overflow** (`horizontal_overflow`, blocker): flags any width where live `scrollWidth > clientWidth + 1` and exceeds the reference's overflow by `> 2px`, reporting the rightmost overflowing element.
-5. **Image integrity** (blocker):
-   - Detects Oxygen's 540×540 grey placeholder SVG (`M0 0h140v140H0z`, raw/percent-encoded/base64).
-   - Flags missing images (`missing_image`), unloaded images (`image_not_loaded`), and swapped/altered images via 32×32 decoded RGBA pixel hash (`image_pixel_mismatch`—catches small 28×28 logo swaps that stay well below the 2% full-page pixel threshold).
-   - Falls back to URL equivalence for cross-origin tainted images.
-6. **Text content** (`text_mismatch`, blocker): aligns text-bearing elements and flags missing or altered visible text (e.g. price/heading typos).
-7. **Links (`href`)** (`href_mismatch`, `missing_link`, blocker): compares `href` attributes on matched `<a>` elements (including dropped `href`) and checks that `#anchor` targets exist in the live DOM.
-8. **Visibility & computed styles** (`visibility_mismatch` blocker; `style_mismatch` visual): compares matched text/control/ID'd elements on visibility (`display`/`opacity`), `color`, `background-color`, **effective rendered font** (loaded `@font-face` family + 72px canvas glyph metrics probe so pixel-identical system stacks pass while genuinely different rendered faces fail), `font-size` (>1.5px), `font-weight` (>=100), `text-align`, `text-transform`, borders, padding (>4px), and grid column count.
-9. **Breakpoint shifts** (`breakpoint_shift`, informational/expected): when `--report <report.json>` is provided, `verify.cjs` automatically probes a width inside each `breakpoint_remaps` affected range. Layout differences inside those remapped ranges are reported with `sev: "breakpoint_shift", kind: "breakpoint_shift"` (and marked `breakpoint_shift: true` in `widths`) without failing the standard verified widths, so you can decide whether to accept the shift or ask the site owner to register a custom breakpoint in Oxygen.
+Multi-section live pages (`<main id="oxy-main">` with multiple top-level children) are walked in full—only a single `<div>` root wrapper is unwrapped.
 
-## Reading Findings & Locating Oxygen Nodes
+## Reading Compact Output & Locating Oxygen Nodes
 
-Compact default output (capped at 2048 bytes):
+Default output stays `<= 2048` bytes. Text snippets show a diff window around the first differing character, and the `widths` table is budgeted (with `probed_breakpoints` summarized separately) so extra widths cannot crowd out findings:
 
 ```json
 {
   "verdict": "fail",
-  "summary": { "widths_passed": 4, "widths_total": 5, "max_pixel_mismatch_pct": 2.41, "max_height_diff_pct": 0.0, "findings_count": 2, "blocker_count": 1 },
-  "widths": { "1440": { "pass": true, "px_pct": 0.18, "ht_pct": 0, "ht_px": 0, "overflow": false } },
+  "summary": {
+    "gate_widths_passed": 5, "gate_widths_total": 5,
+    "max_pixel_mismatch_pct": 0.03, "max_height_diff_pct": 0,
+    "blockers": 1, "style_findings": 0, "warnings": 0, "info": 0, "a11y": 0,
+    "findings_count": 1,
+    "first_failure": "text_mismatch: textContent at section > p (...99.9% uptime... vs ...95.0% uptime...)"
+  },
+  "widths": { "1440": { "pass": true, "px_pct": 0.01, "ht_pct": 0, "ht_px": 0, "overflow": false } },
+  "probed_breakpoints": { "total": 2, "shifted": 0, "clean": 2 },
   "findings": [
-    { "sev": "blocker", "kind": "href_mismatch", "w": [1440, 1100, 900, 600, 390], "sel": "nav > a:nth-of-type(2)", "node_id": 109, "prop": "href", "ref": "/pricing", "live": "#" }
+    { "sev": "blocker", "kind": "text_mismatch", "w": [1440, 1100, 900, 600, 390], "sel": "section > p", "node_id": 105, "prop": "textContent", "ref": "...99.9% uptime SLA...", "live": "...95.0% uptime SLA..." }
   ],
   "truncated_findings": 0
 }
 ```
 
-- `node_id` (or `oxygen_node_id` in `--full`) is parsed from Oxygen's `<base>-<postId>-<nodeId>` class (e.g. `oxy-text-link-1310-109` → `109`). Pass that `element_id` directly to `oxygen/edit-post` to fix the element in place.
-- When `truncated_findings > 0`, re-run with `--full` or inspect `--out <dir>/report.json` and `diff-<width>.png`.
+- `node_id` (or `oxygen_node_id` in `--full`) is parsed from Oxygen's `<base>-<postId>-<nodeId>` class. Remember that direct `oxygen/edit-post` changes are overwritten by the next rebuild from `fragment.html`.
+- When `truncated_findings > 0` or `truncated_widths > 0`, re-run with `--full` or inspect `--out <dir>/report.json` and `diff-<width>.png`.
 
 ## Known Blind Spots
 
-- **Hover, focus, and active states**: static capture does not trigger `:hover`/`:focus`; verify interactive states manually or with a targeted Playwright script if critical.
-- **JavaScript interactions & forms**: menus, tabs, accordions driven by JS, and form submissions are not exercised.
-- **Variable font micro-rendering**: subtle stroke-weight differences between static and variable font cuts can pass the 24-channel pixel tolerance and primary-family check.
-- **Cross-origin images without CORS**: canvas pixel hashing is skipped when tainted; only `src` URL equivalence and load state are checked.
-- **Un-ID'd empty decorative containers**: style checks focus on text-bearing, control, image, link, and ID'd elements; pure decorative `<div>` diffs are caught via the 2% pixel diff (so tiny decorative boxes under 2% area may not emit a dedicated style finding).
+- **Hover, focus, and active states**: static capture does not trigger `:hover`/`:focus`; verify interactive states separately if critical.
+- **JavaScript interactions & form submissions**: menus, tabs, accordions driven by JS, and form posts are not exercised.
+- **Variable font micro-rendering**: subtle stroke differences within the 24-channel tolerance can pass.
+- **Cross-origin images without CORS**: canvas hashing is skipped when tainted; only URL equivalence, load state, visibility, and `alt` are checked.
+- **Un-ID'd empty non-grid decorative containers**: caught via the 2% pixel threshold rather than a dedicated style finding.
