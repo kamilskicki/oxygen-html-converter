@@ -131,7 +131,8 @@ final class ToolPageTest extends TestCase
         $this->assertStringContainsString('id="ohc-maintenance-details"', $html);
         $this->assertStringNotContainsString('<details class="ohc-maintenance" id="ohc-maintenance-details" open', $html);
         $this->assertStringContainsString('Find unused imported classes', $html);
-        $this->assertStringContainsString('5,000 most recently tracked classes and variables', $html);
+        $this->assertStringContainsString('automatically garbage-collected', $html);
+        $this->assertStringContainsString('dry-run safety scan', $html);
     }
 
     public function testRenderPageAndConfigWarnWhenUserLacksUnfilteredHtmlCapability(): void

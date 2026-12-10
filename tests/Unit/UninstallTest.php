@@ -6,6 +6,8 @@ namespace OxyHtmlConverter\Tests\Unit;
 
 use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Import\ImportService;
+use OxyHtmlConverter\Import\StyleLifecycleManager;
+use OxyHtmlConverter\Import\StyleRegistryStore;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 use OxyHtmlConverter\PluginStorage;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
@@ -20,9 +22,16 @@ final class UninstallTest extends TestCase
         $this->assertContains(ImportJournal::PENDING_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::SELECTOR_REGISTRY_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::VARIABLE_REGISTRY_OPTION_KEY, PluginStorage::OPTIONS);
+        $this->assertContains(StyleRegistryStore::COLLECTION_REGISTRY_OPTION_KEY, PluginStorage::OPTIONS);
+        $this->assertContains(StyleRegistryStore::LIFECYCLE_LOCK_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::CLEANUP_SNAPSHOT_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::LEGACY_SNAPSHOT_OPTION_PREFIX, PluginStorage::OPTION_PREFIXES);
+        $this->assertContains(StyleRegistryStore::SELECTOR_SHARD_PREFIX, PluginStorage::OPTION_PREFIXES);
+        $this->assertContains(StyleRegistryStore::VARIABLE_SHARD_PREFIX, PluginStorage::OPTION_PREFIXES);
         $this->assertContains(ImportJournal::META_KEY, PluginStorage::POST_META_KEYS);
+        $this->assertContains(StyleLifecycleManager::POST_REFS_META_KEY, PluginStorage::POST_META_KEYS);
+        $this->assertContains(StyleLifecycleManager::TRASH_STASH_META_KEY, PluginStorage::POST_META_KEYS);
+        $this->assertContains(StyleLifecycleManager::REVISION_ARCHIVE_META_KEY, PluginStorage::POST_META_KEYS);
         $this->assertContains(LegacyStyleEmitter::DISMISSED_NOTICE_USER_META, PluginStorage::USER_META_KEYS);
         $this->assertContains(ImportService::IDEMPOTENCY_TRANSIENT_PREFIX, PluginStorage::TRANSIENT_PREFIXES);
 
@@ -53,8 +62,10 @@ final class UninstallTest extends TestCase
             // Oxygen-owned options (MUST survive).
             'breakdance_global_settings_json' => '{"selectors":[{"id":"s1"}]}',
             'oxygen_selectors_custom' => '{"keep":true}',
-            // Prefixed 1.0 snapshot + idempotency transients (MUST be deleted).
+            // Prefixed 1.0 snapshot, sharded registries + idempotency transients (MUST be deleted).
             'ohc_import_snapshot_abc123' => '{"tree":{}}',
+            'ohc_sel_reg_0a1' => '{"v":1,"entries":{}}',
+            'ohc_var_reg_ff0' => '{"v":1,"entries":{}}',
             '_transient_ohc_import_idem_deadbeef' => ['postId' => 42],
             '_transient_timeout_ohc_import_idem_deadbeef' => 1900000000,
         ];
@@ -127,6 +138,8 @@ final class UninstallTest extends TestCase
             $this->assertArrayNotHasKey($opt, $GLOBALS['__wp_options'], 'Option not deleted: ' . $opt);
         }
         $this->assertArrayNotHasKey('ohc_import_snapshot_abc123', $GLOBALS['__wp_options']);
+        $this->assertArrayNotHasKey('ohc_sel_reg_0a1', $GLOBALS['__wp_options']);
+        $this->assertArrayNotHasKey('ohc_var_reg_ff0', $GLOBALS['__wp_options']);
         $this->assertArrayNotHasKey('_transient_ohc_import_idem_deadbeef', $GLOBALS['__wp_options']);
         $this->assertArrayNotHasKey('_transient_timeout_ohc_import_idem_deadbeef', $GLOBALS['__wp_options']);
 
