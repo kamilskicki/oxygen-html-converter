@@ -21,6 +21,8 @@ pairs
 vendor
 node_modules
 tests
+bench
+skills
 docs
 scripts
 *.zip

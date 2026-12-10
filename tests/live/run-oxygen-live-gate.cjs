@@ -11,6 +11,7 @@ const { compareLiveComputedStyles } = require('./live-computed-diff.cjs');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const IMPORT_SRC_DIR = path.join(REPO_ROOT, 'src', 'Import');
+const CSS_SRC_DIR = path.join(REPO_ROOT, 'src', 'Css');
 const REMOTE_PHP_DIR = path.join(__dirname, 'remote');
 const DEFAULT_WIDTHS = [1440, 1100, 900, 600, 390];
 const DEFAULT_THRESHOLD = 0.02;
@@ -36,6 +37,7 @@ function printUsage() {
       '  --base-url <url>      Base URL of live WordPress site (default: https://oxytest.lab)',
       '  --wp-root <path>      WordPress root path on host (default: /var/www/wordpress)',
       '  --only <substr>       Run only cases whose name contains substr',
+      '  --title-prefix <str>  Title prefix for created pages (must start with zz-converter-test-)',
       '  --widths <list>       Comma-separated widths (default: 1440,1100,900,600,390)',
       '  --out <dir>           Output directory (default: .overhaul/live-gate)',
       '  --keep                Keep test posts on site after run (skip cleanup)',
@@ -54,6 +56,7 @@ function parseArgs(argv) {
     baseUrl: 'https://oxytest.lab',
     wpRoot: '/var/www/wordpress',
     only: null,
+    titlePrefix: 'zz-converter-test-',
     widths: DEFAULT_WIDTHS.slice(),
     outDir: path.join(REPO_ROOT, '.overhaul', 'live-gate'),
     keep: false,
@@ -114,6 +117,12 @@ function parseArgs(argv) {
         break;
       case '--only':
         opts.only = val;
+        break;
+      case '--title-prefix':
+        if (!val.startsWith('zz-converter-test-')) {
+          throw new Error(`--title-prefix must start with zz-converter-test- (got: ${val})`);
+        }
+        opts.titlePrefix = val;
         break;
       case '--widths': {
         const parsed = val
@@ -188,8 +197,11 @@ function parseJsonLine(stdout, context) {
 
 function syncRemoteFiles(opts) {
   execOrThrow('rsync', ['-az', '--delete', `${IMPORT_SRC_DIR}/`, `${opts.host}:/tmp/ohc-import/`]);
+  if (fs.existsSync(CSS_SRC_DIR)) {
+    execOrThrow('rsync', ['-az', '--delete', `${CSS_SRC_DIR}/`, `${opts.host}:/tmp/ohc-css/`]);
+  }
   execOrThrow('rsync', ['-az', '--delete', `${REMOTE_PHP_DIR}/`, `${opts.host}:/tmp/ohc-live/`]);
-  execOrThrow('ssh', [opts.host, 'mkdir -p /tmp/ohc-live/payloads && chmod -R a+rX /tmp/ohc-import /tmp/ohc-live']);
+  execOrThrow('ssh', [opts.host, 'mkdir -p /tmp/ohc-live/payloads /tmp/ohc-css && chmod -R a+rX /tmp/ohc-import /tmp/ohc-css /tmp/ohc-live']);
 }
 
 function splitDialectHtml(dialectHtml) {
@@ -277,7 +289,7 @@ function importAllCases(opts, cases) {
 
   for (const c of cases) {
     const payload = {
-      title: `zz-converter-test-${c.name}`,
+      title: `${opts.titlePrefix}${c.name}`,
       html: c.html,
       css: c.css,
       leftoverCss: c.leftoverCss,
@@ -673,7 +685,7 @@ function runUndoChecks(opts, selected) {
 }
 
 function runCleanup(opts) {
-  const stdout = runWpEvalFile(opts, '/tmp/ohc-live/cleanup.php', ['zz-converter-test-', 'ohc-']);
+  const stdout = runWpEvalFile(opts, '/tmp/ohc-live/cleanup.php', [opts.titlePrefix, 'ohc-']);
   return parseJsonLine(stdout, 'cleanup');
 }
 

@@ -95,6 +95,8 @@ final class ImportAbilitiesTest extends TestCase
 
         $removeDef = $GLOBALS['__wp_registered_abilities'][ImportAbilities::ABILITY_REMOVE_UNUSED_CLASSES];
         $this->assertSame(['ids'], $removeDef['input_schema']['required']);
+        $this->assertArrayHasKey('dryRun', $removeDef['input_schema']['properties']);
+        $this->assertSame('boolean', $removeDef['input_schema']['properties']['dryRun']['type']);
     }
 
     public function testPermissionCallbackEnforcesCapabilityUnfilteredHtmlAndEditPost(): void
@@ -208,10 +210,19 @@ final class ImportAbilitiesTest extends TestCase
         $emptyErr = $this->abilities->executeRemoveUnusedClasses(['ids' => []]);
         $this->assertInstanceOf(WP_Error::class, $emptyErr);
 
+        // Dry-run previews removal without mutating the design store.
+        $dryRun = $this->abilities->executeRemoveUnusedClasses(['ids' => ['sel-ab-1'], 'dryRun' => true]);
+        $this->assertIsArray($dryRun);
+        $this->assertTrue($dryRun['success']);
+        $this->assertTrue($dryRun['dryRun']);
+        $this->assertSame(1, $dryRun['removedCount']);
+        $this->assertCount(1, $this->runtime->designStore['selectors']);
+
         // Explicit ids removes only the requested unused class.
         $removed = $this->abilities->executeRemoveUnusedClasses(['ids' => ['sel-ab-1']]);
         $this->assertIsArray($removed);
         $this->assertTrue($removed['success']);
+        $this->assertFalse($removed['dryRun']);
         $this->assertSame(1, $removed['removedCount']);
         $this->assertSame([], $this->runtime->designStore['selectors']);
     }

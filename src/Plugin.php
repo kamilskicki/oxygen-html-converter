@@ -7,6 +7,8 @@ namespace OxyHtmlConverter;
 use OxyHtmlConverter\Abilities\ImportAbilities;
 use OxyHtmlConverter\Admin\ToolPage;
 use OxyHtmlConverter\Ajax\ImportController;
+use OxyHtmlConverter\Css\PageCssDelivery;
+use OxyHtmlConverter\Css\PageCssIndex;
 use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Import\ImportService;
 use OxyHtmlConverter\Import\OxygenRuntime;
@@ -27,6 +29,7 @@ final class Plugin
     private const TOOL_MENU_SLUG = 'oxy-html-converter';
     private const TOOL_OXYGEN_SUBMENU_SLUG = 'oxy-html-converter-oxygen';
     private const TOOL_LEGACY_MENU_SLUG = 'oxy-html-converter-tool';
+    private const OXYGEN_SELECTORS_OPTION_KEY = 'oxygen_oxy_selectors_json_string';
 
     /** @var list<string> */
     private const LEGACY_NOTICE_SCREEN_IDS = [
@@ -46,6 +49,9 @@ final class Plugin
     private ?ToolPage $toolPage = null;
     private ?ImportAbilities $abilities = null;
     private ?LegacyStyleEmitter $legacyEmitter = null;
+    private ?PageCssDelivery $pageCssDelivery = null;
+    /** @var array<int, true> Posts whose Oxygen tree was read during this front-end request. */
+    private array $treeReadPostIds = [];
 
     public static function getInstance(): self
     {
@@ -71,8 +77,14 @@ final class Plugin
         $this->journal = $journal;
         $this->importService = $importService;
         $this->legacyEmitter = $legacyEmitter;
+        self::$instance = $this;
 
         $this->init();
+    }
+
+    public static function activeImportService(): ?ImportService
+    {
+        return self::$instance !== null ? self::$instance->importService() : null;
     }
 
     private function init(): void
@@ -81,6 +93,39 @@ final class Plugin
         // Static callable, as before: third parties can remove_action() it, and the class
         // is only autoloaded when a post is actually deleted.
         add_action('before_delete_post', [ImportJournal::class, 'handleBeforeDeletePost']);
+        add_action('before_delete_post', static function (mixed $postId): void {
+            if (is_numeric($postId) && (int) $postId > 0) {
+                PageCssDelivery::deletePostBundles((int) $postId);
+            }
+        });
+
+        // Per-view Oxygen selector CSS delivery (lazy-loaded only when Oxygen emits selectors.css;
+        // index rebuild runs only when Oxygen's selectors option is written in admin/builder/import).
+        add_filter('breakdance_oxy_selectors_css', function (mixed $linkTag): mixed {
+            if (!is_string($linkTag) || $linkTag === '') {
+                return $linkTag;
+            }
+            return $this->pageCssDelivery()->filterStylesheetTag($linkTag);
+        });
+        // Oxygen lists a rendered post only when it has generated CSS of its own; headers, footers
+        // and blocks built purely from classes are not listed, so note every tree it actually reads.
+        // Registered only on front-end views of sites that have per-page CSS to deliver.
+        if (!is_admin() && isset(wp_load_alloptions()[PageCssIndex::REV_OPTION_KEY])) {
+            add_filter('get_post_metadata', function (mixed $value, mixed $objectId, mixed $metaKey): mixed {
+                if (($metaKey === '_oxygen_data' || $metaKey === '_breakdance_data') && is_numeric($objectId)) {
+                    $this->treeReadPostIds[(int) $objectId] = true;
+                }
+                return $value;
+            }, 10, 3);
+        }
+        // Sites updated from a version without per-page CSS never ran activation: build the index once.
+        add_action('admin_init', static function (): void {
+            if (PageCssIndex::storedRevision() === null) {
+                PageCssIndex::rebuildFromWordPress();
+            }
+        });
+        add_action('update_option_' . self::OXYGEN_SELECTORS_OPTION_KEY, [PageCssIndex::class, 'handleSelectorsOptionSaved'], 10, 2);
+        add_action('add_option_' . self::OXYGEN_SELECTORS_OPTION_KEY, [PageCssIndex::class, 'handleSelectorsOptionSaved'], 10, 2);
 
         // Read-only 0.9.x legacy style emission & dismissible admin notice (loaded only when needed).
         if ($this->hasPotentialLegacyGlobalStyles()) {
@@ -262,6 +307,20 @@ final class Plugin
         }
 
         return $this->legacyEmitter;
+    }
+
+    private function pageCssDelivery(): PageCssDelivery
+    {
+        if ($this->pageCssDelivery === null) {
+            $this->pageCssDelivery = new PageCssDelivery([
+                'renderedPostIds' => fn (): array => array_values(array_unique([
+                    ...PageCssDelivery::defaultRenderedPostIds(),
+                    ...array_keys($this->treeReadPostIds),
+                ])),
+            ]);
+        }
+
+        return $this->pageCssDelivery;
     }
 
     private function ajaxController(): ImportController

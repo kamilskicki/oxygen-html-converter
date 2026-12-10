@@ -349,11 +349,22 @@ final class ImportControllerTest extends TestCase
         $this->assertFalse($GLOBALS['__wp_send_json_last']['success']);
         $this->assertSame(400, $GLOBALS['__wp_send_json_last']['status_code']);
 
+        // Dry-run preview via AJAX does not mutate store or snapshot.
+        $_POST = ['data' => (string) wp_json_encode(['ids' => ['sel-ajax-1'], 'dryRun' => true])];
+        $this->controller->handleUnusedSelectorsRemove();
+        $dryRes = $GLOBALS['__wp_send_json_last'];
+        $this->assertTrue($dryRes['success']);
+        $this->assertTrue($dryRes['data']['dryRun']);
+        $this->assertSame(1, $dryRes['data']['removedCount']);
+        $this->assertFalse($dryRes['data']['canRestore']);
+        $this->assertSame([$rec], $this->runtime->designStore['selectors']);
+
         // Explicit remove succeeds.
         $_POST = ['data' => (string) wp_json_encode(['ids' => ['sel-ajax-1']])];
         $this->controller->handleUnusedSelectorsRemove();
         $removed = $GLOBALS['__wp_send_json_last'];
         $this->assertTrue($removed['success']);
+        $this->assertFalse($removed['data']['dryRun']);
         $this->assertSame(1, $removed['data']['removedCount']);
         $this->assertTrue($removed['data']['canRestore']);
         $this->assertSame([], $this->runtime->designStore['selectors']);

@@ -84,7 +84,10 @@ jobs:
           retention-days: 14
 
   compiler-tests:
-    runs-on: ubuntu-latest
+    # Pinned: on ubuntu-latest (26.04) some runners come up without the Ubuntu apt
+    # sources, so Playwright's --with-deps font packages cannot be found. 24.04 is
+    # also the newest release Playwright 1.63 lists as supported.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,3 +120,4 @@ jobs:
           npm run test:admin-ui
           npm run test:sanitizer
           npm run test:skill
+          npm run test:css-budget

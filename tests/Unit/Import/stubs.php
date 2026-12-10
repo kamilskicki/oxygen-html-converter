@@ -85,3 +85,64 @@ if (!function_exists('get_post_type_object')) {
         return null;
     }
 }
+
+if (!function_exists('remove_filter')) {
+    function remove_filter(string $tag, mixed $callback, int $priority = 10): bool
+    {
+        if (empty($GLOBALS['__test_wp_filters'][$tag][$priority])) {
+            return false;
+        }
+        $removed = false;
+        $kept = [];
+        foreach ($GLOBALS['__test_wp_filters'][$tag][$priority] as $item) {
+            if ($item['callback'] === $callback) {
+                $removed = true;
+                continue;
+            }
+            $kept[] = $item;
+        }
+        if ($kept === []) {
+            unset($GLOBALS['__test_wp_filters'][$tag][$priority]);
+        } else {
+            $GLOBALS['__test_wp_filters'][$tag][$priority] = $kept;
+        }
+        if (empty($GLOBALS['__test_wp_filters'][$tag])) {
+            unset($GLOBALS['__test_wp_filters'][$tag]);
+        }
+        return $removed;
+    }
+}
+
+if (!function_exists('remove_action')) {
+    function remove_action(string $tag, mixed $callback, int $priority = 10): bool
+    {
+        return remove_filter($tag, $callback, $priority);
+    }
+}
+
+if (!function_exists('has_filter')) {
+    function has_filter(string $tag, mixed $callback = false): bool|int
+    {
+        if (empty($GLOBALS['__test_wp_filters'][$tag])) {
+            return false;
+        }
+        if ($callback === false) {
+            return true;
+        }
+        foreach ($GLOBALS['__test_wp_filters'][$tag] as $priority => $callbacks) {
+            foreach ($callbacks as $item) {
+                if ($item['callback'] === $callback) {
+                    return (int) $priority;
+                }
+            }
+        }
+        return false;
+    }
+}
+
+if (!function_exists('has_action')) {
+    function has_action(string $tag, mixed $callback = false): bool|int
+    {
+        return has_filter($tag, $callback);
+    }
+}

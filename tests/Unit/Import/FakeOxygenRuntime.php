@@ -65,6 +65,7 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     public int $saveTreeCallCount = 0;
     public int $saveSelectorsCallCount = 0;
     public int $saveVariablesCallCount = 0;
+    public int $treeScanCallCount = 0;
     public int $unsupportedCheckCount = 0;
 
     // Design-lock instrumentation.
@@ -444,6 +445,7 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
         array $selectorNeedles,
         array $variableNeedles
     ): array {
+        $this->treeScanCallCount++;
         $remainingSelectors = [];
         foreach ($selectorNeedles as $needle) {
             if ($needle !== '') {

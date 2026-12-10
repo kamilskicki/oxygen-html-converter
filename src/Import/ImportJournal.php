@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace OxyHtmlConverter\Import;
 
 use InvalidArgumentException;
+use OxyHtmlConverter\Plugin;
 use RuntimeException;
+use Throwable;
 
 /**
  * Per-post diff-based import journal for targeted replace, undo, and crash recovery.
@@ -27,32 +29,26 @@ final class ImportJournal
     public const CLEANUP_SNAPSHOT_OPTION_KEY = 'ohc_cleanup_snapshot';
     public const LEGACY_SNAPSHOT_OPTION_PREFIX = 'ohc_import_snapshot_';
     public const DEFAULT_MAX_JOURNAL_BYTES = 262144; // 256 KiB
-    public const DEFAULT_MAX_REGISTRY_ENTRIES = 5000;
     public const SCHEMA_VERSION = 2;
 
     public const STATUS_PENDING = 'pending';
     public const STATUS_COMPLETED = 'completed';
+    public const DELETE_QUEUE_FLUSH_THRESHOLD = 200;
+
+    /** @var array<int, array<string, mixed>> */
+    private static array $deleteQueue = [];
+
+    private static bool $shutdownRegistered = false;
 
     private int $maxJournalBytes;
-    private int $maxRegistryEntries;
 
     public function __construct(
-        int $maxJournalBytes = self::DEFAULT_MAX_JOURNAL_BYTES,
-        int $maxRegistryEntries = self::DEFAULT_MAX_REGISTRY_ENTRIES
+        int $maxJournalBytes = self::DEFAULT_MAX_JOURNAL_BYTES
     ) {
         if ($maxJournalBytes < 1) {
             throw new InvalidArgumentException(esc_html__('Journal byte limit must be a positive integer.', 'oxygen-html-converter'));
         }
-        if ($maxRegistryEntries < 1) {
-            throw new InvalidArgumentException(esc_html__('Registry entry limit must be a positive integer.', 'oxygen-html-converter'));
-        }
         $this->maxJournalBytes = $maxJournalBytes;
-        $this->maxRegistryEntries = $maxRegistryEntries;
-    }
-
-    public function maxRegistryEntries(): int
-    {
-        return $this->maxRegistryEntries;
     }
 
     /**
@@ -65,9 +61,163 @@ final class ImportJournal
         }
     }
 
-    public static function handleBeforeDeletePost(int $postId): void
+    /**
+     * Capture a permanently deleted post's created design-store records while its meta
+     * still exists, and register a single `shutdown` pass to collect unreferenced,
+     * unmodified selectors and variables across all posts deleted in the request.
+     *
+     * Static callable so third parties can `remove_action()` it and so `ImportService`
+     * is never loaded for non-imported posts or during `before_delete_post` itself.
+     * Never throws into WordPress's delete path.
+     */
+    public static function handleBeforeDeletePost(int $postId, mixed $post = null): void
     {
-        (new self())->delete($postId);
+        if ($postId < 1) {
+            return;
+        }
+
+        try {
+            if (self::isRevisionOrAutoDraft($postId, $post)) {
+                return;
+            }
+
+            $journal = new self();
+            $record = $journal->read($postId);
+            if ($record === null) {
+                return;
+            }
+
+            $diff = self::extractDeletableDesignDiff($postId, $record);
+            if ($diff === null) {
+                $journal->delete($postId);
+                return;
+            }
+
+            if (count(self::$deleteQueue) >= self::DELETE_QUEUE_FLUSH_THRESHOLD && !isset(self::$deleteQueue[$postId])) {
+                self::flushDeleteQueue();
+                $refreshed = $journal->read($postId);
+                $diff = ($refreshed !== null ? self::extractDeletableDesignDiff($postId, $refreshed) : null) ?? $diff;
+            }
+
+            self::$deleteQueue[$postId] = $diff;
+            self::registerShutdownFlush();
+        } catch (Throwable) {
+            // Never throw into WordPress's post deletion path.
+        }
+    }
+
+    /**
+     * Flush queued delete-cleanup records in a single design-locked pass.
+     *
+     * Drops any queued post ID that still exists so aborted deletes never strip a
+     * surviving page. Never throws or emits output.
+     */
+    public static function flushDeleteQueue(): void
+    {
+        if (self::$deleteQueue === []) {
+            return;
+        }
+
+        $queued = self::$deleteQueue;
+        self::$deleteQueue = [];
+
+        try {
+            $confirmed = [];
+            foreach ($queued as $postId => $diff) {
+                if (function_exists('get_post') && get_post($postId) !== null) {
+                    continue;
+                }
+                $confirmed[$postId] = $diff;
+            }
+
+            if ($confirmed === []) {
+                return;
+            }
+
+            $service = class_exists(Plugin::class, false)
+                ? Plugin::activeImportService()
+                : null;
+            if ($service === null) {
+                $service = new ImportService(new OxygenRuntime(), null, new self());
+            }
+
+            $service->cleanupDeletedPosts($confirmed);
+        } catch (Throwable) {
+            // Never throw or emit output during shutdown; selectors remain for manual cleanup.
+        }
+    }
+
+    public static function resetDeleteQueue(): void
+    {
+        self::$deleteQueue = [];
+        self::$shutdownRegistered = false;
+    }
+
+    /**
+     * Return created-only design-store fields for a completed journal owned by `$postId`,
+     * or null when pending, copied from another post, or empty.
+     *
+     * @param array<string, mixed> $record
+     * @return array<string, list<mixed>>|null
+     */
+    public static function extractDeletableDesignDiff(int $postId, array $record): ?array
+    {
+        if (($record['status'] ?? '') !== self::STATUS_COMPLETED) {
+            return null;
+        }
+
+        $recordPostId = isset($record['postId']) && is_numeric($record['postId']) ? (int) $record['postId'] : 0;
+        if (($recordPostId > 0 && $recordPostId !== $postId) || !self::hasCreatedDesignRecords($record)) {
+            return null;
+        }
+
+        return [
+            'createdSelectors' => is_array($record['createdSelectors'] ?? null) ? array_values($record['createdSelectors']) : [],
+            'createdSelectorCollections' => is_array($record['createdSelectorCollections'] ?? null) ? array_values($record['createdSelectorCollections']) : [],
+            'createdVariables' => is_array($record['createdVariables'] ?? null) ? array_values($record['createdVariables']) : [],
+            'createdVariableCollections' => is_array($record['createdVariableCollections'] ?? null) ? array_values($record['createdVariableCollections']) : [],
+        ];
+    }
+
+    private static function registerShutdownFlush(): void
+    {
+        if (!function_exists('add_action')) {
+            return;
+        }
+        $alreadyRegistered = function_exists('has_action')
+            ? has_action('shutdown', [self::class, 'flushDeleteQueue']) !== false
+            : self::$shutdownRegistered;
+        if ($alreadyRegistered) {
+            return;
+        }
+
+        add_action('shutdown', [self::class, 'flushDeleteQueue'], 10, 0);
+        self::$shutdownRegistered = true;
+    }
+
+    public static function isRevisionOrAutoDraft(int $postId, mixed $post = null): bool
+    {
+        $postObj = is_object($post) ? $post : (function_exists('get_post') ? get_post($postId) : null);
+        if (!is_object($postObj)) {
+            return false;
+        }
+        $props = get_object_vars($postObj);
+        $postType = is_string($props['post_type'] ?? null) ? $props['post_type'] : '';
+        $postStatus = is_string($props['post_status'] ?? null) ? $props['post_status'] : '';
+        return $postType === 'revision' || $postStatus === 'auto-draft';
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     */
+    public static function hasCreatedDesignRecords(array $record): bool
+    {
+        foreach (['createdSelectors', 'createdSelectorCollections', 'createdVariables', 'createdVariableCollections'] as $field) {
+            if (is_array($record[$field] ?? null) && $record[$field] !== []) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -322,12 +472,11 @@ final class ImportJournal
      * Record or update creation signatures for selectors created/updated by this plugin.
      *
      * @param array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}> $entries
-     * @return int Number of oldest entries evicted because the registry exceeded `maxRegistryEntries`.
      */
-    public function recordSelectorsInRegistry(array $entries): int
+    public function recordSelectorsInRegistry(array $entries): void
     {
         if ($entries === []) {
-            return 0;
+            return;
         }
         $registry = $this->readSelectorRegistry();
         $changed = false;
@@ -352,9 +501,8 @@ final class ImportJournal
             }
         }
         if ($changed) {
-            return $this->writeSelectorRegistry($registry);
+            $this->writeSelectorRegistry($registry);
         }
-        return 0;
     }
 
     /**
@@ -409,27 +557,19 @@ final class ImportJournal
      * Replace the entire selector registry option (used for rollback).
      *
      * @param array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}> $registry
-     * @return int Number of oldest entries evicted because the registry exceeded `maxRegistryEntries`.
      */
-    public function writeSelectorRegistry(array $registry): int
+    public function writeSelectorRegistry(array $registry): void
     {
         if ($registry === []) {
             if (function_exists('delete_option')) {
                 delete_option(self::SELECTOR_REGISTRY_OPTION_KEY);
             }
-            return 0;
-        }
-        $evicted = 0;
-        $total = count($registry);
-        if ($total > $this->maxRegistryEntries) {
-            $evicted = $total - $this->maxRegistryEntries;
-            $registry = array_slice($registry, -$this->maxRegistryEntries, null, true);
+            return;
         }
         $encoded = wp_json_encode($registry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (is_string($encoded)) {
             $this->writeNonAutoloadedOption(self::SELECTOR_REGISTRY_OPTION_KEY, $encoded);
         }
-        return $evicted;
     }
 
     /**
@@ -474,12 +614,11 @@ final class ImportJournal
      * Record or update creation signatures for variables created/updated by this plugin.
      *
      * @param array<string, array{id: string, hash: string, createdByPostId?: int}> $entries
-     * @return int Number of oldest entries evicted because the registry exceeded `maxRegistryEntries`.
      */
-    public function recordVariablesInRegistry(array $entries): int
+    public function recordVariablesInRegistry(array $entries): void
     {
         if ($entries === []) {
-            return 0;
+            return;
         }
         $registry = $this->readVariableRegistry();
         $changed = false;
@@ -503,9 +642,8 @@ final class ImportJournal
             }
         }
         if ($changed) {
-            return $this->writeVariableRegistry($registry);
+            $this->writeVariableRegistry($registry);
         }
-        return 0;
     }
 
     /**
@@ -559,27 +697,19 @@ final class ImportJournal
      * Replace the entire variable registry option (used for rollback).
      *
      * @param array<string, array{id: string, hash: string, createdByPostId?: int}> $registry
-     * @return int Number of oldest entries evicted because the registry exceeded `maxRegistryEntries`.
      */
-    public function writeVariableRegistry(array $registry): int
+    public function writeVariableRegistry(array $registry): void
     {
         if ($registry === []) {
             if (function_exists('delete_option')) {
                 delete_option(self::VARIABLE_REGISTRY_OPTION_KEY);
             }
-            return 0;
-        }
-        $evicted = 0;
-        $total = count($registry);
-        if ($total > $this->maxRegistryEntries) {
-            $evicted = $total - $this->maxRegistryEntries;
-            $registry = array_slice($registry, -$this->maxRegistryEntries, null, true);
+            return;
         }
         $encoded = wp_json_encode($registry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (is_string($encoded)) {
             $this->writeNonAutoloadedOption(self::VARIABLE_REGISTRY_OPTION_KEY, $encoded);
         }
-        return $evicted;
     }
 
     /**
