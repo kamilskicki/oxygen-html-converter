@@ -7,7 +7,7 @@ Reproducible yardstick for measuring site-wide CSS growth, per-page-view transfe
 - **CSS bytes shipped per page view:** `≤ 1.00×` the original HTML page's own CSS.
 - **Unused CSS share (Chromium CSS coverage):** `≤ 20.0%`.
 
-## Quick Start (for CSS-A / CSS-B / CSS-C & Integrators)
+## Quick Start
 
 ```bash
 # 1. Run the fast offline CI regression gate (50 pure-CSS pages, ~15-25s, zero network)
@@ -38,7 +38,7 @@ node bench/css-budget/run.cjs \
   --out /tmp/css-a-500.json
 
 node bench/css-budget/run.cjs \
-  --compare bench/css-budget/results/master-500.json /tmp/css-a-500.json \
+  --compare /tmp/master-500.json /tmp/css-a-500.json \
   --out-md /tmp/comparison.md
 ```
 

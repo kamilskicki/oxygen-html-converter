@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-10T18:23:15.483Z",
-  "baselineCommit": "1833679c715c2c59933464ae510fba5c88f98541",
+  "generatedAt": "2026-12-10T20:18:59.509Z",
+  "baselineCommit": "97c50affe43d376a3dd8e99d37bdfbbd7515401d",
   "mode": "offline-deterministic",
   "seed": 20261210,
   "oxygenCssEngine": "oxygen-formatCss",
@@ -15,12 +15,12 @@
     "selectorsCssBytes": 423838,
     "selectorsCssGzipBytes": 57144,
     "postCssMeanBytes": 460.7,
-    "totalCssPerViewMeanBytes": 424298.7,
+    "totalCssPerViewMeanBytes": 12184.2,
     "sourceCssMeanBytes": 10525.9,
-    "ratioToSourceCss": 40.31,
+    "ratioToSourceCss": 1.158,
     "totalGlobalSelectors": 1775,
     "classSelectors": 1752,
-    "importedCssUnusedPctMean": 97.5,
+    "importedCssUnusedPctMean": 15.96,
     "renderBlockingStylesheetsMean": 2.7
   }
 }
