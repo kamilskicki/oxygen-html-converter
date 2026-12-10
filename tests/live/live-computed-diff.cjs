@@ -28,8 +28,14 @@ function raceTimeout(promise, ms, fallback = null) {
   ]).finally(() => clearTimeout(timer));
 }
 
+const VOID_TAGS_SET = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+  'link', 'meta', 'param', 'source', 'track', 'wbr',
+]);
+
 /**
- * Parse ordered expected elements (idx, tag, id, classes) from compiled.html (preview markup has data-ohc-src).
+ * Parse ordered expected elements (idx, tag, id, classes) from unified compiled.html
+ * (which derives directly from dialect HTML inside <main id="oxy-main">).
  */
 function parseExpectedClassesFromCompiledHtml(compiledHtmlPath, prefix = 'ohc-') {
   const byIdx = new Map();
@@ -37,24 +43,90 @@ function parseExpectedClassesFromCompiledHtml(compiledHtmlPath, prefix = 'ohc-')
   if (!compiledHtmlPath || !fs.existsSync(compiledHtmlPath)) {
     return { byIdx, list };
   }
-  const html = fs.readFileSync(compiledHtmlPath, 'utf8');
-  const tagRe = /<([a-zA-Z][a-zA-Z0-9:-]*)\b([^>]*\bdata-ohc-src="(\d+)"[^>]*)>/g;
-  let m;
-  while ((m = tagRe.exec(html)) !== null) {
-    const rawTag = m[1].toLowerCase();
-    const attrs = m[2];
-    const idx = Number.parseInt(m[3], 10);
-    const clsMatch = /\bclass="([^"]*)"/.exec(attrs);
+  const fullHtml = fs.readFileSync(compiledHtmlPath, 'utf8');
+  const openMain = /<main\b[^>]*id="oxy-main"[^>]*>/i.exec(fullHtml);
+  const closeMainIdx = openMain ? fullHtml.lastIndexOf('</main>') : -1;
+  const html = (openMain && closeMainIdx > openMain.index)
+    ? fullHtml.slice(openMain.index + openMain[0].length, closeMainIdx)
+    : fullHtml;
+  const skipSet = new Set(SKIP_TAGS);
+
+  let i = 0;
+  const len = html.length;
+  let skippedRootWrapper = false;
+  let svgDepth = 0;
+  let idx = 0;
+
+  while (i < len) {
+    const lt = html.indexOf('<', i);
+    if (lt === -1) break;
+    i = lt;
+    if (html.startsWith('<!--', i)) {
+      const end = html.indexOf('-->', i + 4);
+      i = end === -1 ? len : end + 3;
+      continue;
+    }
+    if (html[i + 1] === '!' || html[i + 1] === '?') {
+      const end = html.indexOf('>', i + 2);
+      i = end === -1 ? len : end + 1;
+      continue;
+    }
+    const isClose = html[i + 1] === '/';
+    let j = isClose ? i + 2 : i + 1;
+    while (j < len && /[a-zA-Z0-9:-]/.test(html[j])) j++;
+    const rawTag = html.slice(isClose ? i + 2 : i + 1, j).toLowerCase();
+    if (!rawTag) {
+      i++;
+      continue;
+    }
+    let k = j;
+    while (k < len && html[k] !== '>') {
+      if (html[k] === '"' || html[k] === "'") {
+        const q = html[k++];
+        while (k < len && html[k] !== q) k++;
+        if (k < len) k++;
+      } else {
+        k++;
+      }
+    }
+    const tagEnd = k < len ? k + 1 : len;
+    const rawAttrs = html.slice(j, k);
+    const selfClosing = rawAttrs.trimEnd().endsWith('/');
+    i = tagEnd;
+
+    if (isClose) {
+      if (rawTag === 'svg' && svgDepth > 0) svgDepth--;
+      continue;
+    }
+
+    if (!skippedRootWrapper) {
+      skippedRootWrapper = true;
+      continue;
+    }
+
+    const insideSvg = svgDepth > 0;
+    if (rawTag === 'svg' && !selfClosing) {
+      svgDepth++;
+    }
+    if (insideSvg || skipSet.has(rawTag)) {
+      continue;
+    }
+
+    // Skip compiler-inserted bare <span> wrappers (no attributes, hence no ohc-* classes)
+    if (rawTag === 'span' && rawAttrs.trim() === '') {
+      continue;
+    }
+
+    const clsMatch = /\bclass="([^"]*)"/.exec(rawAttrs);
     const rawClasses = clsMatch ? clsMatch[1].trim().split(/\s+/).filter(Boolean) : [];
-    const isSvgWrap = rawClasses.includes('ohc-svg');
-    const classes = rawClasses.filter((c) => c.startsWith(prefix) && c !== 'ohc-svg');
-    const idMatch = /\bid="([^"]*)"/.exec(attrs);
+    const classes = rawClasses.filter((c) => c.startsWith(prefix));
+    const idMatch = /\bid="([^"]*)"/.exec(rawAttrs);
     const id = idMatch ? idMatch[1] : '';
-    const afterTag = html.slice(m.index + m[0].length);
-    const isEmpty = afterTag.startsWith(`</${rawTag}>`);
-    const entry = { idx, tag: isSvgWrap ? 'svg' : rawTag, id, isEmpty, classes };
+    const isEmpty = VOID_TAGS_SET.has(rawTag) || selfClosing || html.slice(tagEnd).startsWith(`</${rawTag}>`);
+    const entry = { idx, tag: rawTag, id, isEmpty, classes };
     byIdx.set(idx, classes);
     list.push(entry);
+    idx++;
   }
   return { byIdx, list };
 }
@@ -157,7 +229,8 @@ async function captureSourceAtWidths(browser, sourcePath, widths, expectedClassM
   });
   try {
     const page = await ctx.newPage();
-    await page.goto(pathToFileURL(sourcePath).href, { waitUntil: 'load', timeout: 30000 });
+    await page.goto(pathToFileURL(sourcePath).href, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForLoadState('load', { timeout: opts.offline ? 1500 : 15000 }).catch(() => {});
     await page.evaluate((css) => {
       const st = document.createElement('style');
       st.setAttribute('data-ohc-harness', '1');
@@ -232,7 +305,8 @@ async function captureLiveAtWidths(browser, liveUrl, widths, opts = {}) {
   });
   try {
     const page = await ctx.newPage();
-    await page.goto(liveUrl, { waitUntil: 'load', timeout: 30000 });
+    await page.goto(liveUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForLoadState('load', { timeout: 15000 }).catch(() => {});
     const hideCss = hideSelectors.length
       ? `\n${hideSelectors.join(',')}{display:none!important;visibility:hidden!important}`
       : '';

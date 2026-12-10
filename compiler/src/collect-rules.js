@@ -315,9 +315,25 @@ function extractImportsFromCssText(cssText) {
   return { imports, stripped };
 }
 
-async function collectAllRules(options, reportData) {
-  const scratchEl = document.createElement('div');
-  const scratchStyle = scratchEl.style;
+function recordFailedResource(reportData, kind, url, reason) {
+  if (!reportData) return;
+  if (!Array.isArray(reportData.failedResources)) reportData.failedResources = [];
+  const u = String(url || '').trim();
+  if (!u) return;
+  for (let i = 0; i < reportData.failedResources.length; i++) {
+    if (reportData.failedResources[i].kind === kind && reportData.failedResources[i].url === u) {
+      return;
+    }
+  }
+  reportData.failedResources.push({ kind, url: u, reason: String(reason || 'Failed to load') });
+}
+
+async function collectAllRules(options, reportData, urlTracker) {
+  const scratchEl = SAFE_DOM.createElement(document, 'div');
+  const scratchStyle = SAFE_DOM.style(scratchEl);
+  const explicitBaseUrl = (options && typeof options.baseUrl === 'string' && /^https?:\/\//i.test(options.baseUrl.trim()))
+    ? options.baseUrl.trim()
+    : null;
 
   const styleRules = [];
   const keyframes = new Map(); // name -> { name, cssText, order }
@@ -329,44 +345,89 @@ async function collectAllRules(options, reportData) {
   const layerRegistry = createLayerRegistry();
   let orderCounter = 0;
 
-  function addFontImport(url) {
-    if (!url || fontImportSet.has(url)) return;
-    fontImportSet.add(url);
-    fontImports.push(url);
-    reportData.externalAssets.fonts.push(url);
+  function resolveSheetUrl(rawHref, parentBase) {
+    const raw = String(rawHref || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('//') && !raw.startsWith('///')) {
+      return 'https:' + raw;
+    }
+    if (/^https?:\/\//i.test(raw) || raw.startsWith('file://')) return raw;
+    const effectiveBase = (parentBase && /^https?:\/\//i.test(parentBase))
+      ? parentBase
+      : explicitBaseUrl;
+    if (effectiveBase) {
+      try { return new URL(raw, effectiveBase).href; } catch (e) {}
+    }
+    const docBase = SAFE_DOM.baseURI(document);
+    if (docBase && /^https?:|^file:/i.test(docBase)) {
+      try { return new URL(raw, docBase).href; } catch (e) {}
+    }
+    return raw;
   }
 
-  async function parseExternalCss(href, parentMediaStack, layerPrefix, isFontSheet) {
-    if (!href || seenSheetHrefs.has(href)) return;
-    seenSheetHrefs.add(href);
+  function addFontImport(url) {
+    const norm = normalizeProtocolRelativeUrl(url);
+    if (!norm || !isAllowedFontImportUrl(norm) || fontImportSet.has(norm)) return;
+    fontImportSet.add(norm);
+    fontImports.push(norm);
+    reportData.externalAssets.fonts.push(norm);
+    const info = classifyAndNormalizeUrl(norm, explicitBaseUrl);
+    trackClassifiedUrl(info, urlTracker);
+  }
+
+  function normalizeDeclsUrls(decls, effectiveBase) {
+    for (let i = 0; i < decls.length; i++) {
+      const d = decls[i];
+      if (!d || !d.value) continue;
+      d.value = normalizeAndTrackCssValueUrls(d.value, effectiveBase, urlTracker);
+    }
+  }
+
+  async function parseExternalCss(href, parentMediaStack, layerPrefix, isFontSheet, isDisallowedImport) {
+    const normHref = normalizeProtocolRelativeUrl(href);
+    if (!normHref || seenSheetHrefs.has(normHref)) return;
+    seenSheetHrefs.add(normHref);
     if (typeof options.fetchStylesheet !== 'function') {
       if (!isFontSheet) {
-        reportData.unreadableStylesheets.push(href);
-        reportData.warnings.push('Cross-origin stylesheet unreadable (no fetchStylesheet callback): ' + href);
+        reportData.unreadableStylesheets.push(normHref);
+        const reason = isDisallowedImport
+          ? 'Dropped non-allowlisted @import stylesheet (could not inline; no fetch callback)'
+          : 'Cross-origin stylesheet unreadable (no fetchStylesheet callback)';
+        recordFailedResource(reportData, 'stylesheet', normHref, reason);
+        reportData.warnings.push(reason + ': ' + normHref);
       }
       return;
     }
     let text = null;
     try {
-      text = await options.fetchStylesheet(href);
+      text = await options.fetchStylesheet(normHref);
     } catch (err) {
       if (!isFontSheet) {
-        reportData.unreadableStylesheets.push(href);
-        reportData.warnings.push('Failed to fetch stylesheet ' + href + ': ' + (err && err.message ? err.message : String(err)));
+        const msg = err && err.message ? err.message : String(err);
+        reportData.unreadableStylesheets.push(normHref);
+        const reason = isDisallowedImport
+          ? ('Dropped non-allowlisted @import stylesheet (fetch failed: ' + msg + ')')
+          : ('Failed to fetch stylesheet: ' + msg);
+        recordFailedResource(reportData, 'stylesheet', normHref, reason);
+        reportData.warnings.push(reason + ': ' + normHref);
       }
       return;
     }
     if (!text) {
       if (!isFontSheet) {
-        reportData.unreadableStylesheets.push(href);
+        reportData.unreadableStylesheets.push(normHref);
+        const reason = isDisallowedImport
+          ? 'Dropped non-allowlisted @import stylesheet (fetch returned empty/failed)'
+          : 'Stylesheet failed to load or returned empty response';
+        recordFailedResource(reportData, 'stylesheet', normHref, reason);
+        reportData.warnings.push(reason + ': ' + normHref);
       }
       return;
     }
     const { imports, stripped } = extractImportsFromCssText(text);
     for (let i = 0; i < imports.length; i++) {
-      let impUrl = imports[i].url;
-      try { impUrl = new URL(impUrl, href).href; } catch (e) {}
-      const impIsFont = isGoogleFontUrl(impUrl);
+      const impUrl = resolveSheetUrl(imports[i].url, normHref);
+      const impIsFont = isAllowedFontImportUrl(impUrl);
       if (impIsFont) addFontImport(impUrl);
       const nextMedia = imports[i].media && imports[i].media !== 'all'
         ? parentMediaStack.concat([{ type: 'media', cond: normalizeMediaCondition(imports[i].media) }])
@@ -374,14 +435,16 @@ async function collectAllRules(options, reportData) {
       const nextLayer = imports[i].layerName !== null && imports[i].layerName !== undefined
         ? layerRegistry.enterBlock(layerPrefix, imports[i].layerName)
         : layerPrefix;
-      await parseExternalCss(impUrl, nextMedia, nextLayer, impIsFont);
+      await parseExternalCss(impUrl, nextMedia, nextLayer, impIsFont, !impIsFont);
     }
     try {
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(stripped);
-      await walkRuleList(sheet.cssRules, parentMediaStack, layerPrefix, null, isFontSheet, href, () => stripped);
+      await walkRuleList(sheet.cssRules, parentMediaStack, layerPrefix, null, isFontSheet, normHref, () => stripped);
     } catch (err) {
-      reportData.warnings.push('Failed to parse fetched CSS from ' + href + ': ' + (err && err.message ? err.message : String(err)));
+      const msg = err && err.message ? err.message : String(err);
+      recordFailedResource(reportData, 'stylesheet', normHref, 'Failed to parse fetched CSS: ' + msg);
+      reportData.warnings.push('Failed to parse fetched CSS from ' + normHref + ': ' + msg);
     }
   }
 
@@ -405,10 +468,14 @@ async function collectAllRules(options, reportData) {
 
       if (rule.type === CSSRule.IMPORT_RULE) {
         const href = rule.href;
-        let absHref = href;
-        try { absHref = new URL(href, baseHref || document.baseURI).href; } catch (e) {}
-        const impIsFont = isGoogleFontUrl(absHref);
-        if (impIsFont) addFontImport(absHref);
+        const absHref = resolveSheetUrl(href, baseHref);
+        const impIsFont = isAllowedFontImportUrl(absHref);
+        if (impIsFont) {
+          addFontImport(absHref);
+        } else {
+          const info = classifyAndNormalizeUrl(href, (baseHref && /^https?:\/\//i.test(baseHref)) ? baseHref : explicitBaseUrl);
+          trackClassifiedUrl(info, urlTracker);
+        }
         const mediaText = rule.media ? normalizeMediaCondition(rule.media.mediaText) : '';
         const nextMedia = mediaText && mediaText !== 'all'
           ? mediaStack.concat([{ type: 'media', cond: mediaText }])
@@ -424,8 +491,10 @@ async function collectAllRules(options, reportData) {
         }
         if (childRules) {
           await walkRuleList(childRules, nextMedia, impLayer, parentSelector, skipFontFace || impIsFont, absHref, null);
+        } else if (!impIsFont) {
+          await parseExternalCss(absHref, nextMedia, impLayer, false, true);
         } else {
-          await parseExternalCss(absHref, nextMedia, impLayer, impIsFont);
+          await parseExternalCss(absHref, nextMedia, impLayer, true, false);
         }
         continue;
       }
@@ -479,9 +548,11 @@ async function collectAllRules(options, reportData) {
       if (rule.type === CSSRule.FONT_FACE_RULE) {
         if (!skipFontFace) {
           const fam = rule.style ? rule.style.getPropertyValue('font-family') : '';
+          const effBase = (baseHref && /^https?:\/\//i.test(baseHref)) ? baseHref : explicitBaseUrl;
+          const normCssText = normalizeAndTrackCssValueUrls(rule.cssText, effBase, urlTracker);
           fontFaces.push({
             fontFamily: fam.replace(/^['"]|['"]$/g, '').trim().toLowerCase(),
-            cssText: rule.cssText,
+            cssText: normCssText,
             order: ++orderCounter
           });
         }
@@ -495,6 +566,7 @@ async function collectAllRules(options, reportData) {
 
       if (ctorName === 'CSSNestedDeclarations' && parentSelector && rule.style) {
         const decls = extractDeclarations(rule.style, scratchStyle, null, rawCssGetter, parentSelector);
+        normalizeDeclsUrls(decls, (baseHref && /^https?:\/\//i.test(baseHref)) ? baseHref : explicitBaseUrl);
         if (decls.length > 0) {
           const rawSelectors = splitSelectorList(parentSelector);
           const ruleOrder = ++orderCounter;
@@ -525,6 +597,7 @@ async function collectAllRules(options, reportData) {
       if (rule.type === CSSRule.STYLE_RULE) {
         const selText = parentSelector ? resolveNestedSelector(parentSelector, rule.selectorText) : rule.selectorText;
         const decls = extractDeclarations(rule.style, scratchStyle, null, rawCssGetter, rule.selectorText);
+        normalizeDeclsUrls(decls, (baseHref && /^https?:\/\//i.test(baseHref)) ? baseHref : explicitBaseUrl);
         if (decls.length > 0 && selText) {
           const rawSelectors = splitSelectorList(selText);
           const ruleOrder = ++orderCounter;
@@ -563,33 +636,49 @@ async function collectAllRules(options, reportData) {
     }
   }
 
-  // First scan <link rel="stylesheet"> to ensure Google Fonts links are captured even if offline
-  const linkEls = document.querySelectorAll('link[rel]');
+  // First scan <link rel="stylesheet"> to capture allowlisted font imports and detect failed stylesheet links (M7)
+  const linkEls = SAFE_DOM.docQSA(document, 'link[rel]');
+  const failedNonFontLinks = [];
   for (let i = 0; i < linkEls.length; i++) {
-    const rel = (linkEls[i].getAttribute('rel') || '').toLowerCase().split(/\s+/);
-    if (rel.includes('stylesheet')) {
-      const href = linkEls[i].href || linkEls[i].getAttribute('href');
-      if (href && isGoogleFontUrl(href)) {
-        addFontImport(href);
+    const linkEl = linkEls[i];
+    if (SAFE_DOM.hasAttr(linkEl, 'data-ohc-host') || SAFE_DOM.hasAttr(linkEl, 'data-ohc-harness')) continue;
+    const rel = (SAFE_DOM.getAttr(linkEl, 'rel') || '').toLowerCase().split(/\s+/);
+    if (!rel.includes('stylesheet')) continue;
+    const rawHref = (SAFE_DOM.getAttr(linkEl, 'href') || '').trim();
+    if (!rawHref) continue;
+    const classified = classifyAndNormalizeUrl(rawHref, explicitBaseUrl);
+    trackClassifiedUrl(classified, urlTracker);
+    const resolvedHref = classified.url || resolveSheetUrl(rawHref, null);
+    const isFontSheet = isAllowedFontImportUrl(resolvedHref);
+    if (isFontSheet) {
+      addFontImport(resolvedHref);
+      if (!linkEl.disabled && !linkEl.sheet) {
+        recordFailedResource(reportData, 'font', resolvedHref, 'Font stylesheet failed to load');
+        reportData.warnings.push('Font stylesheet failed to load: ' + resolvedHref);
       }
+    } else if (!linkEl.disabled && !linkEl.sheet) {
+      const linkMedia = normalizeMediaCondition(SAFE_DOM.getAttr(linkEl, 'media') || '');
+      const initMedia = linkMedia && linkMedia !== 'all' ? [{ type: 'media', cond: linkMedia }] : [];
+      failedNonFontLinks.push({ href: resolvedHref, initMedia });
     }
   }
 
-  // Walk document.styleSheets in cascade order
-  const sheets = Array.from(document.styleSheets || []);
+  // Walk document.styleSheets via prototype getter (immune to DOM clobbering, M3)
+  const rawSheets = SAFE_DOM.styleSheets(document);
+  const sheets = rawSheets ? Array.from(rawSheets) : [];
   reportData.input.stylesheets = sheets.length;
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i];
     if (sheet.disabled) continue;
     // Skip any synthetic host/compiler style elements if present
-    if (sheet.ownerNode && sheet.ownerNode.hasAttribute && (
-      sheet.ownerNode.hasAttribute('data-ohc-host') ||
-      sheet.ownerNode.hasAttribute('data-ohc-harness')
+    if (sheet.ownerNode && (
+      SAFE_DOM.hasAttr(sheet.ownerNode, 'data-ohc-host') ||
+      SAFE_DOM.hasAttr(sheet.ownerNode, 'data-ohc-harness')
     )) {
       continue;
     }
-    const href = sheet.href || null;
-    const isFontSheet = href ? isGoogleFontUrl(href) : false;
+    const href = sheet.href ? normalizeProtocolRelativeUrl(sheet.href) : null;
+    const isFontSheet = href ? isAllowedFontImportUrl(href) : false;
     if (isFontSheet) addFontImport(href);
     const ownerMedia = sheet.media ? normalizeMediaCondition(sheet.media.mediaText) : '';
     const initMedia = ownerMedia && ownerMedia !== 'all' ? [{ type: 'media', cond: ownerMedia }] : [];
@@ -603,12 +692,21 @@ async function collectAllRules(options, reportData) {
 
     if (cssRules) {
       if (href) seenSheetHrefs.add(href);
-      const rawGetter = (sheet.ownerNode && sheet.ownerNode.tagName && sheet.ownerNode.tagName.toLowerCase() === 'style')
-        ? () => sheet.ownerNode.textContent || ''
+      const ownerTag = sheet.ownerNode ? SAFE_DOM.tagName(sheet.ownerNode).toLowerCase() : '';
+      const rawGetter = ownerTag === 'style'
+        ? () => SAFE_DOM.textContent(sheet.ownerNode) || ''
         : null;
       await walkRuleList(cssRules, initMedia, '', null, isFontSheet, href, rawGetter);
     } else if (href) {
-      await parseExternalCss(href, initMedia, '', isFontSheet);
+      await parseExternalCss(href, initMedia, '', isFontSheet, false);
+    }
+  }
+
+  // Attempt fallback fetch (and record failures) for <link rel="stylesheet"> elements that failed to load in DOM
+  for (let i = 0; i < failedNonFontLinks.length; i++) {
+    const fl = failedNonFontLinks[i];
+    if (!seenSheetHrefs.has(fl.href)) {
+      await parseExternalCss(fl.href, fl.initMedia, '', false, false);
     }
   }
 

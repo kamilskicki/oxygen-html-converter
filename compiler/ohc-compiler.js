@@ -4,7 +4,287 @@
 
 // ===== utils.js =====
 
-// OHC Compiler - Utilities, Hashing, Property Metadata
+// OHC Compiler - Utilities, Safe DOM Accessors (M3), URL Helpers (H1/L4), Hashing, Property Metadata
+
+const SAFE_DOM = (function () {
+  const docProto = typeof Document !== 'undefined' ? Document.prototype : null;
+  const htmlDocProto = typeof HTMLDocument !== 'undefined' ? HTMLDocument.prototype : null;
+  const nodeProto = typeof Node !== 'undefined' ? Node.prototype : null;
+  const elProto = typeof Element !== 'undefined' ? Element.prototype : null;
+  const htmlElProto = typeof HTMLElement !== 'undefined' ? HTMLElement.prototype : null;
+  const svgElProto = typeof SVGElement !== 'undefined' ? SVGElement.prototype : null;
+
+  function findGetter(protos, prop) {
+    for (let i = 0; i < protos.length; i++) {
+      const p = protos[i];
+      if (!p) continue;
+      const desc = Object.getOwnPropertyDescriptor(p, prop);
+      if (desc && typeof desc.get === 'function') return desc.get;
+    }
+    return null;
+  }
+
+  const getBody = findGetter([docProto, htmlDocProto], 'body');
+  const getHead = findGetter([docProto, htmlDocProto], 'head');
+  const getDocEl = findGetter([docProto, htmlDocProto], 'documentElement');
+  const getStyleSheets = findGetter([docProto, htmlDocProto], 'styleSheets');
+  const getDefaultView = findGetter([docProto, htmlDocProto], 'defaultView');
+  const getBaseURI = findGetter([nodeProto, docProto], 'baseURI');
+  const getChildNodes = findGetter([nodeProto], 'childNodes');
+  const getParentNode = findGetter([nodeProto], 'parentNode');
+  const getParentElement = findGetter([nodeProto], 'parentElement');
+  const getNodeType = findGetter([nodeProto], 'nodeType');
+  const getNodeValue = findGetter([nodeProto], 'nodeValue');
+  const getTextContent = findGetter([nodeProto], 'textContent');
+  const getTagName = findGetter([elProto], 'tagName');
+  const getAttributes = findGetter([elProto], 'attributes');
+  const getChildren = findGetter([elProto], 'children');
+  const getOuterHTML = findGetter([elProto], 'outerHTML');
+  const getPrevElSib = findGetter([elProto], 'previousElementSibling');
+  const getShadowRoot = findGetter([elProto], 'shadowRoot');
+  const getHtmlStyle = findGetter([htmlElProto, svgElProto, elProto], 'style');
+  const getSvgStyle = findGetter([svgElProto, htmlElProto, elProto], 'style');
+
+  const docCreateElement = docProto && docProto.createElement;
+  const docCreateElementNS = docProto && docProto.createElementNS;
+  const docCreateTextNode = docProto && docProto.createTextNode;
+  const docCreateFragment = docProto && docProto.createDocumentFragment;
+  const docQSA = docProto && docProto.querySelectorAll;
+  const docQS = docProto && docProto.querySelector;
+  const docGetById = docProto && docProto.getElementById;
+  const elQSA = elProto && elProto.querySelectorAll;
+  const elQS = elProto && elProto.querySelector;
+  const elGetAttr = elProto && elProto.getAttribute;
+  const elHasAttr = elProto && elProto.hasAttribute;
+  const elSetAttr = elProto && elProto.setAttribute;
+  const elRemoveAttr = elProto && elProto.removeAttribute;
+  const elMatches = elProto && elProto.matches;
+  const elClosest = elProto && elProto.closest;
+  const elGetRect = elProto && elProto.getBoundingClientRect;
+  const nodeAppendChild = nodeProto && nodeProto.appendChild;
+  const nodeRemoveChild = nodeProto && nodeProto.removeChild;
+  const winGetComputedStyle = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+    ? window.getComputedStyle.bind(window)
+    : null;
+
+  return {
+    body(doc) {
+      const d = doc || document;
+      return getBody ? getBody.call(d) : d.body;
+    },
+    head(doc) {
+      const d = doc || document;
+      return getHead ? getHead.call(d) : d.head;
+    },
+    docEl(doc) {
+      const d = doc || document;
+      return getDocEl ? getDocEl.call(d) : d.documentElement;
+    },
+    styleSheets(doc) {
+      const d = doc || document;
+      return getStyleSheets ? getStyleSheets.call(d) : d.styleSheets;
+    },
+    defaultView(doc) {
+      const d = doc || document;
+      return getDefaultView ? getDefaultView.call(d) : d.defaultView;
+    },
+    baseURI(doc) {
+      const d = doc || document;
+      return getBaseURI ? getBaseURI.call(d) : d.baseURI;
+    },
+    createElement(doc, tag) {
+      const d = doc || document;
+      return docCreateElement ? docCreateElement.call(d, tag) : d.createElement(tag);
+    },
+    createElementNS(doc, ns, tag) {
+      const d = doc || document;
+      return docCreateElementNS ? docCreateElementNS.call(d, ns, tag) : d.createElementNS(ns, tag);
+    },
+    createTextNode(doc, text) {
+      const d = doc || document;
+      return docCreateTextNode ? docCreateTextNode.call(d, text) : d.createTextNode(text);
+    },
+    createDocumentFragment(doc) {
+      const d = doc || document;
+      return docCreateFragment ? docCreateFragment.call(d) : d.createDocumentFragment();
+    },
+    docQSA(doc, sel) {
+      const d = doc || document;
+      return docQSA ? docQSA.call(d, sel) : d.querySelectorAll(sel);
+    },
+    docQS(doc, sel) {
+      const d = doc || document;
+      return docQS ? docQS.call(d, sel) : d.querySelector(sel);
+    },
+    docGetById(doc, id) {
+      const d = doc || document;
+      return docGetById ? docGetById.call(d, id) : d.getElementById(id);
+    },
+    elQSA(el, sel) {
+      return elQSA ? elQSA.call(el, sel) : el.querySelectorAll(sel);
+    },
+    elQS(el, sel) {
+      return elQS ? elQS.call(el, sel) : el.querySelector(sel);
+    },
+    getAttr(el, name) {
+      if (!el) return null;
+      return elGetAttr ? elGetAttr.call(el, name) : (el.getAttribute ? el.getAttribute(name) : null);
+    },
+    hasAttr(el, name) {
+      if (!el) return false;
+      return elHasAttr ? elHasAttr.call(el, name) : Boolean(el.hasAttribute && el.hasAttribute(name));
+    },
+    setAttr(el, name, val) {
+      if (!el) return;
+      if (elSetAttr) elSetAttr.call(el, name, val);
+      else if (el.setAttribute) el.setAttribute(name, val);
+    },
+    removeAttr(el, name) {
+      if (!el) return;
+      if (elRemoveAttr) elRemoveAttr.call(el, name);
+      else if (el.removeAttribute) el.removeAttribute(name);
+    },
+    matches(el, sel) {
+      if (!el) return false;
+      return elMatches ? elMatches.call(el, sel) : Boolean(el.matches && el.matches(sel));
+    },
+    closest(el, sel) {
+      if (!el) return null;
+      return elClosest ? elClosest.call(el, sel) : (el.closest ? el.closest(sel) : null);
+    },
+    rect(el) {
+      return elGetRect ? elGetRect.call(el) : el.getBoundingClientRect();
+    },
+    tagName(el) {
+      if (!el) return '';
+      try {
+        return getTagName ? getTagName.call(el) : (el.tagName || '');
+      } catch (e) {
+        return '';
+      }
+    },
+    attrs(el) {
+      if (!el) return [];
+      try {
+        return getAttributes ? getAttributes.call(el) : (el.attributes || []);
+      } catch (e) {
+        return [];
+      }
+    },
+    children(el) {
+      if (!el) return [];
+      try {
+        return getChildren ? getChildren.call(el) : (el.children || []);
+      } catch (e) {
+        return [];
+      }
+    },
+    childNodes(node) {
+      if (!node) return [];
+      try {
+        return getChildNodes ? getChildNodes.call(node) : (node.childNodes || []);
+      } catch (e) {
+        return [];
+      }
+    },
+    parentNode(node) {
+      if (!node) return null;
+      try {
+        return getParentNode ? getParentNode.call(node) : node.parentNode;
+      } catch (e) {
+        return null;
+      }
+    },
+    parentEl(node) {
+      if (!node) return null;
+      try {
+        return getParentElement ? getParentElement.call(node) : node.parentElement;
+      } catch (e) {
+        return null;
+      }
+    },
+    prevElSib(el) {
+      if (!el) return null;
+      try {
+        return getPrevElSib ? getPrevElSib.call(el) : el.previousElementSibling;
+      } catch (e) {
+        return null;
+      }
+    },
+    nodeType(node) {
+      if (!node) return 0;
+      try {
+        return getNodeType ? getNodeType.call(node) : node.nodeType;
+      } catch (e) {
+        return 0;
+      }
+    },
+    nodeValue(node) {
+      if (!node) return '';
+      try {
+        return getNodeValue ? getNodeValue.call(node) : node.nodeValue;
+      } catch (e) {
+        return '';
+      }
+    },
+    textContent(node) {
+      if (!node) return '';
+      try {
+        return getTextContent ? getTextContent.call(node) : node.textContent;
+      } catch (e) {
+        return '';
+      }
+    },
+    outerHTML(el) {
+      if (!el) return '';
+      try {
+        return getOuterHTML ? getOuterHTML.call(el) : (el.outerHTML || '');
+      } catch (e) {
+        return '';
+      }
+    },
+    shadowRoot(el) {
+      if (!el) return null;
+      try {
+        return getShadowRoot ? getShadowRoot.call(el) : el.shadowRoot;
+      } catch (e) {
+        return null;
+      }
+    },
+    style(el) {
+      if (!el) return null;
+      try {
+        if (typeof SVGElement !== 'undefined' && el instanceof SVGElement && getSvgStyle) {
+          return getSvgStyle.call(el);
+        }
+        return getHtmlStyle ? getHtmlStyle.call(el) : el.style;
+      } catch (e) {
+        return el.style || null;
+      }
+    },
+    appendChild(parent, child) {
+      return nodeAppendChild ? nodeAppendChild.call(parent, child) : parent.appendChild(child);
+    },
+    removeChild(parent, child) {
+      return nodeRemoveChild ? nodeRemoveChild.call(parent, child) : parent.removeChild(child);
+    },
+    getComputedStyle(win, el, pseudo) {
+      if (win && win !== window && typeof win.getComputedStyle === 'function') {
+        return win.getComputedStyle(el, pseudo || null);
+      }
+      if (winGetComputedStyle) return winGetComputedStyle(el, pseudo || null);
+      return window.getComputedStyle(el, pseudo || null);
+    }
+  };
+})();
+
+const PLACEHOLDER_BASE_URL = 'https://ohc-placeholder.invalid/';
+const ALLOWED_FONT_IMPORT_HOSTS = [
+  'fonts.googleapis.com',
+  'fonts.bunny.net',
+  'use.typekit.net',
+  'rsms.me/inter'
+];
 
 const INHERITED_PROPS = new Set([
   'accent-color', 'border-collapse', 'border-spacing', 'caption-side',
@@ -179,7 +459,15 @@ const INITIAL_PROP_VALUES = {
   'columns': 'auto',
   'column-count': 'auto',
   'column-width': 'auto',
-  'column-gap': 'normal'
+  'column-gap': 'normal',
+  'list-style-image': 'none',
+  'list-style-position': 'outside',
+  'list-style-type': 'disc',
+  'direction': 'ltr',
+  'unicode-bidi': 'normal',
+  'writing-mode': 'horizontal-tb',
+  'font-style': 'normal',
+  'font-stretch': '100%'
 };
 
 const SVG_PRESENTATION_ATTRS = new Set([
@@ -243,7 +531,8 @@ function isUtilityOrStateClass(cls) {
 
 function pickSemanticName(el) {
   if (!el) return 'box';
-  const classList = el.getAttribute ? (el.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean) : [];
+  const rawClass = SAFE_DOM.getAttr(el, 'class') || '';
+  const classList = rawClass.trim().split(/\s+/).filter(Boolean);
   let bestClass = '';
   for (let i = 0; i < classList.length; i++) {
     const c = classList[i];
@@ -255,12 +544,12 @@ function pickSemanticName(el) {
     const s = sanitizeSemantic(bestClass);
     if (s) return s;
   }
-  const id = el.getAttribute ? el.getAttribute('id') : '';
+  const id = SAFE_DOM.getAttr(el, 'id') || '';
   if (id) {
     const s = sanitizeSemantic(id);
     if (s) return s;
   }
-  const tag = (el.tagName || '').toLowerCase();
+  const tag = SAFE_DOM.tagName(el).toLowerCase();
   return ROLE_BY_TAG[tag] || 'box';
 }
 
@@ -312,9 +601,222 @@ function canonicalStringify(obj) {
   return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalStringify(obj[k])).join(',') + '}';
 }
 
-function isGoogleFontUrl(href) {
+function normalizeProtocolRelativeUrl(raw) {
+  const s = String(raw || '').trim();
+  if (s.startsWith('//') && !s.startsWith('///')) {
+    return 'https:' + s;
+  }
+  return s;
+}
+
+function isAllowedFontImportUrl(href) {
   if (!href) return false;
-  return /fonts\.googleapis\.com|fonts\.bunny\.net|use\.typekit\.net/i.test(href);
+  const norm = normalizeProtocolRelativeUrl(href);
+  if (!/^https:\/\//i.test(norm)) return false;
+  let u;
+  try {
+    u = new URL(norm);
+  } catch (e) {
+    return false;
+  }
+  if (u.protocol !== 'https:') return false;
+  if (u.username || u.password) return false;
+  if (u.port && u.port !== '443') return false;
+  const host = (u.hostname || '').toLowerCase();
+  const path = (u.pathname || '').toLowerCase();
+  if (!host || path.indexOf('\\') !== -1 || /(?:^|\/)\.\.(?:\/|$)/.test(path)) return false;
+  for (let i = 0; i < ALLOWED_FONT_IMPORT_HOSTS.length; i++) {
+    const entry = ALLOWED_FONT_IMPORT_HOSTS[i];
+    const slash = entry.indexOf('/');
+    if (slash === -1) {
+      if (host === entry) return true;
+    } else {
+      const eHost = entry.slice(0, slash);
+      const ePath = entry.slice(slash);
+      if (host === eHost && (path === ePath || path.startsWith(ePath + '/'))) return true;
+    }
+  }
+  return false;
+}
+
+function isGoogleFontUrl(href) {
+  return isAllowedFontImportUrl(href);
+}
+
+function classifyAndNormalizeUrl(rawUrl, baseUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return { url: '', host: null, isExternal: false, isRelative: false };
+  if (trimmed.startsWith('#')) return { url: trimmed, host: null, isExternal: false, isRelative: false };
+  const compactLower = trimmed.replace(/[\x00-\x20]+/g, '').toLowerCase();
+  if (
+    compactLower.startsWith('data:') ||
+    compactLower.startsWith('mailto:') ||
+    compactLower.startsWith('tel:') ||
+    compactLower.startsWith('javascript:') ||
+    compactLower.startsWith('vbscript:') ||
+    compactLower.startsWith('blob:') ||
+    compactLower.startsWith('about:')
+  ) {
+    return { url: trimmed, host: null, isExternal: false, isRelative: false };
+  }
+
+  // Protocol-relative -> normalize to https://
+  if (trimmed.startsWith('//')) {
+    const norm = 'https:' + trimmed;
+    try {
+      const u = new URL(norm);
+      return { url: u.href, host: u.host.toLowerCase(), isExternal: true, isRelative: false };
+    } catch (e) {
+      return { url: norm, host: null, isExternal: false, isRelative: false };
+    }
+  }
+
+  // Explicit http(s)://
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed);
+      return { url: trimmed, host: u.host.toLowerCase(), isExternal: true, isRelative: false };
+    } catch (e) {
+      return { url: trimmed, host: null, isExternal: false, isRelative: false };
+    }
+  }
+
+  // Any other non-scheme URL is relative
+  if (/^[a-z][a-z0-9+.-]*:/i.test(compactLower)) {
+    return { url: trimmed, host: null, isExternal: false, isRelative: false };
+  }
+
+  // Resolve against explicit --base-url if provided
+  if (baseUrl && /^https?:\/\//i.test(baseUrl)) {
+    try {
+      const resolved = new URL(trimmed, baseUrl);
+      return { url: resolved.href, host: resolved.host.toLowerCase(), isExternal: true, isRelative: false };
+    } catch (e) {
+      // fall through
+    }
+  }
+
+  // Otherwise resolve against placeholder base: stays relative (will not resolve on site)
+  try {
+    const resolved = new URL(trimmed, PLACEHOLDER_BASE_URL);
+    if (resolved.host === 'ohc-placeholder.invalid') {
+      return { url: trimmed, host: null, isExternal: false, isRelative: true };
+    }
+    return { url: resolved.href, host: resolved.host.toLowerCase(), isExternal: true, isRelative: false };
+  } catch (e) {
+    return { url: trimmed, host: null, isExternal: false, isRelative: true };
+  }
+}
+
+function createUrlTracker() {
+  return {
+    externalHosts: new Set(),
+    externalUrls: new Set(),
+    relativeUrls: new Set()
+  };
+}
+
+function trackClassifiedUrl(info, tracker) {
+  if (!tracker || !info) return;
+  if (info.isExternal && info.url) {
+    tracker.externalUrls.add(info.url);
+    if (info.host) tracker.externalHosts.add(info.host);
+  } else if (info.isRelative && info.url) {
+    tracker.relativeUrls.add(info.url);
+  }
+}
+
+function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
+  if (!val || typeof val !== 'string') return val;
+  if (
+    val.indexOf('url(') === -1 &&
+    val.indexOf('URL(') === -1 &&
+    val.indexOf('src(') === -1 &&
+    val.indexOf('image-set(') === -1 &&
+    val.indexOf('image(') === -1
+  ) {
+    return val;
+  }
+
+  let out = '';
+  let i = 0;
+  const len = val.length;
+  const fnStack = [];
+
+  while (i < len) {
+    const ch = val[i];
+
+    // String token
+    if (ch === '"' || ch === "'") {
+      const end = skipString(val, i);
+      const rawStr = val.slice(i, end);
+      const inner = rawStr.slice(1, -1);
+      const curFn = fnStack.length > 0 ? fnStack[fnStack.length - 1] : '';
+      if (curFn === 'url' || curFn === 'src' || curFn === 'image-set' || curFn === '-webkit-image-set' || curFn === 'image') {
+        const info = classifyAndNormalizeUrl(inner, baseUrl);
+        trackClassifiedUrl(info, tracker);
+        if (info.url && info.url !== inner) {
+          out += ch + info.url.replace(/\\/g, '\\\\').replace(new RegExp(ch, 'g'), '\\' + ch) + ch;
+        } else {
+          out += rawStr;
+        }
+      } else {
+        out += rawStr;
+      }
+      i = end;
+      continue;
+    }
+
+    // Function name
+    if (/[a-zA-Z_-]/.test(ch)) {
+      let j = i;
+      while (j < len && /[a-zA-Z0-9_-]/.test(val[j])) j++;
+      const ident = val.slice(i, j);
+      if (j < len && val[j] === '(') {
+        const low = ident.toLowerCase();
+        if (low === 'url') {
+          // Check for unquoted url(...)
+          let k = j + 1;
+          while (k < len && /\s/.test(val[k])) k++;
+          if (k < len && val[k] !== '"' && val[k] !== "'") {
+            let close = k;
+            while (close < len && val[close] !== ')') close++;
+            const rawInner = val.slice(k, close).trim();
+            const info = classifyAndNormalizeUrl(rawInner, baseUrl);
+            trackClassifiedUrl(info, tracker);
+            const emitted = info.url && info.url !== rawInner ? info.url : rawInner;
+            out += ident + '(' + (/[\s"'()\\]/.test(emitted) ? '"' + emitted.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"' : emitted) + ')';
+            i = close < len ? close + 1 : len;
+            continue;
+          }
+        }
+        fnStack.push(low);
+        out += ident + '(';
+        i = j + 1;
+        continue;
+      }
+      out += ident;
+      i = j;
+      continue;
+    }
+
+    if (ch === '(') {
+      fnStack.push('');
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      if (fnStack.length > 0) fnStack.pop();
+      out += ch;
+      i++;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+
+  return out;
 }
 
 // ===== selectors.js =====
@@ -1078,15 +1580,17 @@ function evalPureWidthMediaAtPx(cond, w) {
 }
 
 function createMediaProbeIframe() {
-  const iframe = document.createElement('iframe');
-  iframe.setAttribute('aria-hidden', 'true');
-  iframe.style.cssText = 'position:fixed;left:-99999px;top:-99999px;width:1440px;height:600px;visibility:hidden;pointer-events:none;border:0;';
-  document.documentElement.appendChild(iframe);
+  const iframe = SAFE_DOM.createElement(document, 'iframe');
+  SAFE_DOM.setAttr(iframe, 'aria-hidden', 'true');
+  SAFE_DOM.style(iframe).cssText = 'position:fixed;left:-99999px;top:-99999px;width:1440px;height:600px;visibility:hidden;pointer-events:none;border:0;';
+  const docEl = SAFE_DOM.docEl(document);
+  SAFE_DOM.appendChild(docEl, iframe);
   try {
     const doc = iframe.contentDocument;
     const win = iframe.contentWindow;
     if (!doc || !win) {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      const p = SAFE_DOM.parentNode(iframe);
+      if (p) SAFE_DOM.removeChild(p, iframe);
       return null;
     }
     doc.open();
@@ -1094,7 +1598,8 @@ function createMediaProbeIframe() {
     doc.close();
     return iframe;
   } catch (e) {
-    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    const p = SAFE_DOM.parentNode(iframe);
+    if (p) SAFE_DOM.removeChild(p, iframe);
     return null;
   }
 }
@@ -1204,7 +1709,8 @@ async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict
         if (typeof setViewportWidth === 'function' && Math.abs((window.innerWidth || 0) - w) > 0.5) {
           await setViewportWidth(w);
         }
-        void document.documentElement.offsetWidth;
+        const dEl = SAFE_DOM.docEl(document);
+        if (dEl) void dEl.offsetWidth;
         canUseMatchMedia = Math.abs((window.innerWidth || 0) - w) <= 1;
       }
       for (let i = 0; i < pureStacks.length; i++) {
@@ -1230,8 +1736,9 @@ async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict
       }
     }
   } finally {
-    if (probeIframe && probeIframe.parentNode) {
-      probeIframe.parentNode.removeChild(probeIframe);
+    if (probeIframe) {
+      const p = SAFE_DOM.parentNode(probeIframe);
+      if (p) SAFE_DOM.removeChild(p, probeIframe);
     }
   }
 
@@ -1604,9 +2111,25 @@ function extractImportsFromCssText(cssText) {
   return { imports, stripped };
 }
 
-async function collectAllRules(options, reportData) {
-  const scratchEl = document.createElement('div');
-  const scratchStyle = scratchEl.style;
+function recordFailedResource(reportData, kind, url, reason) {
+  if (!reportData) return;
+  if (!Array.isArray(reportData.failedResources)) reportData.failedResources = [];
+  const u = String(url || '').trim();
+  if (!u) return;
+  for (let i = 0; i < reportData.failedResources.length; i++) {
+    if (reportData.failedResources[i].kind === kind && reportData.failedResources[i].url === u) {
+      return;
+    }
+  }
+  reportData.failedResources.push({ kind, url: u, reason: String(reason || 'Failed to load') });
+}
+
+async function collectAllRules(options, reportData, urlTracker) {
+  const scratchEl = SAFE_DOM.createElement(document, 'div');
+  const scratchStyle = SAFE_DOM.style(scratchEl);
+  const explicitBaseUrl = (options && typeof options.baseUrl === 'string' && /^https?:\/\//i.test(options.baseUrl.trim()))
+    ? options.baseUrl.trim()
+    : null;
 
   const styleRules = [];
   const keyframes = new Map(); // name -> { name, cssText, order }
@@ -1618,44 +2141,89 @@ async function collectAllRules(options, reportData) {
   const layerRegistry = createLayerRegistry();
   let orderCounter = 0;
 
-  function addFontImport(url) {
-    if (!url || fontImportSet.has(url)) return;
-    fontImportSet.add(url);
-    fontImports.push(url);
-    reportData.externalAssets.fonts.push(url);
+  function resolveSheetUrl(rawHref, parentBase) {
+    const raw = String(rawHref || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('//') && !raw.startsWith('///')) {
+      return 'https:' + raw;
+    }
+    if (/^https?:\/\//i.test(raw) || raw.startsWith('file://')) return raw;
+    const effectiveBase = (parentBase && /^https?:\/\//i.test(parentBase))
+      ? parentBase
+      : explicitBaseUrl;
+    if (effectiveBase) {
+      try { return new URL(raw, effectiveBase).href; } catch (e) {}
+    }
+    const docBase = SAFE_DOM.baseURI(document);
+    if (docBase && /^https?:|^file:/i.test(docBase)) {
+      try { return new URL(raw, docBase).href; } catch (e) {}
+    }
+    return raw;
   }
 
-  async function parseExternalCss(href, parentMediaStack, layerPrefix, isFontSheet) {
-    if (!href || seenSheetHrefs.has(href)) return;
-    seenSheetHrefs.add(href);
+  function addFontImport(url) {
+    const norm = normalizeProtocolRelativeUrl(url);
+    if (!norm || !isAllowedFontImportUrl(norm) || fontImportSet.has(norm)) return;
+    fontImportSet.add(norm);
+    fontImports.push(norm);
+    reportData.externalAssets.fonts.push(norm);
+    const info = classifyAndNormalizeUrl(norm, explicitBaseUrl);
+    trackClassifiedUrl(info, urlTracker);
+  }
+
+  function normalizeDeclsUrls(decls, effectiveBase) {
+    for (let i = 0; i < decls.length; i++) {
+      const d = decls[i];
+      if (!d || !d.value) continue;
+      d.value = normalizeAndTrackCssValueUrls(d.value, effectiveBase, urlTracker);
+    }
+  }
+
+  async function parseExternalCss(href, parentMediaStack, layerPrefix, isFontSheet, isDisallowedImport) {
+    const normHref = normalizeProtocolRelativeUrl(href);
+    if (!normHref || seenSheetHrefs.has(normHref)) return;
+    seenSheetHrefs.add(normHref);
     if (typeof options.fetchStylesheet !== 'function') {
       if (!isFontSheet) {
-        reportData.unreadableStylesheets.push(href);
-        reportData.warnings.push('Cross-origin stylesheet unreadable (no fetchStylesheet callback): ' + href);
+        reportData.unreadableStylesheets.push(normHref);
+        const reason = isDisallowedImport
+          ? 'Dropped non-allowlisted @import stylesheet (could not inline; no fetch callback)'
+          : 'Cross-origin stylesheet unreadable (no fetchStylesheet callback)';
+        recordFailedResource(reportData, 'stylesheet', normHref, reason);
+        reportData.warnings.push(reason + ': ' + normHref);
       }
       return;
     }
     let text = null;
     try {
-      text = await options.fetchStylesheet(href);
+      text = await options.fetchStylesheet(normHref);
     } catch (err) {
       if (!isFontSheet) {
-        reportData.unreadableStylesheets.push(href);
-        reportData.warnings.push('Failed to fetch stylesheet ' + href + ': ' + (err && err.message ? err.message : String(err)));
+        const msg = err && err.message ? err.message : String(err);
+        reportData.unreadableStylesheets.push(normHref);
+        const reason = isDisallowedImport
+          ? ('Dropped non-allowlisted @import stylesheet (fetch failed: ' + msg + ')')
+          : ('Failed to fetch stylesheet: ' + msg);
+        recordFailedResource(reportData, 'stylesheet', normHref, reason);
+        reportData.warnings.push(reason + ': ' + normHref);
       }
       return;
     }
     if (!text) {
       if (!isFontSheet) {
-        reportData.unreadableStylesheets.push(href);
+        reportData.unreadableStylesheets.push(normHref);
+        const reason = isDisallowedImport
+          ? 'Dropped non-allowlisted @import stylesheet (fetch returned empty/failed)'
+          : 'Stylesheet failed to load or returned empty response';
+        recordFailedResource(reportData, 'stylesheet', normHref, reason);
+        reportData.warnings.push(reason + ': ' + normHref);
       }
       return;
     }
     const { imports, stripped } = extractImportsFromCssText(text);
     for (let i = 0; i < imports.length; i++) {
-      let impUrl = imports[i].url;
-      try { impUrl = new URL(impUrl, href).href; } catch (e) {}
-      const impIsFont = isGoogleFontUrl(impUrl);
+      const impUrl = resolveSheetUrl(imports[i].url, normHref);
+      const impIsFont = isAllowedFontImportUrl(impUrl);
       if (impIsFont) addFontImport(impUrl);
       const nextMedia = imports[i].media && imports[i].media !== 'all'
         ? parentMediaStack.concat([{ type: 'media', cond: normalizeMediaCondition(imports[i].media) }])
@@ -1663,14 +2231,16 @@ async function collectAllRules(options, reportData) {
       const nextLayer = imports[i].layerName !== null && imports[i].layerName !== undefined
         ? layerRegistry.enterBlock(layerPrefix, imports[i].layerName)
         : layerPrefix;
-      await parseExternalCss(impUrl, nextMedia, nextLayer, impIsFont);
+      await parseExternalCss(impUrl, nextMedia, nextLayer, impIsFont, !impIsFont);
     }
     try {
       const sheet = new CSSStyleSheet();
       sheet.replaceSync(stripped);
-      await walkRuleList(sheet.cssRules, parentMediaStack, layerPrefix, null, isFontSheet, href, () => stripped);
+      await walkRuleList(sheet.cssRules, parentMediaStack, layerPrefix, null, isFontSheet, normHref, () => stripped);
     } catch (err) {
-      reportData.warnings.push('Failed to parse fetched CSS from ' + href + ': ' + (err && err.message ? err.message : String(err)));
+      const msg = err && err.message ? err.message : String(err);
+      recordFailedResource(reportData, 'stylesheet', normHref, 'Failed to parse fetched CSS: ' + msg);
+      reportData.warnings.push('Failed to parse fetched CSS from ' + normHref + ': ' + msg);
     }
   }
 
@@ -1694,10 +2264,14 @@ async function collectAllRules(options, reportData) {
 
       if (rule.type === CSSRule.IMPORT_RULE) {
         const href = rule.href;
-        let absHref = href;
-        try { absHref = new URL(href, baseHref || document.baseURI).href; } catch (e) {}
-        const impIsFont = isGoogleFontUrl(absHref);
-        if (impIsFont) addFontImport(absHref);
+        const absHref = resolveSheetUrl(href, baseHref);
+        const impIsFont = isAllowedFontImportUrl(absHref);
+        if (impIsFont) {
+          addFontImport(absHref);
+        } else {
+          const info = classifyAndNormalizeUrl(href, (baseHref && /^https?:\/\//i.test(baseHref)) ? baseHref : explicitBaseUrl);
+          trackClassifiedUrl(info, urlTracker);
+        }
         const mediaText = rule.media ? normalizeMediaCondition(rule.media.mediaText) : '';
         const nextMedia = mediaText && mediaText !== 'all'
           ? mediaStack.concat([{ type: 'media', cond: mediaText }])
@@ -1713,8 +2287,10 @@ async function collectAllRules(options, reportData) {
         }
         if (childRules) {
           await walkRuleList(childRules, nextMedia, impLayer, parentSelector, skipFontFace || impIsFont, absHref, null);
+        } else if (!impIsFont) {
+          await parseExternalCss(absHref, nextMedia, impLayer, false, true);
         } else {
-          await parseExternalCss(absHref, nextMedia, impLayer, impIsFont);
+          await parseExternalCss(absHref, nextMedia, impLayer, true, false);
         }
         continue;
       }
@@ -1768,9 +2344,11 @@ async function collectAllRules(options, reportData) {
       if (rule.type === CSSRule.FONT_FACE_RULE) {
         if (!skipFontFace) {
           const fam = rule.style ? rule.style.getPropertyValue('font-family') : '';
+          const effBase = (baseHref && /^https?:\/\//i.test(baseHref)) ? baseHref : explicitBaseUrl;
+          const normCssText = normalizeAndTrackCssValueUrls(rule.cssText, effBase, urlTracker);
           fontFaces.push({
             fontFamily: fam.replace(/^['"]|['"]$/g, '').trim().toLowerCase(),
-            cssText: rule.cssText,
+            cssText: normCssText,
             order: ++orderCounter
           });
         }
@@ -1784,6 +2362,7 @@ async function collectAllRules(options, reportData) {
 
       if (ctorName === 'CSSNestedDeclarations' && parentSelector && rule.style) {
         const decls = extractDeclarations(rule.style, scratchStyle, null, rawCssGetter, parentSelector);
+        normalizeDeclsUrls(decls, (baseHref && /^https?:\/\//i.test(baseHref)) ? baseHref : explicitBaseUrl);
         if (decls.length > 0) {
           const rawSelectors = splitSelectorList(parentSelector);
           const ruleOrder = ++orderCounter;
@@ -1814,6 +2393,7 @@ async function collectAllRules(options, reportData) {
       if (rule.type === CSSRule.STYLE_RULE) {
         const selText = parentSelector ? resolveNestedSelector(parentSelector, rule.selectorText) : rule.selectorText;
         const decls = extractDeclarations(rule.style, scratchStyle, null, rawCssGetter, rule.selectorText);
+        normalizeDeclsUrls(decls, (baseHref && /^https?:\/\//i.test(baseHref)) ? baseHref : explicitBaseUrl);
         if (decls.length > 0 && selText) {
           const rawSelectors = splitSelectorList(selText);
           const ruleOrder = ++orderCounter;
@@ -1852,33 +2432,49 @@ async function collectAllRules(options, reportData) {
     }
   }
 
-  // First scan <link rel="stylesheet"> to ensure Google Fonts links are captured even if offline
-  const linkEls = document.querySelectorAll('link[rel]');
+  // First scan <link rel="stylesheet"> to capture allowlisted font imports and detect failed stylesheet links (M7)
+  const linkEls = SAFE_DOM.docQSA(document, 'link[rel]');
+  const failedNonFontLinks = [];
   for (let i = 0; i < linkEls.length; i++) {
-    const rel = (linkEls[i].getAttribute('rel') || '').toLowerCase().split(/\s+/);
-    if (rel.includes('stylesheet')) {
-      const href = linkEls[i].href || linkEls[i].getAttribute('href');
-      if (href && isGoogleFontUrl(href)) {
-        addFontImport(href);
+    const linkEl = linkEls[i];
+    if (SAFE_DOM.hasAttr(linkEl, 'data-ohc-host') || SAFE_DOM.hasAttr(linkEl, 'data-ohc-harness')) continue;
+    const rel = (SAFE_DOM.getAttr(linkEl, 'rel') || '').toLowerCase().split(/\s+/);
+    if (!rel.includes('stylesheet')) continue;
+    const rawHref = (SAFE_DOM.getAttr(linkEl, 'href') || '').trim();
+    if (!rawHref) continue;
+    const classified = classifyAndNormalizeUrl(rawHref, explicitBaseUrl);
+    trackClassifiedUrl(classified, urlTracker);
+    const resolvedHref = classified.url || resolveSheetUrl(rawHref, null);
+    const isFontSheet = isAllowedFontImportUrl(resolvedHref);
+    if (isFontSheet) {
+      addFontImport(resolvedHref);
+      if (!linkEl.disabled && !linkEl.sheet) {
+        recordFailedResource(reportData, 'font', resolvedHref, 'Font stylesheet failed to load');
+        reportData.warnings.push('Font stylesheet failed to load: ' + resolvedHref);
       }
+    } else if (!linkEl.disabled && !linkEl.sheet) {
+      const linkMedia = normalizeMediaCondition(SAFE_DOM.getAttr(linkEl, 'media') || '');
+      const initMedia = linkMedia && linkMedia !== 'all' ? [{ type: 'media', cond: linkMedia }] : [];
+      failedNonFontLinks.push({ href: resolvedHref, initMedia });
     }
   }
 
-  // Walk document.styleSheets in cascade order
-  const sheets = Array.from(document.styleSheets || []);
+  // Walk document.styleSheets via prototype getter (immune to DOM clobbering, M3)
+  const rawSheets = SAFE_DOM.styleSheets(document);
+  const sheets = rawSheets ? Array.from(rawSheets) : [];
   reportData.input.stylesheets = sheets.length;
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i];
     if (sheet.disabled) continue;
     // Skip any synthetic host/compiler style elements if present
-    if (sheet.ownerNode && sheet.ownerNode.hasAttribute && (
-      sheet.ownerNode.hasAttribute('data-ohc-host') ||
-      sheet.ownerNode.hasAttribute('data-ohc-harness')
+    if (sheet.ownerNode && (
+      SAFE_DOM.hasAttr(sheet.ownerNode, 'data-ohc-host') ||
+      SAFE_DOM.hasAttr(sheet.ownerNode, 'data-ohc-harness')
     )) {
       continue;
     }
-    const href = sheet.href || null;
-    const isFontSheet = href ? isGoogleFontUrl(href) : false;
+    const href = sheet.href ? normalizeProtocolRelativeUrl(sheet.href) : null;
+    const isFontSheet = href ? isAllowedFontImportUrl(href) : false;
     if (isFontSheet) addFontImport(href);
     const ownerMedia = sheet.media ? normalizeMediaCondition(sheet.media.mediaText) : '';
     const initMedia = ownerMedia && ownerMedia !== 'all' ? [{ type: 'media', cond: ownerMedia }] : [];
@@ -1892,12 +2488,21 @@ async function collectAllRules(options, reportData) {
 
     if (cssRules) {
       if (href) seenSheetHrefs.add(href);
-      const rawGetter = (sheet.ownerNode && sheet.ownerNode.tagName && sheet.ownerNode.tagName.toLowerCase() === 'style')
-        ? () => sheet.ownerNode.textContent || ''
+      const ownerTag = sheet.ownerNode ? SAFE_DOM.tagName(sheet.ownerNode).toLowerCase() : '';
+      const rawGetter = ownerTag === 'style'
+        ? () => SAFE_DOM.textContent(sheet.ownerNode) || ''
         : null;
       await walkRuleList(cssRules, initMedia, '', null, isFontSheet, href, rawGetter);
     } else if (href) {
-      await parseExternalCss(href, initMedia, '', isFontSheet);
+      await parseExternalCss(href, initMedia, '', isFontSheet, false);
+    }
+  }
+
+  // Attempt fallback fetch (and record failures) for <link rel="stylesheet"> elements that failed to load in DOM
+  for (let i = 0; i < failedNonFontLinks.length; i++) {
+    const fl = failedNonFontLinks[i];
+    if (!seenSheetHrefs.has(fl.href)) {
+      await parseExternalCss(fl.href, fl.initMedia, '', false, false);
     }
   }
 
@@ -1951,7 +2556,7 @@ const HOST_RESET_SENSITIVE_PROPS = [
   'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
   'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
   'max-width', 'overflow-x', 'overflow-y', 'border-collapse', 'vertical-align',
-  'cursor', 'visibility', 'direction', 'word-spacing', 'tab-size'
+  'cursor', 'visibility', 'direction', 'unicode-bidi', 'writing-mode', 'word-spacing', 'tab-size'
 ];
 
 const INH_PROBE_STYLE = [
@@ -2093,16 +2698,17 @@ function rewriteRootTagsForShadow(cssText, outerRootFontSizePx) {
 }
 
 function createShadowProbe(cssText) {
-  const outerRootFs = document.documentElement
-    ? (parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16)
+  const docEl = SAFE_DOM.docEl(document);
+  const outerRootFs = docEl
+    ? (parseFloat(SAFE_DOM.getComputedStyle(window, docEl).fontSize) || 16)
     : 16;
 
-  const host = document.createElement('div');
-  host.setAttribute('aria-hidden', 'true');
-  host.style.cssText = 'all:initial!important;position:fixed!important;left:-99999px!important;top:-99999px!important;width:1024px!important;height:600px!important;opacity:0!important;z-index:-1!important;';
-  document.documentElement.appendChild(host);
+  const host = SAFE_DOM.createElement(document, 'div');
+  SAFE_DOM.setAttr(host, 'aria-hidden', 'true');
+  SAFE_DOM.style(host).cssText = 'all:initial!important;position:fixed!important;left:-99999px!important;top:-99999px!important;width:1024px!important;height:600px!important;opacity:0!important;z-index:-1!important;';
+  SAFE_DOM.appendChild(docEl, host);
   const shadow = host.attachShadow({ mode: 'open' });
-  const styleEl = document.createElement('style');
+  const styleEl = SAFE_DOM.createElement(document, 'style');
   styleEl.textContent =
     ':host{all:initial;display:block;font-size:16px;line-height:normal;letter-spacing:normal;color:#000;pointer-events:auto;}\n' +
     ':where(ohc-probe-html){display:block;}\n' +
@@ -2110,15 +2716,15 @@ function createShadowProbe(cssText) {
     rewriteRootTagsForShadow(cssText || '', outerRootFs);
   shadow.appendChild(styleEl);
 
-  const htmlEl = document.createElement('ohc-probe-html');
+  const htmlEl = SAFE_DOM.createElement(document, 'ohc-probe-html');
   htmlEl.className = 'ohc-probe-root';
-  const bodyEl = document.createElement('ohc-probe-body');
-  const mainEl = document.createElement('main');
+  const bodyEl = SAFE_DOM.createElement(document, 'ohc-probe-body');
+  const mainEl = SAFE_DOM.createElement(document, 'main');
   mainEl.id = 'oxy-main';
-  const fs32El = document.createElement('div');
+  const fs32El = SAFE_DOM.createElement(document, 'div');
   fs32El.id = 'oxy-fs32';
   fs32El.style.fontSize = '32px';
-  const inhEl = document.createElement('div');
+  const inhEl = SAFE_DOM.createElement(document, 'div');
   inhEl.id = 'oxy-inh';
   inhEl.style.cssText = INH_PROBE_STYLE;
   bodyEl.appendChild(mainEl);
@@ -2140,15 +2746,17 @@ function createShadowProbe(cssText) {
 }
 
 function createProbeIframe(cssText) {
-  const iframe = document.createElement('iframe');
-  iframe.setAttribute('aria-hidden', 'true');
-  iframe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1024px;height:600px;visibility:hidden;pointer-events:none;border:0;';
-  document.documentElement.appendChild(iframe);
+  const iframe = SAFE_DOM.createElement(document, 'iframe');
+  SAFE_DOM.setAttr(iframe, 'aria-hidden', 'true');
+  SAFE_DOM.style(iframe).cssText = 'position:fixed;left:-9999px;top:-9999px;width:1024px;height:600px;visibility:hidden;pointer-events:none;border:0;';
+  const docEl = SAFE_DOM.docEl(document);
+  SAFE_DOM.appendChild(docEl, iframe);
   try {
     const doc = iframe.contentDocument;
     const win = iframe.contentWindow;
     if (!doc || !win) {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      const p = SAFE_DOM.parentNode(iframe);
+      if (p) SAFE_DOM.removeChild(p, iframe);
       return createShadowProbe(cssText);
     }
     doc.open();
@@ -2162,25 +2770,28 @@ function createProbeIframe(cssText) {
       '</body></html>'
     );
     doc.close();
-    const root = doc.getElementById('oxy-main');
-    const fs32Root = doc.getElementById('oxy-fs32');
-    const inhRoot = doc.getElementById('oxy-inh');
-    if (!doc.body || !root || !fs32Root || !inhRoot) {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    const root = SAFE_DOM.docGetById(doc, 'oxy-main');
+    const fs32Root = SAFE_DOM.docGetById(doc, 'oxy-fs32');
+    const inhRoot = SAFE_DOM.docGetById(doc, 'oxy-inh');
+    const body = SAFE_DOM.body(doc);
+    if (!body || !root || !fs32Root || !inhRoot) {
+      const p = SAFE_DOM.parentNode(iframe);
+      if (p) SAFE_DOM.removeChild(p, iframe);
       return createShadowProbe(cssText);
     }
     return {
       node: iframe,
       doc,
-      docEl: doc.documentElement,
-      body: doc.body,
+      docEl: SAFE_DOM.docEl(doc),
+      body,
       win,
       root,
       fs32Root,
       inhRoot
     };
   } catch (e) {
-    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    const p = SAFE_DOM.parentNode(iframe);
+    if (p) SAFE_DOM.removeChild(p, iframe);
     return createShadowProbe(cssText);
   }
 }
@@ -2202,16 +2813,60 @@ function createHostDefaultInspector(hostResetCss) {
   const hostInhParentCs = hostFrame.win.getComputedStyle(hostFrame.inhRoot);
   const uaInhParentCs = uaFrame.win.getComputedStyle(uaFrame.inhRoot);
 
+  // M2: Map browser/OS-resolved UA font names back to deterministic generic keywords
+  const FORM_CONTROL_UA_TAGS = new Set(['button', 'input', 'select', 'textarea']);
+  const FORM_CONTROL_REVERT_PROPS = new Set([
+    'font-family', 'font-size', 'line-height',
+    'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+    'margin-top', 'margin-right', 'margin-bottom', 'margin-left'
+  ]);
+  const GENERIC_FONT_KWS = ['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui'];
+  const uaGenericFontByComputed = new Map();
+  for (let i = 0; i < GENERIC_FONT_KWS.length; i++) {
+    const kw = GENERIC_FONT_KWS[i];
+    const sp = SAFE_DOM.createElement(uaFrame.doc, 'span');
+    sp.style.fontFamily = kw;
+    uaFrame.root.appendChild(sp);
+    const comp = uaFrame.win.getComputedStyle(sp).getPropertyValue('font-family');
+    sp.remove();
+    if (comp) {
+      const normKey = comp.replace(/["']/g, '').trim().toLowerCase();
+      if (!uaGenericFontByComputed.has(normKey)) {
+        uaGenericFontByComputed.set(normKey, kw);
+      }
+    }
+  }
+  const uaBodyFontNorm = (uaBodyCs.getPropertyValue('font-family') || '').replace(/["']/g, '').trim().toLowerCase();
+  if (uaBodyFontNorm && !uaGenericFontByComputed.has(uaBodyFontNorm)) {
+    uaGenericFontByComputed.set(uaBodyFontNorm, 'serif');
+  }
+
+  function normalizeUaFontFamily(rawFont, tag) {
+    if (!rawFont) return rawFont;
+    const norm = rawFont.replace(/["']/g, '').trim().toLowerCase();
+    if (GENERIC_FONT_KWS.indexOf(norm) !== -1) return norm;
+    if (uaGenericFontByComputed.has(norm)) {
+      return uaGenericFontByComputed.get(norm);
+    }
+    if (tag === 'code' || tag === 'kbd' || tag === 'samp' || tag === 'pre' || tag === 'tt' || tag === 'textarea') {
+      return 'monospace';
+    }
+    if (tag === 'button' || tag === 'input' || tag === 'select') {
+      return 'sans-serif';
+    }
+    return 'serif';
+  }
+
   function makeProbeEl(doc, tag, variant) {
     let el;
     if (tag === 'svg') {
-      el = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      el = SAFE_DOM.createElementNS(doc, 'http://www.w3.org/2000/svg', 'svg');
     } else {
-      el = doc.createElement(tag);
+      el = SAFE_DOM.createElement(doc, tag);
     }
-    if (tag === 'a' && variant !== 'nohref') el.setAttribute('href', '#');
-    if (tag === 'input' && variant) el.setAttribute('type', variant);
-    if (tag === 'img') el.setAttribute('alt', '');
+    if (tag === 'a' && variant !== 'nohref') SAFE_DOM.setAttr(el, 'href', '#');
+    if (tag === 'input' && variant) SAFE_DOM.setAttr(el, 'type', variant);
+    if (tag === 'img') SAFE_DOM.setAttr(el, 'alt', '');
     return el;
   }
 
@@ -2221,13 +2876,26 @@ function createHostDefaultInspector(hostResetCss) {
 
   function wrapInContainer(doc, parent, tag, el) {
     if (tag === 'li') {
-      const u = doc.createElement('ul');
+      const u = SAFE_DOM.createElement(doc, 'ul');
       u.appendChild(el);
       parent.appendChild(u);
       return { wrapper: u, parentEl: u };
     }
+    if (tag === 'summary') {
+      const d = SAFE_DOM.createElement(doc, 'details');
+      d.appendChild(el);
+      parent.appendChild(d);
+      return { wrapper: d, parentEl: d };
+    }
+    if (tag === 'option' || tag === 'optgroup') {
+      const s = SAFE_DOM.createElement(doc, 'select');
+      s.style.cssText = 'font: inherit; line-height: inherit; color: inherit; letter-spacing: inherit; text-align: inherit;';
+      s.appendChild(el);
+      parent.appendChild(s);
+      return { wrapper: s, parentEl: s };
+    }
     if (tag === 'tr' || tag === 'td' || tag === 'th' || tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
-      const t = doc.createElement('table');
+      const t = SAFE_DOM.createElement(doc, 'table');
       t.appendChild(el);
       parent.appendChild(t);
       return { wrapper: t, parentEl: t };
@@ -2352,8 +3020,8 @@ function createHostDefaultInspector(hostResetCss) {
           const hR2 = hostFs2 / 32;
           const sameRatios = Math.abs(uR1 - hR1) < 0.01 && Math.abs(uR2 - hR2) < 0.01;
           if (!sameRatios) {
-            let seedVal = uv;
-            if (Math.abs(uR1 - uR2) < 0.02 && uR1 > 0) {
+            let seedVal = FORM_CONTROL_UA_TAGS.has(tag) ? 'revert' : uv;
+            if (!FORM_CONTROL_UA_TAGS.has(tag) && Math.abs(uR1 - uR2) < 0.02 && uR1 > 0) {
               seedVal = formatNum(uR1) + 'em';
             }
             diffs.set(prop, { uaVal: seedVal, uaComputed: uv, hostComputed: hv });
@@ -2368,13 +3036,19 @@ function createHostDefaultInspector(hostResetCss) {
           const uNorm = uv === 'normal';
           if (hNorm && uNorm && !hInh && !uInh) continue;
           if (!hNorm && !uNorm && Math.abs((hLh / hostFs1) - (uLh / uaFs1)) < 0.01 && !hInh) continue;
-          const seedVal = uNorm ? 'normal' : (Number.isFinite(uLh) ? formatNum(uLh / uaFs1) : uv);
+          const seedVal = FORM_CONTROL_UA_TAGS.has(tag)
+            ? 'revert'
+            : (uNorm ? 'normal' : (Number.isFinite(uLh) ? formatNum(uLh / uaFs1) : uv));
           diffs.set(prop, { uaVal: seedVal, uaComputed: uv, hostComputed: hv });
           continue;
         }
         // Other inherited props where !uInh (e.g., button font-family/text-align, code font-family, b font-weight)
         if (!hInh && hv === uv) continue;
-        diffs.set(prop, { uaVal: uv, uaComputed: uv, hostComputed: hv });
+        let otherSeedVal = uv;
+        if (prop === 'font-family') {
+          otherSeedVal = FORM_CONTROL_UA_TAGS.has(tag) ? 'revert' : normalizeUaFontFamily(uv, tag);
+        }
+        diffs.set(prop, { uaVal: otherSeedVal, uaComputed: uv, hostComputed: hv });
         continue;
       }
 
@@ -2392,7 +3066,9 @@ function createHostDefaultInspector(hostResetCss) {
       }
       if (hv === uv) continue;
       let seedVal = uv;
-      if (EM_SCALABLE_LENGTH_PROPS.has(prop)) {
+      if (FORM_CONTROL_UA_TAGS.has(tag) && FORM_CONTROL_REVERT_PROPS.has(prop)) {
+        seedVal = 'revert';
+      } else if (EM_SCALABLE_LENGTH_PROPS.has(prop)) {
         const v1 = parseFloat(uv);
         const v2 = parseFloat(uFs32Cs.getPropertyValue(prop));
         if (Number.isFinite(v1) && Number.isFinite(v2) && v1 !== 0 && uaFs1 > 0 && uaFs2 > uaFs1 * 1.1) {
@@ -2498,13 +3174,18 @@ function createHostDefaultInspector(hostResetCss) {
 
   function getRootUaDiffs() {
     const diffs = new Map();
-    const rootProps = ['font-family', 'line-height', 'font-size', 'color', 'tab-size'];
+    const rootProps = ['font-family', 'line-height', 'font-size', 'color', 'tab-size', 'direction', 'writing-mode'];
     for (let i = 0; i < rootProps.length; i++) {
       const prop = rootProps[i];
       const hv = hostBodyCs.getPropertyValue(prop);
       const uv = uaBodyCs.getPropertyValue(prop);
       if (hv !== uv) {
-        const seedVal = prop === 'line-height' && uv === 'normal' ? 'normal' : uv;
+        let seedVal = uv;
+        if (prop === 'line-height' && uv === 'normal') {
+          seedVal = 'normal';
+        } else if (prop === 'font-family') {
+          seedVal = normalizeUaFontFamily(uv, 'body');
+        }
         diffs.set(prop, { uaVal: seedVal, uaComputed: uv, hostComputed: hv });
       }
     }
@@ -2515,7 +3196,7 @@ function createHostDefaultInspector(hostResetCss) {
     if (!rawVal || rawVal.indexOf('var(') !== -1 || rawVal.indexOf('calc(') !== -1 || rawVal.indexOf('env(') !== -1) {
       return null;
     }
-    if (rawVal === 'initial' || rawVal === 'unset' || rawVal === 'inherit') {
+    if (rawVal === 'initial' || rawVal === 'unset' || rawVal === 'inherit' || rawVal === 'revert') {
       return rawVal;
     }
     ensureTag(tag, variant);
@@ -2577,8 +3258,14 @@ function createHostDefaultInspector(hostResetCss) {
   }
 
   function destroy() {
-    if (hostFrame.node && hostFrame.node.parentNode) hostFrame.node.parentNode.removeChild(hostFrame.node);
-    if (uaFrame.node && uaFrame.node.parentNode) uaFrame.node.parentNode.removeChild(uaFrame.node);
+    if (hostFrame.node) {
+      const p = SAFE_DOM.parentNode(hostFrame.node);
+      if (p) SAFE_DOM.removeChild(p, hostFrame.node);
+    }
+    if (uaFrame.node) {
+      const p = SAFE_DOM.parentNode(uaFrame.node);
+      if (p) SAFE_DOM.removeChild(p, uaFrame.node);
+    }
   }
 
   return {
@@ -2617,12 +3304,12 @@ const FORM_ONLY_PC_RE = /^:(?:disabled|enabled|checked|indeterminate|placeholder
 
 function isTargetRelevantForElement(sel, el) {
   if (!sel || sel.kind === 'self') return true;
-  const tag = el && el.tagName ? el.tagName.toLowerCase() : '';
+  const tag = SAFE_DOM.tagName(el).toLowerCase();
   if (sel.pseudoElement) {
     if (INPUT_ONLY_PE_RE.test(sel.pseudoElement) && !FORM_CONTROL_TAGS.has(tag)) {
       return false;
     }
-    if (sel.pseudoElement.toLowerCase() === '::backdrop' && tag !== 'dialog' && !(el && el.hasAttribute && el.hasAttribute('popover'))) {
+    if (sel.pseudoElement.toLowerCase() === '::backdrop' && tag !== 'dialog' && !SAFE_DOM.hasAttr(el, 'popover')) {
       return false;
     }
   }
@@ -2636,17 +3323,17 @@ function enumerateBodyElements() {
   const elements = [];
   const elSet = new Set();
   const svgOwnerMap = new Map(); // descendant -> owning <svg>
-  const body = document.body;
+  const body = SAFE_DOM.body(document);
   if (!body) return { elements, elSet, svgOwnerMap };
 
   function walk(node, owningSvg) {
-    const children = node.children;
+    const children = SAFE_DOM.children(node);
     if (!children) return;
     for (let i = 0; i < children.length; i++) {
       const el = children[i];
-      const tag = (el.tagName || '').toLowerCase();
+      const tag = SAFE_DOM.tagName(el).toLowerCase();
       if (SKIP_TAGS.has(tag)) continue;
-      if (el.hasAttribute && (el.hasAttribute('data-ohc-host') || el.hasAttribute('data-ohc-harness'))) continue;
+      if (SAFE_DOM.hasAttr(el, 'data-ohc-host') || SAFE_DOM.hasAttr(el, 'data-ohc-harness')) continue;
       elements.push(el);
       elSet.add(el);
       if (owningSvg) {
@@ -2765,10 +3452,12 @@ function finalizeWinnerMap(winMap) {
 function findCtxAncestors(subjectEl, analyzed, rootSentinel) {
   const ancSel = analyzed.staticAncestorSelector;
   const comb = analyzed.directCombinator;
+  const docEl = SAFE_DOM.docEl(document);
+  const bodyEl = SAFE_DOM.body(document);
   const out = [];
   const seen = new Set();
   function add(el) {
-    const mapped = (el === document.documentElement || el === document.body) ? rootSentinel : el;
+    const mapped = (el === docEl || el === bodyEl) ? rootSentinel : el;
     if (!seen.has(mapped)) {
       seen.add(mapped);
       out.push(mapped);
@@ -2776,44 +3465,44 @@ function findCtxAncestors(subjectEl, analyzed, rootSentinel) {
   }
   try {
     if (comb === '>') {
-      const p = subjectEl.parentElement;
-      if (p && p.matches(ancSel)) add(p);
+      const p = SAFE_DOM.parentEl(subjectEl);
+      if (p && SAFE_DOM.matches(p, ancSel)) add(p);
       return out;
     }
     if (comb === '+') {
-      const prev = subjectEl.previousElementSibling;
-      if (prev && prev.matches(ancSel)) add(prev);
+      const prev = SAFE_DOM.prevElSib(subjectEl);
+      if (prev && SAFE_DOM.matches(prev, ancSel)) add(prev);
       return out;
     }
     if (comb === '~') {
-      let prev = subjectEl.previousElementSibling;
+      let prev = SAFE_DOM.prevElSib(subjectEl);
       while (prev) {
-        if (prev.matches(ancSel)) add(prev);
-        prev = prev.previousElementSibling;
+        if (SAFE_DOM.matches(prev, ancSel)) add(prev);
+        prev = SAFE_DOM.prevElSib(prev);
       }
       return out;
     }
     if (analyzed.relation === ' ') {
-      let cur = subjectEl.parentElement;
+      let cur = SAFE_DOM.parentEl(subjectEl);
       while (cur) {
-        if (cur.matches(ancSel)) add(cur);
-        cur = cur.parentElement;
+        if (SAFE_DOM.matches(cur, ancSel)) add(cur);
+        cur = SAFE_DOM.parentEl(cur);
       }
       return out;
     }
     if (analyzed.relation === '+desc' || analyzed.relation === '~desc') {
-      let cur = subjectEl.parentElement;
-      while (cur && cur !== document.documentElement) {
-        let sib = cur.previousElementSibling;
+      let cur = SAFE_DOM.parentEl(subjectEl);
+      while (cur && cur !== docEl) {
+        let sib = SAFE_DOM.prevElSib(cur);
         if (analyzed.relation === '+desc') {
-          if (sib && sib.matches(ancSel)) add(sib);
+          if (sib && SAFE_DOM.matches(sib, ancSel)) add(sib);
         } else {
           while (sib) {
-            if (sib.matches(ancSel)) add(sib);
-            sib = sib.previousElementSibling;
+            if (SAFE_DOM.matches(sib, ancSel)) add(sib);
+            sib = SAFE_DOM.prevElSib(sib);
           }
         }
-        cur = cur.parentElement;
+        cur = SAFE_DOM.parentEl(cur);
       }
       return out;
     }
@@ -2849,16 +3538,26 @@ function getOrCreateTarget(map, targetKey) {
   return w;
 }
 
-function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, options, reportData) {
+function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, options, reportData, urlTracker) {
   const rootSentinel = { __isRootSentinel: true };
-  const htmlRec = createElementRecord(document.documentElement, -2, false, null);
-  const bodyRec = createElementRecord(document.body, -1, false, null);
+  const docEl = SAFE_DOM.docEl(document);
+  const bodyEl = SAFE_DOM.body(document);
+  const htmlRec = createElementRecord(docEl, -2, false, null);
+  const bodyRec = createElementRecord(bodyEl, -1, false, null);
   const elRecords = new Map();
   const orderedRecords = [];
 
-  // Detect RTL / vertical writing mode per element cheaply (mostly LTR)
-  const docCs = document.body ? window.getComputedStyle(document.body) : null;
-  const docRtl = docCs ? (docCs.direction === 'rtl' || (docCs.writingMode && !docCs.writingMode.startsWith('horizontal'))) : false;
+  // Detect RTL / vertical writing mode on html, body, or any subtree (H2)
+  const htmlCs = docEl ? SAFE_DOM.getComputedStyle(window, docEl) : null;
+  const bodyCs = bodyEl ? SAFE_DOM.getComputedStyle(window, bodyEl) : null;
+  const htmlDirAttr = (SAFE_DOM.getAttr(docEl, 'dir') || '').trim().toLowerCase();
+  const bodyDirAttr = (SAFE_DOM.getAttr(bodyEl, 'dir') || '').trim().toLowerCase();
+  const docRtl = Boolean(
+    htmlDirAttr === 'rtl' ||
+    bodyDirAttr === 'rtl' ||
+    (htmlCs && (htmlCs.direction === 'rtl' || (htmlCs.writingMode && !htmlCs.writingMode.startsWith('horizontal')))) ||
+    (bodyCs && (bodyCs.direction === 'rtl' || (bodyCs.writingMode && !bodyCs.writingMode.startsWith('horizontal'))))
+  );
 
   for (let i = 0; i < bodyInfo.elements.length; i++) {
     const el = bodyInfo.elements[i];
@@ -2869,19 +3568,41 @@ function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, optio
   }
 
   const allTargetsForUniversal = [htmlRec, bodyRec].concat(orderedRecords);
-  const scratchEl = document.createElement('div');
-  const scratchStyle = scratchEl.style;
+  const scratchEl = SAFE_DOM.createElement(document, 'div');
+  const scratchStyle = SAFE_DOM.style(scratchEl);
 
-  // Track which elements have explicit dir="rtl" or vertical writing-mode
+  // Track which elements have RTL direction or vertical writing-mode (H2)
   const rtlEls = new Set();
   if (docRtl) {
+    if (docEl) rtlEls.add(docEl);
+    if (bodyEl) rtlEls.add(bodyEl);
     for (let i = 0; i < orderedRecords.length; i++) rtlEls.add(orderedRecords[i].el);
   } else {
-    const rtlNodes = document.querySelectorAll('[dir="rtl"]');
+    let rtlNodes = [];
+    try {
+      rtlNodes = SAFE_DOM.docQSA(document, '[dir="rtl" i], [dir="auto" i]');
+    } catch (e) {
+      rtlNodes = SAFE_DOM.docQSA(document, '[dir="rtl"], [dir="RTL"]');
+    }
     for (let i = 0; i < rtlNodes.length; i++) {
       rtlEls.add(rtlNodes[i]);
-      const desc = rtlNodes[i].querySelectorAll('*');
+      const desc = SAFE_DOM.elQSA(rtlNodes[i], '*');
       for (let j = 0; j < desc.length; j++) rtlEls.add(desc[j]);
+    }
+    // Also detect CSS-only direction: rtl or vertical writing-mode in rules
+    const hasCssDirOrWm = styleRules.some(r => r.declarations.some(d =>
+      (d.prop === 'direction' && d.value.toLowerCase() === 'rtl') ||
+      (d.prop === 'writing-mode' && !d.value.toLowerCase().startsWith('horizontal'))
+    ));
+    if (hasCssDirOrWm) {
+      for (let i = 0; i < orderedRecords.length; i++) {
+        const el = orderedRecords[i].el;
+        if (rtlEls.has(el)) continue;
+        const cs = SAFE_DOM.getComputedStyle(window, el);
+        if (cs && (cs.direction === 'rtl' || (cs.writingMode && !cs.writingMode.startsWith('horizontal')))) {
+          rtlEls.add(el);
+        }
+      }
     }
   }
 
@@ -2912,7 +3633,7 @@ function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, optio
       } else {
         let nodes = null;
         try {
-          nodes = document.querySelectorAll(sel.staticSelector);
+          nodes = SAFE_DOM.docQSA(document, sel.staticSelector);
         } catch (e) {
           continue;
         }
@@ -2920,8 +3641,8 @@ function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, optio
         matchedRecs = [];
         for (let n = 0; n < nodes.length; n++) {
           const el = nodes[n];
-          if (el === document.documentElement) matchedRecs.push(htmlRec);
-          else if (el === document.body) matchedRecs.push(bodyRec);
+          if (el === docEl) matchedRecs.push(htmlRec);
+          else if (el === bodyEl) matchedRecs.push(bodyRec);
           else {
             const rec = elRecords.get(el);
             if (rec) matchedRecs.push(rec);
@@ -2998,16 +3719,26 @@ function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, optio
   }
 
   // Apply inline style="" attributes to body, html, and all body elements
+  const explicitBaseUrl = (options && typeof options.baseUrl === 'string' && /^https?:\/\//i.test(options.baseUrl.trim()))
+    ? options.baseUrl.trim()
+    : null;
   const inlineRecords = [htmlRec, bodyRec].concat(orderedRecords);
   let inlineOrderBase = styleRules.length + 10000;
   for (let i = 0; i < inlineRecords.length; i++) {
     const rec = inlineRecords[i];
     const el = rec.el;
-    if (!el || !el.getAttribute) continue;
-    const rawStyleAttr = el.getAttribute('style');
+    if (!el) continue;
+    const rawStyleAttr = SAFE_DOM.getAttr(el, 'style');
     if (!rawStyleAttr || !rawStyleAttr.trim()) continue;
-    const decls = extractDeclarations(el.style, scratchStyle, rawStyleAttr);
+    const elStyle = SAFE_DOM.style(el);
+    if (!elStyle) continue;
+    const decls = extractDeclarations(elStyle, scratchStyle, rawStyleAttr);
     if (decls.length === 0) continue;
+    for (let d = 0; d < decls.length; d++) {
+      if (decls[d] && decls[d].value) {
+        decls[d].value = normalizeAndTrackCssValueUrls(decls[d].value, explicitBaseUrl, urlTracker);
+      }
+    }
     const isRtl = rtlEls.has(el);
     const ruleOrder = ++inlineOrderBase;
     let baseMediaMap = rec.byMedia.get('');
@@ -3148,8 +3879,8 @@ function applyRevealFixups(styleRules, mediaEvalMap, orderedRecords, bands, rtlE
       let matchesStripped = false;
       let matchesOrig = false;
       try {
-        matchesStripped = rec.el.matches(cand.probeSel);
-        if (matchesStripped) matchesOrig = rec.el.matches(cand.origSel);
+        matchesStripped = SAFE_DOM.matches(rec.el, cand.probeSel);
+        if (matchesStripped) matchesOrig = SAFE_DOM.matches(rec.el, cand.origSel);
       } catch (e) {
         continue;
       }
@@ -3890,6 +4621,7 @@ const OXY_BG_IMAGE_PROPS = new Set([
 ]);
 
 const OXY_WRAPPED_FORM_TAGS = new Set(['input', 'select', 'textarea']);
+const OXY_LTR_HARDCODED_INSET_PROPS = new Set(['inset-inline', 'inset-inline-start', 'inset-inline-end']);
 
 function hasNestedCalc(val) {
   if (!val || val.indexOf('calc(') === -1) return false;
@@ -3920,10 +4652,11 @@ function hasNestedCalc(val) {
 
 function getDirectWrappedFormControls(el) {
   const out = [];
-  if (!el || !el.children) return out;
-  for (let i = 0; i < el.children.length; i++) {
-    const child = el.children[i];
-    const ct = (child.tagName || '').toLowerCase();
+  const children = SAFE_DOM.children(el);
+  if (!children) return out;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    const ct = SAFE_DOM.tagName(child).toLowerCase();
     if (OXY_WRAPPED_FORM_TAGS.has(ct)) out.push(child);
   }
   return out;
@@ -4166,6 +4899,7 @@ function applyOxygenCompatToFin(fin, bands, hostDefaults, stats) {
   const svgBgToRoute = new Set();
   const emptyVarFbToRoute = new Set();
   const nestedCalcToRoute = new Set();
+  const rtlInsetToRoute = new Set();
 
   for (let b = 0; b < bands.length; b++) {
     for (const [, cMap] of fin.compressedBands[b].entries()) {
@@ -4173,6 +4907,10 @@ function applyOxygenCompatToFin(fin, bands, hostDefaults, stats) {
         const val = entry && entry.value ? String(entry.value) : '';
         if (!val) continue;
 
+        if (fin.isRtl && OXY_LTR_HARDCODED_INSET_PROPS.has(prop)) {
+          rtlInsetToRoute.add(prop);
+          continue;
+        }
         if (OXY_FLEX_ALIGN_PROPS.has(prop) && /\bflex-(?:start|end)\b/i.test(val)) {
           flexAlignToRoute.add(prop);
           continue;
@@ -4220,7 +4958,7 @@ function applyOxygenCompatToFin(fin, bands, hostDefaults, stats) {
         if (!tKey.startsWith('ctx:')) continue;
         const meta = fin.ctxMeta.get(tKey);
         if (!meta || (meta.comb !== '~' && meta.comb !== '+')) continue;
-        const ancTag = meta.ancEl && meta.ancEl.tagName ? meta.ancEl.tagName.toLowerCase() : '';
+        const ancTag = meta.ancEl ? SAFE_DOM.tagName(meta.ancEl).toLowerCase() : '';
         if (!OXY_WRAPPED_FORM_TAGS.has(ancTag)) continue;
         meta.wrapFormControlSibling = true;
         if (!fin.compressedLeftover) fin.compressedLeftover = [];
@@ -4257,6 +4995,9 @@ function applyOxygenCompatToFin(fin, bands, hostDefaults, stats) {
   if (nestedCalcToRoute.size > 0) {
     moveWholePropsToLeftover(fin, bands, nestedCalcToRoute, 'nestedCalc', stats);
   }
+  if (rtlInsetToRoute.size > 0) {
+    moveWholePropsToLeftover(fin, bands, rtlInsetToRoute, 'rtlLogicalInset', stats);
+  }
 }
 
 function applyOxygenRoundTripCompat(rootFin, allFins, bands, hostDefaults, reportData) {
@@ -4285,6 +5026,15 @@ const SAFE_BOILERPLATE_INHERITED = new Set([
   'font-variant-emoji', 'font-optical-sizing', 'font-size-adjust',
   'font-kerning', 'font-feature-settings', 'font-variation-settings',
   'font-language-override'
+]);
+
+const ROOT_BOILERPLATE_INITIAL_PROPS = new Set([
+  'font-style', 'font-stretch', 'font-weight', 'font-variant-ligatures',
+  'font-variant-caps', 'font-variant-numeric', 'font-variant-east-asian',
+  'font-variant-alternates', 'font-variant-position', 'font-variant-emoji',
+  'font-optical-sizing', 'font-size-adjust', 'font-kerning',
+  'font-feature-settings', 'font-variation-settings', 'font-language-override',
+  'font-palette', 'font-synthesis-weight', 'font-synthesis-style', 'font-synthesis-small-caps'
 ]);
 
 const BORDER_SIDES = ['top', 'right', 'bottom', 'left'];
@@ -4323,12 +5073,12 @@ function finalizeRecord(rec, bands) {
       if (outT.size > 0) byMedia.set(mKey, outT);
     }
   }
-  const tag = rec.el && rec.el.tagName ? rec.el.tagName.toLowerCase() : 'div';
+  const tag = rec.el ? (SAFE_DOM.tagName(rec.el).toLowerCase() || 'div') : 'div';
   let hostVariant = null;
-  if (tag === 'input' && rec.el && rec.el.getAttribute) {
-    hostVariant = (rec.el.getAttribute('type') || 'text').toLowerCase();
-  } else if (tag === 'a' && rec.el && rec.el.hasAttribute) {
-    hostVariant = rec.el.hasAttribute('href') ? 'href' : 'nohref';
+  if (tag === 'input' && rec.el) {
+    hostVariant = (SAFE_DOM.getAttr(rec.el, 'type') || 'text').toLowerCase();
+  } else if (tag === 'a' && rec.el) {
+    hostVariant = SAFE_DOM.hasAttr(rec.el, 'href') ? 'href' : 'nohref';
   }
   return {
     el: rec.el,
@@ -4336,6 +5086,7 @@ function finalizeRecord(rec, bands) {
     isSvgDescendant: rec.isSvgDescendant,
     owningSvg: rec.owningSvg,
     isRoot: false,
+    isRtl: false,
     tag,
     inputType: hostVariant,
     bandMaps,
@@ -4387,30 +5138,55 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
 
   const bodyMarginDelta = hostDefaults && hostDefaults.getBodyMarginDelta ? hostDefaults.getBodyMarginDelta() : null;
   let preservedBodyMarginAsPadding = false;
+  let preservedBodyMarginAsMargin = false;
+  const addedTopBottomMarginByBand = bands.map(() => ({ top: null, bottom: null }));
 
-  // Check if html or body defines a visible non-white background (if so, always keep top padding so bg fills edge-to-edge)
-  function rootHasVisibleBgInB0() {
-    const h0 = htmlFin.bandMaps[0] ? htmlFin.bandMaps[0].get('self') : null;
-    const b0 = bodyFin.bandMaps[0] ? bodyFin.bandMaps[0].get('self') : null;
-    for (const m of [h0, b0]) {
-      if (!m) continue;
-      if (m.has('background')) return true;
-      const bgi = m.get('background-image');
-      if (bgi && bgi.value !== 'none' && bgi.value !== 'initial') return true;
-      const bgc = m.get('background-color');
-      if (bgc) {
-        const bgv = bgc.value.replace(/\s+/g, '').toLowerCase();
-        if (bgv && bgv !== 'transparent' && bgv !== 'rgba(0,0,0,0)' && bgv !== 'initial' &&
-            bgv !== '#fff' && bgv !== '#ffffff' && bgv !== 'white' && bgv !== 'rgb(255,255,255)') {
-          return true;
-        }
+  // Check if html or body defines a visible non-white background in any band
+  function mapHasVisibleBg(m) {
+    if (!m) return false;
+    if (m.has('background')) return true;
+    const bgi = m.get('background-image');
+    if (bgi && bgi.value !== 'none' && bgi.value !== 'initial') return true;
+    const bgc = m.get('background-color');
+    if (bgc) {
+      const bgv = bgc.value.replace(/\s+/g, '').toLowerCase();
+      if (bgv && bgv !== 'transparent' && bgv !== 'rgba(0,0,0,0)' && bgv !== 'initial' &&
+          bgv !== '#fff' && bgv !== '#ffffff' && bgv !== 'white' && bgv !== 'rgb(255,255,255)') {
+        return true;
       }
     }
     return false;
   }
-  const skipCollapsedTopMargin = Boolean(options && options.sourceBodyTopCollapsed && !rootHasVisibleBgInB0());
 
-  function applyBodyMarginsToRootPadding(bProps, out, includeUaDelta) {
+  function mapHasNonZeroPadOrBorder(m) {
+    if (!m) return false;
+    if (m.has('padding') || m.has('border')) return true;
+    for (let s = 0; s < BORDER_SIDES.length; s++) {
+      const side = BORDER_SIDES[s];
+      const pe = m.get('padding-' + side);
+      if (pe && !isZeroCssLength(pe.value)) return true;
+      const bw = m.get('border-' + side + '-width');
+      if (bw && !isZeroCssLength(bw.value)) return true;
+      if (m.has('border-' + side)) return true;
+    }
+    return false;
+  }
+
+  function rootNeedsPaddingForBodyMargin() {
+    for (let b = 0; b < bands.length; b++) {
+      const hSelf = htmlFin.bandMaps[b] ? htmlFin.bandMaps[b].get('self') : null;
+      const bSelf = bodyFin.bandMaps[b] ? bodyFin.bandMaps[b].get('self') : null;
+      if (mapHasVisibleBg(hSelf) || mapHasVisibleBg(bSelf) || mapHasNonZeroPadOrBorder(bSelf)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const usePaddingForBodyMargin = rootNeedsPaddingForBodyMargin();
+  const skipCollapsedTopMargin = Boolean(usePaddingForBodyMargin && options && options.sourceBodyTopCollapsed && !mapHasVisibleBg(htmlFin.bandMaps[0] && htmlFin.bandMaps[0].get('self')) && !mapHasVisibleBg(bodyFin.bandMaps[0] && bodyFin.bandMaps[0].get('self')));
+
+  function applyBodyMarginsToRoot(bProps, out, includeUaDelta, bandIdx) {
     const hasMarginSh = bProps && isCoveredByVarShorthand(bProps, 'margin-top');
     for (let s = 0; s < BORDER_SIDES.length; s++) {
       const side = BORDER_SIDES[s];
@@ -4440,23 +5216,40 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
         }
       }
 
+      if (!marginToAdd) continue;
+
+      if (!usePaddingForBodyMargin) {
+        // M5: Keep as real margin on root wrapper when root has no visible bg/border/padding so
+        // child margin collapse works naturally across all breakpoints (incl. media queries) AND
+        // min-height: 100vh is never shrunk by border-box!
+        out.set(mProp, {
+          value: marginToAdd,
+          important,
+          prio,
+          fromHtml: false
+        });
+        preservedBodyMarginAsMargin = true;
+        continue;
+      }
+
       if (side === 'top' && skipCollapsedTopMargin) {
         // First in-flow child's larger margin-top already collapsed with body's margin-top in source
         continue;
       }
 
-      if (marginToAdd) {
-        const existingPad = out.get(pProp);
-        const combined = existingPad && existingPad.value
-          ? addCssLengths(existingPad.value, marginToAdd)
-          : marginToAdd;
-        out.set(pProp, {
-          value: combined,
-          important: important || Boolean(existingPad && existingPad.important),
-          prio: existingPad && existingPad.prio ? existingPad.prio : prio,
-          fromHtml: false
-        });
-        preservedBodyMarginAsPadding = true;
+      const existingPad = out.get(pProp);
+      const combined = existingPad && existingPad.value
+        ? addCssLengths(existingPad.value, marginToAdd)
+        : marginToAdd;
+      out.set(pProp, {
+        value: combined,
+        important: important || Boolean(existingPad && existingPad.important),
+        prio: existingPad && existingPad.prio ? existingPad.prio : prio,
+        fromHtml: false
+      });
+      preservedBodyMarginAsPadding = true;
+      if (bandIdx !== null && bandIdx !== undefined && (side === 'top' || side === 'bottom')) {
+        addedTopBottomMarginByBand[bandIdx][side] = marginToAdd;
       }
     }
   }
@@ -4492,7 +5285,7 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
         }
       }
       if (tKey === 'self') {
-        applyBodyMarginsToRootPadding(bProps, out, true);
+        applyBodyMarginsToRoot(bProps, out, true, b);
       }
       if (out.size > 0) mergedT.set(tKey, out);
     }
@@ -4531,7 +5324,7 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
             out.set(p, { ...e, fromHtml: false });
           }
           if (tKey === 'self') {
-            applyBodyMarginsToRootPadding(bProps, out, false);
+            applyBodyMarginsToRoot(bProps, out, false, null);
           }
         }
         if (out.size > 0) outT.set(tKey, out);
@@ -4545,6 +5338,9 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
 
   if (preservedBodyMarginAsPadding && reportData) {
     reportData.bodyMarginPreservedAsPadding = true;
+  }
+  if (preservedBodyMarginAsMargin && reportData) {
+    reportData.bodyMarginPreservedAsMargin = true;
   }
 
   // If root has a visible non-white background in B0 and no min-height, add min-height: 100vh so viewport canvas matches body
@@ -4574,6 +5370,40 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
     }
   }
 
+  // M5: When body margin was converted into root padding and the host reset uses border-box,
+  // padding would shrink `min-height: 100vh` / `height` layouts. Emit `box-sizing: content-box`
+  // on root (when safe: no explicit width and no authored body padding+border-box), or compensate min-height via calc().
+  if (preservedBodyMarginAsPadding && hostDefaults && hostDefaults.getHostComputed('div', null, 'box-sizing') === 'border-box') {
+    for (let b = 0; b < bands.length; b++) {
+      const sMap = rootFin.bandMaps[b].get('self');
+      if (!sMap) continue;
+      const added = addedTopBottomMarginByBand[b];
+      if (!added || (!added.top && !added.bottom)) continue;
+      const hasVerticalSizing = sMap.has('min-height') || sMap.has('height');
+      if (!hasVerticalSizing) continue;
+      const bOrigSelf = bodyFin.bandMaps[b] ? bodyFin.bandMaps[b].get('self') : null;
+      const bodyHadExplicitPad = mapHasNonZeroPadOrBorder(bOrigSelf);
+      const bodyAuthoredBorderBox = Boolean(
+        (bOrigSelf && bOrigSelf.get('box-sizing') && bOrigSelf.get('box-sizing').value === 'border-box') ||
+        (htmlFin.bandMaps[b] && htmlFin.bandMaps[b].get('self') && htmlFin.bandMaps[b].get('self').get('box-sizing') && htmlFin.bandMaps[b].get('self').get('box-sizing').value === 'border-box')
+      );
+      const rootHasExplicitWidth = sMap.has('width') && sMap.get('width').value !== 'auto';
+      if (!rootHasExplicitWidth && !(bodyHadExplicitPad && bodyAuthoredBorderBox)) {
+        sMap.set('box-sizing', { value: 'content-box', important: false, prio: [-1, 0, 0, 0, 0, 0, 0], isUaSeed: true });
+      } else {
+        const extraV = added.top && added.bottom
+          ? addCssLengths(added.top, added.bottom)
+          : (added.top || added.bottom);
+        for (const hProp of ['min-height', 'height']) {
+          const he = sMap.get(hProp);
+          if (he && he.value && he.value !== 'auto' && he.value !== 'none' && he.value !== 'initial') {
+            sMap.set(hProp, { ...he, value: addCssLengths(he.value, extraV) });
+          }
+        }
+      }
+    }
+  }
+
   return rootFin;
 }
 
@@ -4588,7 +5418,42 @@ function isCoveredByVarShorthand(sMap, prop) {
 }
 
 function seedUaVsHostDeltas(fin, bands, hostDefaults) {
-  if (fin.isRoot || fin.isSvgDescendant || fin.tag === 'svg') return;
+  if (fin.isRoot || fin.isSvgDescendant) return;
+  if (fin.tag === 'svg') {
+    // L5: When an inline <svg> has border or padding and host reset applies border-box,
+    // preserve UA content-box sizing so width/height attributes are not shrunk by borders.
+    const hostBs = hostDefaults.getHostComputed('svg', null, 'box-sizing');
+    const uaBs = hostDefaults.getUaComputed('svg', null, 'box-sizing');
+    if (hostBs && uaBs && hostBs !== uaBs) {
+      let hasSvgPadOrBorder = false;
+      for (let b = 0; b < bands.length && !hasSvgPadOrBorder; b++) {
+        const sm = fin.bandMaps[b].get('self');
+        if (!sm) continue;
+        if (
+          sm.has('padding-top') || sm.has('padding-right') || sm.has('padding-bottom') || sm.has('padding-left') || sm.has('padding') ||
+          sm.has('padding-inline') || sm.has('padding-inline-start') || sm.has('padding-inline-end') ||
+          sm.has('padding-block') || sm.has('padding-block-start') || sm.has('padding-block-end') ||
+          sm.has('border-top-width') || sm.has('border-right-width') || sm.has('border-bottom-width') || sm.has('border-left-width') ||
+          sm.has('border') || sm.has('border-top') || sm.has('border-right') || sm.has('border-bottom') || sm.has('border-left') ||
+          sm.has('border-inline') || sm.has('border-inline-start') || sm.has('border-inline-end') ||
+          sm.has('border-inline-width') || sm.has('border-inline-start-width') || sm.has('border-inline-end-width') ||
+          sm.has('border-block') || sm.has('border-block-start') || sm.has('border-block-end') ||
+          sm.has('border-block-width') || sm.has('border-block-start-width') || sm.has('border-block-end-width')
+        ) {
+          hasSvgPadOrBorder = true;
+        }
+      }
+      if (hasSvgPadOrBorder) {
+        for (let b = 0; b < bands.length; b++) {
+          let sm = fin.bandMaps[b].get('self');
+          if (sm && sm.has('box-sizing')) continue;
+          if (!sm) { sm = new Map(); fin.bandMaps[b].set('self', sm); }
+          sm.set('box-sizing', { value: uaBs, important: false, prio: [-1, 0, 0, 0, 0, 0, 0], isUaSeed: true });
+        }
+      }
+    }
+    return;
+  }
   const diffs = hostDefaults.getHostVsUaDiffs(fin.tag, fin.inputType);
   if (!diffs || diffs.size === 0) return;
 
@@ -4605,11 +5470,17 @@ function seedUaVsHostDeltas(fin, bands, hostDefaults) {
     return (
       pMap.has('padding-top') || pMap.has('padding-right') ||
       pMap.has('padding-bottom') || pMap.has('padding-left') ||
+      pMap.has('padding-inline') || pMap.has('padding-inline-start') || pMap.has('padding-inline-end') ||
+      pMap.has('padding-block') || pMap.has('padding-block-start') || pMap.has('padding-block-end') ||
       pMap.has('border-top-width') || pMap.has('border-right-width') ||
       pMap.has('border-bottom-width') || pMap.has('border-left-width') ||
       pMap.has('padding') || pMap.has('border') ||
       pMap.has('border-top') || pMap.has('border-right') ||
-      pMap.has('border-bottom') || pMap.has('border-left')
+      pMap.has('border-bottom') || pMap.has('border-left') ||
+      pMap.has('border-inline') || pMap.has('border-inline-start') || pMap.has('border-inline-end') ||
+      pMap.has('border-inline-width') || pMap.has('border-inline-start-width') || pMap.has('border-inline-end-width') ||
+      pMap.has('border-block') || pMap.has('border-block-start') || pMap.has('border-block-end') ||
+      pMap.has('border-block-width') || pMap.has('border-block-start-width') || pMap.has('border-block-end-width')
     );
   }
 
@@ -4625,19 +5496,36 @@ function seedUaVsHostDeltas(fin, bands, hostDefaults) {
     }
   }
 
+  const isRtlList = fin.isRtl && (fin.tag === 'ul' || fin.tag === 'ol' || fin.tag === 'menu' || fin.tag === 'dir');
+  const isRtlDd = fin.isRtl && fin.tag === 'dd';
+
   for (const [prop, diff] of diffs.entries()) {
     if (prop === 'box-sizing' && !hasPadOrBorder) continue;
     // Skip cursor seeding on elements when host differs only on cursor
     if (prop === 'cursor') continue;
 
+    // H2: Browser UA stylesheets define ul/ol/menu/dir indentation as `padding-inline-start: 40px`
+    // and dd indentation as `margin-inline-start: 40px`. Our LTR probe observes them on `-left`;
+    // under RTL flip the seeded physical side to `-right` unless the author set logical/physical already.
+    let emitProp = prop;
+    let logicalCoveringProps = null;
+    if (isRtlList && prop === 'padding-left') {
+      emitProp = 'padding-right';
+      logicalCoveringProps = ['padding-inline-start', 'padding-inline', 'padding'];
+    } else if (isRtlDd && prop === 'margin-left') {
+      emitProp = 'margin-right';
+      logicalCoveringProps = ['margin-inline-start', 'margin-inline', 'margin'];
+    }
+
     for (let b = 0; b < bands.length; b++) {
       let sMap = fin.bandMaps[b].get('self');
-      if (sMap && (sMap.has(prop) || isCoveredByVarShorthand(sMap, prop))) continue;
+      if (sMap && (sMap.has(emitProp) || isCoveredByVarShorthand(sMap, emitProp))) continue;
+      if (sMap && logicalCoveringProps && logicalCoveringProps.some(lp => sMap.has(lp))) continue;
       if (!sMap) {
         sMap = new Map();
         fin.bandMaps[b].set('self', sMap);
       }
-      sMap.set(prop, {
+      sMap.set(emitProp, {
         value: diff.uaVal,
         important: false,
         prio: [-1, 0, 0, 0, 0, 0, 0],
@@ -4766,8 +5654,48 @@ function pruneZeroWidthBorders(fin, bands, hostDefaults) {
   }
 }
 
+function normalizeChromiumInitialNoise(fin, bands) {
+  // M2 + L7: Normalize Chromium shorthand expansion `list-style-image: initial` / `list-style-position: initial`
+  // to standard keywords (`none` / `outside`) so Firefox/Chromium match and Pass (b) elides redundant inherited values.
+  for (let b = 0; b < bands.length; b++) {
+    for (const pMap of fin.bandMaps[b].values()) {
+      const lsi = pMap.get('list-style-image');
+      if (lsi && lsi.value === 'initial') lsi.value = 'none';
+      const lsp = pMap.get('list-style-position');
+      if (lsp && lsp.value === 'initial') lsp.value = 'outside';
+    }
+  }
+}
+
 function elideHostDefaults(fin, bands, hostDefaults) {
-  if (fin.isRoot || fin.isSvgDescendant) return;
+  if (fin.isSvgDescendant) return;
+  normalizeChromiumInitialNoise(fin, bands);
+
+  if (fin.isRoot) {
+    // L7: Elide boilerplate `font-*` initial longhands expanded from `font:` shorthand on root
+    for (const prop of ROOT_BOILERPLATE_INITIAL_PROPS) {
+      let allDefault = true;
+      for (let b = 0; b < bands.length; b++) {
+        const sm = fin.bandMaps[b].get('self');
+        const e = sm ? sm.get(prop) : null;
+        if (!e) continue;
+        if (prop === 'font-style' || prop === 'font-stretch' || prop === 'font-weight') {
+          if (e.value !== 'initial') { allDefault = false; break; }
+        } else if (e.value !== 'initial' && e.value !== 'normal' && e.value !== 'auto' && e.value !== 'none') {
+          allDefault = false;
+          break;
+        }
+      }
+      if (allDefault) {
+        for (let b = 0; b < bands.length; b++) {
+          const sm = fin.bandMaps[b].get('self');
+          if (sm) sm.delete(prop);
+        }
+      }
+    }
+    return;
+  }
+
   const allSelfProps = new Set();
   for (let b = 0; b < bands.length; b++) {
     const sm = fin.bandMaps[b].get('self');
@@ -4861,8 +5789,8 @@ function normalizeSvgAttrLength(raw) {
 function finalizeSvgBoxSizing(fin, bands, svgBoxes) {
   if (fin.tag !== 'svg' || fin.isSvgDescendant) return;
   const box = svgBoxes.get(fin.el);
-  const attrW = normalizeSvgAttrLength(fin.el.getAttribute('width'));
-  const attrH = normalizeSvgAttrLength(fin.el.getAttribute('height'));
+  const attrW = normalizeSvgAttrLength(SAFE_DOM.getAttr(fin.el, 'width'));
+  const attrH = normalizeSvgAttrLength(SAFE_DOM.getAttr(fin.el, 'height'));
   const fallbackW = attrW || (box && box.width > 0 ? (Math.round(box.width * 100) / 100) + 'px' : null);
   const fallbackH = attrH || (box && box.height > 0 ? (Math.round(box.height * 100) / 100) + 'px' : null);
 
@@ -4960,10 +5888,100 @@ function pruneAndHoistCustomProps(rootFin, allFins, bands, keyframes, propertyRu
     }
   }
 
-  // 3. Identify root custom-prop defaults (in B0..B4) and prune redundant universal resets on descendants
-  // Build fast lookup: element -> fin
+  // 2b. L7: Subtree-scoped dead custom property pruning (e.g. `.theme-b` vars already substituted into its descendants)
+  const docBody = SAFE_DOM.body(document);
+  const docEl = SAFE_DOM.docEl(document);
   const finByEl = new Map();
   for (let i = 0; i < allFins.length; i++) finByEl.set(allFins[i].el, allFins[i]);
+
+  const childrenByFin = new Map();
+  for (let i = 0; i < allFins.length; i++) {
+    const fin = allFins[i];
+    let pFin = rootFin;
+    let cur = fin.el ? SAFE_DOM.parentEl(fin.el) : null;
+    while (cur && cur !== docBody && cur !== docEl) {
+      const f = finByEl.get(cur);
+      if (f) { pFin = f; break; }
+      cur = SAFE_DOM.parentEl(cur);
+    }
+    let ch = childrenByFin.get(pFin);
+    if (!ch) { ch = []; childrenByFin.set(pFin, ch); }
+    ch.push(fin);
+  }
+
+  const protectedGlobalVars = new Set();
+  for (const kf of keyframes.values()) extractVarRefs(kf.cssText, protectedGlobalVars);
+  for (let i = 0; i < propertyRules.length; i++) {
+    if (propertyRules[i].name) protectedGlobalVars.add(propertyRules[i].name);
+    extractVarRefs(propertyRules[i].cssText, protectedGlobalVars);
+  }
+
+  const subtreeUsedByFin = new Map();
+  for (let i = allFins.length - 1; i >= 0; i--) {
+    const fin = allFins[i];
+    const used = new Set();
+    const localDeps = new Map();
+    function collectFinRefs(pMap) {
+      if (!pMap) return;
+      for (const [p, e] of pMap.entries()) {
+        if (p.startsWith('--')) {
+          if (e.value && e.value.indexOf('var(') !== -1) {
+            let d = localDeps.get(p);
+            if (!d) { d = new Set(); localDeps.set(p, d); }
+            extractVarRefs(e.value, d);
+          }
+        } else {
+          extractVarRefs(e.value, used);
+        }
+      }
+    }
+    for (let b = 0; b < bands.length; b++) {
+      for (const pMap of fin.bandMaps[b].values()) collectFinRefs(pMap);
+    }
+    for (let k = 0; k < fin.leftoverOrdered.length; k++) {
+      const it = fin.leftoverOrdered[k];
+      if (it.prop.startsWith('--')) {
+        if (it.value && it.value.indexOf('var(') !== -1) {
+          let d = localDeps.get(it.prop);
+          if (!d) { d = new Set(); localDeps.set(it.prop, d); }
+          extractVarRefs(it.value, d);
+        }
+      } else {
+        extractVarRefs(it.value, used);
+      }
+    }
+    const kids = childrenByFin.get(fin) || [];
+    for (let k = 0; k < kids.length; k++) {
+      const kidUsed = subtreeUsedByFin.get(kids[k]);
+      if (kidUsed) for (const v of kidUsed) used.add(v);
+    }
+    // Transitive closure over local/global varDefDeps
+    const q = Array.from(used);
+    while (q.length > 0) {
+      const v = q.pop();
+      const ld = localDeps.get(v);
+      if (ld) for (const d of ld) { if (!used.has(d)) { used.add(d); q.push(d); } }
+      const gd = varDefDeps.get(v);
+      if (gd) for (const d of gd) { if (!used.has(d)) { used.add(d); q.push(d); } }
+    }
+    subtreeUsedByFin.set(fin, used);
+
+    // Drop custom properties defined on this non-root element that nothing in its subtree references
+    for (let b = 0; b < bands.length; b++) {
+      for (const pMap of fin.bandMaps[b].values()) {
+        for (const prop of Array.from(pMap.keys())) {
+          if (prop.startsWith('--') && !used.has(prop) && !protectedGlobalVars.has(prop)) {
+            pMap.delete(prop);
+          }
+        }
+      }
+    }
+    if (fin.leftoverOrdered.length > 0) {
+      fin.leftoverOrdered = fin.leftoverOrdered.filter(it => !(it.prop.startsWith('--') && !used.has(it.prop) && !protectedGlobalVars.has(it.prop)));
+    }
+  }
+
+  // 3. Identify root custom-prop defaults (in B0..B4) and prune redundant universal resets on descendants
 
   // Precompute which elements have non-root values for each referenced custom prop (in ANY band/target/verbatim)
   const rootBaseSelf = rootFin.bandMaps[0].get('self') || new Map();
@@ -5022,11 +6040,11 @@ function pruneAndHoistCustomProps(rootFin, allFins, bands, keyframes, propertyRu
 
     // Collect custom props overridden by any ancestor
     const ancOverrides = new Set();
-    let cur = fin.el ? fin.el.parentElement : null;
-    while (cur && cur !== document.body && cur !== document.documentElement) {
+    let cur = fin.el ? SAFE_DOM.parentEl(fin.el) : null;
+    while (cur && cur !== docBody && cur !== docEl) {
       const ov = overriddenByEl.get(cur);
       if (ov) for (const p of ov) ancOverrides.add(p);
-      cur = cur.parentElement;
+      cur = SAFE_DOM.parentEl(cur);
     }
 
     for (const [p, e] of Array.from(baseSelf.entries())) {
@@ -5139,6 +6157,8 @@ function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframe
   const htmlFin = finalizeRecord(cascadeData.htmlRec, bands);
   const bodyFin = finalizeRecord(cascadeData.bodyRec, bands);
   const rootFin = mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, cascadeData.rootSentinel, hostDefaults, options, reportData);
+  const rtlEls = cascadeData.rtlEls || new Set();
+  rootFin.isRtl = Boolean(rtlEls.has(cascadeData.htmlRec.el) || rtlEls.has(cascadeData.bodyRec.el));
 
   // Seed document-level root UA deltas (e.g. font-family, line-height, tab-size) when host reset overrides UA defaults
   const rootUaDiffs = hostDefaults.getRootUaDiffs ? hostDefaults.getRootUaDiffs() : null;
@@ -5159,6 +6179,7 @@ function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframe
 
   for (let i = 0; i < cascadeData.orderedRecords.length; i++) {
     const fin = finalizeRecord(cascadeData.orderedRecords[i], bands);
+    fin.isRtl = rtlEls.has(fin.el);
     allFins.push(fin);
     finByEl.set(fin.el, fin);
   }
@@ -5172,6 +6193,7 @@ function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframe
   routeInexactPropertiesToLeftover(rootFin, bands, mediaEvalMap);
   resolveStateAndCtxConflicts(rootFin, bands);
   pruneZeroWidthBorders(rootFin, bands, hostDefaults);
+  elideHostDefaults(rootFin, bands, hostDefaults);
 
   for (let i = 0; i < allFins.length; i++) {
     const fin = allFins[i];
@@ -5630,8 +6652,10 @@ function simplifyCalcInValue(val) {
 
 function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, hostDefaults, keyframes, propertyRules, options, reportData) {
   const allWithRoot = [rootFin].concat(allFins);
-  const scratchEl = document.createElement('div');
-  const scratchStyle = scratchEl.style;
+  const scratchEl = SAFE_DOM.createElement(document, 'div');
+  const scratchStyle = SAFE_DOM.style(scratchEl);
+  const docBody = SAFE_DOM.body(document);
+  const docEl = SAFE_DOM.docEl(document);
 
   // 1. Collect animated / @property custom properties (never substitute these)
   const animatedVars = new Set();
@@ -5717,11 +6741,11 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
   // Build parent pointer lookup for fast ancestor chain walk
   function getParentFin(fin) {
     if (fin.isRoot) return null;
-    let cur = fin.el ? fin.el.parentElement : null;
-    while (cur && cur !== document.body && cur !== document.documentElement) {
+    let cur = fin.el ? SAFE_DOM.parentEl(fin.el) : null;
+    while (cur && cur !== docBody && cur !== docEl) {
       const pf = finByEl.get(cur);
       if (pf) return pf;
-      cur = cur.parentElement;
+      cur = SAFE_DOM.parentEl(cur);
     }
     return rootFin;
   }
@@ -6006,10 +7030,10 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
       }
     }
     if (isFixed) {
-      let cur = fin.el ? fin.el.parentElement : null;
-      while (cur && cur !== document.body && cur !== document.documentElement) {
+      let cur = fin.el ? SAFE_DOM.parentEl(fin.el) : null;
+      while (cur && cur !== docBody && cur !== docEl) {
         hasFixedDescendant.add(cur);
-        cur = cur.parentElement;
+        cur = SAFE_DOM.parentEl(cur);
       }
     }
   }
@@ -6129,10 +7153,12 @@ const RELATIVE_INH_VALUE_RE = /(?:var\(|calc\(|clamp\(|min\(|max\(|%|\b(?:em|ex|
 
 function createValueCanonicalizer() {
   const cache = new Map();
-  const el = document.createElement('span');
-  el.style.cssText = 'position:fixed;left:-9999px;visibility:hidden;pointer-events:none;';
-  document.documentElement.appendChild(el);
-  const cs = window.getComputedStyle(el);
+  const el = SAFE_DOM.createElement(document, 'span');
+  SAFE_DOM.style(el).cssText = 'position:fixed;left:-9999px;visibility:hidden;pointer-events:none;';
+  const docEl = SAFE_DOM.docEl(document);
+  SAFE_DOM.appendChild(docEl, el);
+  const cs = SAFE_DOM.getComputedStyle(window, el);
+  const elStyle = SAFE_DOM.style(el);
 
   function canonicalize(prop, val) {
     if (!val) return '';
@@ -6152,9 +7178,9 @@ function createValueCanonicalizer() {
     if (prop === 'color' || prop === 'text-emphasis-color' || prop === 'caret-color' || prop === '-webkit-text-fill-color') {
       const key = 'c:' + trimmed;
       if (cache.has(key)) return cache.get(key);
-      el.style.color = '';
-      el.style.color = trimmed;
-      const out = el.style.color ? cs.color : trimmed.toLowerCase();
+      elStyle.color = '';
+      elStyle.color = trimmed;
+      const out = elStyle.color ? cs.color : trimmed.toLowerCase();
       cache.set(key, out);
       return out;
     }
@@ -6163,7 +7189,8 @@ function createValueCanonicalizer() {
   }
 
   function destroy() {
-    if (el.parentNode) el.parentNode.removeChild(el);
+    const p = SAFE_DOM.parentNode(el);
+    if (p) SAFE_DOM.removeChild(p, el);
   }
 
   return { canonicalize, destroy };
@@ -6221,13 +7248,15 @@ function elideInheritedRedundancies(rootFin, allFins, finByEl, bands, hostDefaul
       }
     }
 
+    const docBody = SAFE_DOM.body(document);
+    const docEl = SAFE_DOM.docEl(document);
     function getParentFin(fin) {
       if (fin.isRoot) return null;
-      let cur = fin.el ? fin.el.parentElement : null;
-      while (cur && cur !== document.body && cur !== document.documentElement) {
+      let cur = fin.el ? SAFE_DOM.parentEl(fin.el) : null;
+      while (cur && cur !== docBody && cur !== docEl) {
         const pf = finByEl.get(cur);
         if (pf) return pf;
-        cur = cur.parentElement;
+        cur = SAFE_DOM.parentEl(cur);
       }
       return rootFin;
     }
@@ -6244,7 +7273,7 @@ function elideInheritedRedundancies(rootFin, allFins, finByEl, bands, hostDefaul
       if (sm) {
         for (const [p, e] of sm.entries()) {
           if (!p.startsWith('--') && isInheritedProp(p)) {
-            if (e.value === 'inherit' || e.value === 'initial' || e.value === 'unset' || RELATIVE_INH_VALUE_RE.test(e.value)) {
+            if (e.value === 'inherit' || e.value === 'initial' || e.value === 'unset' || e.value === 'revert' || RELATIVE_INH_VALUE_RE.test(e.value)) {
               m.set(p, '__UNKNOWN__');
             } else {
               m.set(p, e.value);
@@ -6321,7 +7350,7 @@ function elideInheritedRedundancies(rootFin, allFins, finByEl, bands, hostDefaul
           } else {
             if (entry.value === 'inherit') {
               finEff[b].set(prop, parentVal);
-            } else if (entry.value === 'initial' || entry.value === 'unset' || RELATIVE_INH_VALUE_RE.test(entry.value)) {
+            } else if (entry.value === 'initial' || entry.value === 'unset' || entry.value === 'revert' || RELATIVE_INH_VALUE_RE.test(entry.value)) {
               finEff[b].set(prop, '__UNKNOWN__');
             } else {
               finEff[b].set(prop, entry.value);
@@ -6356,27 +7385,29 @@ const LANDMARK_TAG_NAME = {
 };
 
 function findLandmarkContext(el) {
-  let cur = el ? el.parentElement : null;
+  const docBody = SAFE_DOM.body(document);
+  const docEl = SAFE_DOM.docEl(document);
+  let cur = el ? SAFE_DOM.parentEl(el) : null;
   let depth = 0;
-  while (cur && cur !== document.body && cur !== document.documentElement && depth < 12) {
-    const tag = (cur.tagName || '').toLowerCase();
-    const role = (cur.getAttribute && cur.getAttribute('role')) ? cur.getAttribute('role').toLowerCase() : '';
+  while (cur && cur !== docBody && cur !== docEl && depth < 12) {
+    const tag = SAFE_DOM.tagName(cur).toLowerCase();
+    const role = (SAFE_DOM.getAttr(cur, 'role') || '').toLowerCase();
     if (role === 'navigation') return 'nav';
     if (role === 'banner') return 'header';
     if (role === 'contentinfo') return 'footer';
     if (role === 'dialog') return 'modal';
     if (LANDMARK_TAG_NAME[tag]) return LANDMARK_TAG_NAME[tag];
     if (tag === 'section' || tag === 'main') {
-      const id = cur.getAttribute ? cur.getAttribute('id') : '';
+      const id = SAFE_DOM.getAttr(cur, 'id') || '';
       if (id) {
         const cleanId = sanitizeSemantic(id);
         if (cleanId && cleanId.length <= 14) return cleanId;
       }
-      if (tag === 'section' && cur.querySelector && cur.querySelector('h1')) {
+      if (tag === 'section' && SAFE_DOM.elQS(cur, 'h1')) {
         return 'hero';
       }
       // Check if ancestor has an authored non-utility semantic class (like `card` or `hero`)
-      const cls = cur.getAttribute ? (cur.getAttribute('class') || '').trim().split(/\s+/) : [];
+      const cls = (SAFE_DOM.getAttr(cur, 'class') || '').trim().split(/\s+/);
       for (let i = 0; i < cls.length; i++) {
         if (!isUtilityOrStateClass(cls[i]) && !ANIM_HOOK_CLASS_RE.test(cls[i])) {
           const s = sanitizeSemantic(cls[i]);
@@ -6385,14 +7416,14 @@ function findLandmarkContext(el) {
       }
       if (tag === 'section') return 'section';
     }
-    cur = cur.parentElement;
+    cur = SAFE_DOM.parentEl(cur);
     depth++;
   }
   return '';
 }
 
 function deriveRoleFromElementAndStyle(el, fin) {
-  const tag = (el && el.tagName) ? el.tagName.toLowerCase() : 'div';
+  const tag = SAFE_DOM.tagName(el).toLowerCase() || 'div';
   const b0Self = (fin && fin.compressedBands && fin.compressedBands[0])
     ? fin.compressedBands[0].get('self')
     : null;
@@ -6441,8 +7472,8 @@ function deriveRoleFromElementAndStyle(el, fin) {
   }
   if (tag === 'button') return 'btn';
   if (tag === 'img') {
-    const alt = (el.getAttribute && (el.getAttribute('alt') || '')).toLowerCase();
-    const src = (el.getAttribute && (el.getAttribute('src') || '')).toLowerCase();
+    const alt = (SAFE_DOM.getAttr(el, 'alt') || '').toLowerCase();
+    const src = (SAFE_DOM.getAttr(el, 'src') || '').toLowerCase();
     if (alt.includes('logo') || src.includes('logo')) return 'logo';
     const r = valOf('border-top-left-radius');
     if (r === '9999px' || r === '50%') return 'avatar';
@@ -6485,7 +7516,8 @@ function deriveRoleFromElementAndStyle(el, fin) {
       return 'row';
     }
     // Check if child of a grid/flex parent
-    const parentTag = el.parentElement ? (el.parentElement.tagName || '').toLowerCase() : '';
+    const parentEl = SAFE_DOM.parentEl(el);
+    const parentTag = parentEl ? SAFE_DOM.tagName(parentEl).toLowerCase() : '';
     if (parentTag === 'section' || parentTag === 'main') return 'inner';
     return 'group';
   }
@@ -6497,7 +7529,7 @@ function deriveContextSemanticName(el, fin) {
   if (!el) return 'panel';
 
   // 1. Prefer authored semantic (non-utility, non-state, non-animation-hook) class
-  const classList = el.getAttribute ? (el.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean) : [];
+  const classList = (SAFE_DOM.getAttr(el, 'class') || '').trim().split(/\s+/).filter(Boolean);
   let bestSemantic = '';
   let fallbackHook = '';
   for (let i = 0; i < classList.length; i++) {
@@ -6515,7 +7547,7 @@ function deriveContextSemanticName(el, fin) {
   }
 
   // 2. Else element id
-  const id = el.getAttribute ? el.getAttribute('id') : '';
+  const id = SAFE_DOM.getAttr(el, 'id') || '';
   if (id) {
     const s = sanitizeSemantic(id);
     if (s) return s;
@@ -6523,9 +7555,9 @@ function deriveContextSemanticName(el, fin) {
 
   // 3. Else role + landmark context (eliminates generic `box-*` on Tailwind pages)
   const role = deriveRoleFromElementAndStyle(el, fin);
-  const tag = (el.tagName || '').toLowerCase();
+  const tag = SAFE_DOM.tagName(el).toLowerCase();
   if (tag === 'header' || tag === 'footer' || tag === 'nav' || tag === 'main' || tag === 'section' || tag === 'aside' || tag === 'form') {
-    if (tag === 'section' && el.querySelector && el.querySelector('h1')) return 'hero';
+    if (tag === 'section' && SAFE_DOM.elQS(el, 'h1')) return 'hero';
     return sanitizeSemantic(tag) || role;
   }
 
@@ -7257,6 +8289,95 @@ function rewriteKeyframesInDeclarations(rootFin, allFins, keyframes, prefix) {
   return usedKfList;
 }
 
+function rewritePropertyRulesInDeclarations(rootFin, allFins, propertyRules, usedKeyframes, prefix) {
+  if (!propertyRules || propertyRules.length === 0) return [];
+  const pfx = prefix || 'ohc-';
+  const requiredVarPrefix = '--' + pfx;
+  const renameMap = new Map();
+  const usedNewNames = new Map();
+  const rewrittenRules = [];
+
+  for (let i = 0; i < propertyRules.length; i++) {
+    const pr = propertyRules[i];
+    if (!pr || !pr.name || !pr.name.startsWith('--')) continue;
+    const oldName = pr.name;
+    let newName = oldName;
+    if (!oldName.startsWith(requiredVarPrefix)) {
+      const bodyOnly = pr.cssText.replace(/^@property\s+--[^\s{]+/i, '').trim();
+      const slug = sanitizeSemantic(oldName.slice(2)) || 'prop';
+      const fullHash = hashBase36(oldName + '|' + bodyOnly, 10);
+      let len = 5;
+      newName = requiredVarPrefix + slug + '-' + fullHash.slice(0, len);
+      while (usedNewNames.has(newName) && usedNewNames.get(newName) !== bodyOnly && len < fullHash.length) {
+        len++;
+        newName = requiredVarPrefix + slug + '-' + fullHash.slice(0, len);
+      }
+      usedNewNames.set(newName, bodyOnly);
+      renameMap.set(oldName, newName);
+      rewrittenRules.push({
+        oldName,
+        name: newName,
+        cssText: '@property ' + newName + ' ' + bodyOnly
+      });
+    } else {
+      rewrittenRules.push(pr);
+    }
+  }
+
+  if (renameMap.size === 0) return rewrittenRules;
+
+  function rewriteVarRefsInText(val) {
+    if (!val || val.indexOf('--') === -1) return val;
+    let out = val;
+    for (const [oldName, newName] of renameMap.entries()) {
+      if (out.indexOf(oldName) !== -1) {
+        const re = new RegExp(oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-zA-Z0-9_-])', 'g');
+        out = out.replace(re, newName);
+      }
+    }
+    return out;
+  }
+
+  const allWithRoot = [rootFin].concat(allFins);
+  for (let i = 0; i < allWithRoot.length; i++) {
+    const fin = allWithRoot[i];
+    for (let b = 0; b < fin.compressedBands.length; b++) {
+      for (const pMap of fin.compressedBands[b].values()) {
+        for (const [p, e] of Array.from(pMap.entries())) {
+          if (e && e.value && e.value.indexOf('--') !== -1) {
+            e.value = rewriteVarRefsInText(e.value);
+          }
+          if (renameMap.has(p)) {
+            pMap.delete(p);
+            pMap.set(renameMap.get(p), e);
+          }
+        }
+      }
+    }
+    if (fin.compressedLeftover) {
+      for (let k = 0; k < fin.compressedLeftover.length; k++) {
+        const it = fin.compressedLeftover[k];
+        if (it.value && it.value.indexOf('--') !== -1) {
+          it.value = rewriteVarRefsInText(it.value);
+        }
+        if (renameMap.has(it.prop)) {
+          it.prop = renameMap.get(it.prop);
+        }
+      }
+    }
+  }
+
+  if (usedKeyframes) {
+    for (let i = 0; i < usedKeyframes.length; i++) {
+      if (usedKeyframes[i].cssText && usedKeyframes[i].cssText.indexOf('--') !== -1) {
+        usedKeyframes[i].cssText = rewriteVarRefsInText(usedKeyframes[i].cssText);
+      }
+    }
+  }
+
+  return rewrittenRules;
+}
+
 function collectUsedFontFaces(rootFin, allFins, fontFaces) {
   if (!fontFaces || fontFaces.length === 0) return [];
   const usedFamilies = new Set();
@@ -7868,6 +8989,69 @@ function sanitizeCssValueForEmit(val) {
   return out;
 }
 
+function compactTransition(pMap) {
+  if (pMap.has('transition')) return;
+  const tb = pMap.get('transition-behavior');
+  if (tb && tb.value !== 'normal' && tb.value !== 'initial') return;
+  const ep = pMap.get('transition-property');
+  const ed = pMap.get('transition-duration');
+  if (!ep || !ed) return;
+  const et = pMap.get('transition-timing-function');
+  const el = pMap.get('transition-delay');
+  const present = [ep, ed];
+  if (et) present.push(et);
+  if (el) present.push(el);
+  for (let i = 0; i < present.length; i++) {
+    const e = present[i];
+    if (e.important !== ep.important) return;
+    if (e.afterShorthand || e.isVarShorthand) return;
+    if (!e.value || e.value.indexOf('var(') !== -1) return;
+    if (/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(e.value.trim())) return;
+  }
+
+  const props = splitTopLevelCommas(ep.value);
+  const durs = splitTopLevelCommas(ed.value);
+  const tfs = et ? splitTopLevelCommas(et.value) : ['ease'];
+  const dels = el ? splitTopLevelCommas(el.value) : ['0s'];
+  if (props.length === 0 || durs.length === 0 || tfs.length === 0 || dels.length === 0) return;
+
+  const n = props.length;
+  if ((durs.length !== 1 && durs.length !== n) || (tfs.length !== 1 && tfs.length !== n) || (dels.length !== 1 && dels.length !== n)) {
+    return;
+  }
+
+  if (n === 1 && props[0].toLowerCase() === 'none' && (durs[0] === '0s' || durs[0] === '0ms') && (dels[0] === '0s' || dels[0] === '0ms')) {
+    pMap.delete('transition-property');
+    pMap.delete('transition-duration');
+    pMap.delete('transition-timing-function');
+    pMap.delete('transition-delay');
+    if (tb) pMap.delete('transition-behavior');
+    pMap.set('transition', { value: 'none', important: ep.important, isVarShorthand: false, afterShorthand: false });
+    return;
+  }
+
+  const items = [];
+  for (let i = 0; i < n; i++) {
+    const p = props[i];
+    const d = durs[i % durs.length];
+    const t = tfs[i % tfs.length];
+    const dl = dels[i % dels.length];
+    const hasDelay = dl !== '0s' && dl !== '0ms';
+    const hasCustomEase = t.toLowerCase() !== 'ease';
+    let seg = p + ' ' + d;
+    if (hasCustomEase) seg += ' ' + t;
+    if (hasDelay) seg += ' ' + dl;
+    items.push(seg);
+  }
+
+  pMap.delete('transition-property');
+  pMap.delete('transition-duration');
+  pMap.delete('transition-timing-function');
+  pMap.delete('transition-delay');
+  if (tb) pMap.delete('transition-behavior');
+  pMap.set('transition', { value: items.join(', '), important: ep.important, isVarShorthand: false, afterShorthand: false });
+}
+
 function formatDeclList(rawMap) {
   const pMap = new Map(rawMap);
   if (!pMap.has('padding')) compactFourSides(pMap, 'padding-', '', 'padding');
@@ -7875,6 +9059,7 @@ function formatDeclList(rawMap) {
   if (!pMap.has('border-radius')) compactBorderRadius(pMap);
   compactInset(pMap);
   compactBorders(pMap);
+  compactTransition(pMap);
   if (!pMap.has('gap')) compactPair(pMap, 'row-gap', 'column-gap', 'gap');
   if (!pMap.has('overflow') && pMap.has('overflow-x') && pMap.has('overflow-y') &&
       pMap.get('overflow-x').value === pMap.get('overflow-y').value) {
@@ -8063,7 +9248,7 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
           const first = '.' + cCls.split(/\s+/)[0];
           if (childSels.indexOf('> ' + first) === -1) childSels.push('> ' + first);
         } else {
-          const tag = (ctrls[c].tagName || '').toLowerCase();
+          const tag = SAFE_DOM.tagName(ctrls[c]).toLowerCase();
           if (tag && childSels.indexOf('> ' + tag) === -1) childSels.push('> ' + tag);
         }
       }
@@ -8229,14 +9414,23 @@ function isAllowedHtmlAttr(nameLower) {
   return ALLOWED_HTML_ATTRS.has(nameLower);
 }
 
+const PRE_HTML_TAGS = new Set(['pre', 'textarea', 'code']);
+const PRESERVE_WS_RE = /^(?:pre|pre-wrap|pre-line|break-spaces)$/i;
+const PURE_INLINE_TEXT_TAGS = new Set([
+  'span', 'strong', 'b', 'em', 'i', 'u', 's', 'small', 'mark', 'sub', 'sup', 'code', 'kbd', 'abbr', 'cite', 'q', 'time'
+]);
+const BLOCK_INLINE_JOIN_CONTAINERS = new Set([
+  'div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'dt', 'dd', 'figcaption', 'blockquote'
+]);
+
 function isUnsafeSvgAnimationEl(el) {
-  const attrName = (el.getAttribute('attributeName') || el.getAttribute('attributename') || '').trim();
+  const attrName = (SAFE_DOM.getAttr(el, 'attributeName') || SAFE_DOM.getAttr(el, 'attributename') || '').trim();
   if (attrName && SVG_ANIM_FORBIDDEN_ATTR_TARGET_RE.test(attrName)) {
     return true;
   }
   const valueAttrs = ['values', 'to', 'from', 'by'];
   for (let i = 0; i < valueAttrs.length; i++) {
-    const raw = el.getAttribute(valueAttrs[i]);
+    const raw = SAFE_DOM.getAttr(el, valueAttrs[i]);
     if (!raw) continue;
     if (isUnsafeUrl(raw)) return true;
     const parts = raw.split(';');
@@ -8248,11 +9442,95 @@ function isUnsafeSvgAnimationEl(el) {
 }
 
 function isExternalSvgUseEl(el) {
-  const href = el.getAttribute('href') || el.getAttribute('xlink:href') || '';
+  const href = SAFE_DOM.getAttr(el, 'href') || SAFE_DOM.getAttr(el, 'xlink:href') || '';
   const trimmed = href.trim();
   if (!trimmed) return false;
   if (!trimmed.startsWith('#')) return true;
   if (isUnsafeUrl(trimmed)) return true;
+  return false;
+}
+
+function nodePreservesWhitespace(node, fin) {
+  const docBody = SAFE_DOM.body(document);
+  let cur = node;
+  while (cur && cur !== docBody) {
+    if (PRE_HTML_TAGS.has(SAFE_DOM.tagName(cur).toLowerCase())) return true;
+    cur = SAFE_DOM.parentEl(cur);
+  }
+  if (fin && fin.bandMaps) {
+    for (let b = 0; b < fin.bandMaps.length; b++) {
+      const sm = fin.bandMaps[b].get('self');
+      const ws = sm ? sm.get('white-space') : null;
+      if (ws && PRESERVE_WS_RE.test(String(ws.value || '').trim())) return true;
+    }
+  }
+  if (fin && fin.compressedLeftover) {
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.targetKey === 'self' && it.prop === 'white-space' && PRESERVE_WS_RE.test(String(it.value || '').trim())) {
+        return true;
+      }
+    }
+  }
+  try {
+    const cs = SAFE_DOM.getComputedStyle(window, node);
+    if (cs && PRESERVE_WS_RE.test(String(cs.whiteSpace || '').trim())) return true;
+  } catch (e) {}
+  return false;
+}
+
+function normalizeSrcsetAttr(rawSrcset, baseUrl, urlTracker) {
+  const s = String(rawSrcset || '');
+  if (!s.trim()) return s;
+  const parts = [];
+  let i = 0;
+  const len = s.length;
+  while (i < len) {
+    while (i < len && /[\s,]/.test(s[i])) i++;
+    if (i >= len) break;
+    const start = i;
+    while (i < len && !/\s/.test(s[i])) i++;
+    let urlToken = s.slice(start, i);
+    let desc = '';
+    if (urlToken.endsWith(',')) {
+      urlToken = urlToken.replace(/,+$/, '');
+    } else {
+      const descStart = i;
+      let paren = 0;
+      while (i < len) {
+        if (s[i] === '(') paren++;
+        else if (s[i] === ')' && paren > 0) paren--;
+        else if (s[i] === ',' && paren === 0) break;
+        i++;
+      }
+      desc = s.slice(descStart, i).trim();
+      if (i < len && s[i] === ',') i++;
+    }
+    if (!urlToken) continue;
+    if (isUnsafeUrl(urlToken)) continue;
+    const info = classifyAndNormalizeUrl(urlToken, baseUrl);
+    trackClassifiedUrl(info, urlTracker);
+    const outUrl = info.url || urlToken;
+    parts.push(desc ? (outUrl + ' ' + desc) : outUrl);
+  }
+  return parts.join(', ');
+}
+
+function childHasNonInlineDisplay(el, finByEl) {
+  const fin = finByEl ? finByEl.get(el) : null;
+  if (fin && fin.bandMaps) {
+    for (let b = 0; b < fin.bandMaps.length; b++) {
+      const sm = fin.bandMaps[b].get('self');
+      const d = sm ? sm.get('display') : null;
+      if (d && d.value && d.value !== 'inline') return true;
+    }
+  }
+  if (fin && fin.compressedLeftover) {
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.targetKey === 'self' && it.prop === 'display' && it.value && it.value !== 'inline') return true;
+    }
+  }
   return false;
 }
 
@@ -8326,9 +9604,9 @@ function finNeedsListInlineWrap(fin) {
   return false;
 }
 
-function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxes) {
-  const tagName = el.tagName; // preserve SVG case (linearGradient, clipPath, etc.)
-  const tagLower = (tagName || '').toLowerCase();
+function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, svgBoxes, explicitBaseUrl, urlTracker) {
+  const tagName = SAFE_DOM.tagName(el); // preserve SVG case (linearGradient, clipPath, etc.)
+  const tagLower = tagName.toLowerCase();
   if (UNSAFE_REMOVE_TAGS.has(tagLower) || SKIP_TAGS.has(tagLower)) return '';
   if (SVG_ANIM_TAGS.has(tagLower) && isUnsafeSvgAnimationEl(el)) return '';
   if (tagLower === 'use' && isExternalSvgUseEl(el)) return '';
@@ -8337,7 +9615,7 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxe
   const fin = finByEl.get(el);
   const presAttrs = (!isSvgRoot && fin && fin.svgPresentationAttrs) ? fin.svgPresentationAttrs : null;
   const descCls = (!isSvgRoot && elToClass.has(el)) ? elToClass.get(el) : null;
-  const rootCls = (isSvgRoot && !forPreview && elToClass.has(el)) ? elToClass.get(el) : null;
+  const rootCls = (isSvgRoot && elToClass.has(el)) ? elToClass.get(el) : null;
 
   const emittedAttrNames = new Set();
 
@@ -8349,15 +9627,23 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxe
     emittedAttrNames.add('class');
   }
 
-  for (let i = 0; i < el.attributes.length; i++) {
-    const attr = el.attributes[i];
+  const rawAttrs = SAFE_DOM.attrs(el);
+  for (let i = 0; i < rawAttrs.length; i++) {
+    const attr = rawAttrs[i];
     const name = attr.name;
     const lower = name.toLowerCase();
-    if (lower === 'style' || lower === 'class' || lower === 'srcdoc' || lower.startsWith('on')) continue;
-    if (isSvgRoot && forPreview && (lower === 'width' || lower === 'height')) continue;
+    if (lower === 'style' || lower === 'class' || lower === 'srcdoc' || lower === 'data-ohc-shadow-host' || lower.startsWith('on')) continue;
     if (presAttrs && presAttrs.has(lower)) continue; // will emit resolved presentation attr below
     let val = attr.value;
-    if (URL_ATTRS.has(lower) && isUnsafeUrl(val)) val = '#';
+    if (URL_ATTRS.has(lower)) {
+      if (isUnsafeUrl(val)) {
+        val = '#';
+      } else {
+        const info = classifyAndNormalizeUrl(val, explicitBaseUrl);
+        trackClassifiedUrl(info, urlTracker);
+        if (info.url) val = info.url;
+      }
+    }
     attrs.push(name + '="' + escapeHtmlAttr(val) + '"');
     emittedAttrNames.add(lower);
   }
@@ -8371,7 +9657,7 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxe
     }
   }
 
-  if (isSvgRoot && !forPreview && svgBoxes) {
+  if (isSvgRoot && svgBoxes) {
     const box = svgBoxes.get(el);
     if (box && box.needsBlackFill && !emittedAttrNames.has('fill')) {
       attrs.push('fill="rgb(0, 0, 0)"');
@@ -8380,49 +9666,59 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxe
   }
 
   let out = '<' + tagName + (attrs.length ? ' ' + attrs.join(' ') : '') + '>';
-  for (let i = 0; i < el.childNodes.length; i++) {
-    const child = el.childNodes[i];
-    if (child.nodeType === 3) {
-      out += escapeHtmlText(child.nodeValue);
-    } else if (child.nodeType === 1) {
-      out += serializeSvgNode(child, finByEl, elToClass, false, forPreview, svgBoxes);
+  const kids = SAFE_DOM.childNodes(el);
+  for (let i = 0; i < kids.length; i++) {
+    const child = kids[i];
+    const nt = SAFE_DOM.nodeType(child);
+    if (nt === 3) {
+      out += escapeHtmlText(SAFE_DOM.nodeValue(child));
+    } else if (nt === 1) {
+      out += serializeSvgNode(child, finByEl, elToClass, false, svgBoxes, explicitBaseUrl, urlTracker);
     }
   }
   out += '</' + tagName + '>';
   return out;
 }
 
-function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPreview, svgBoxes) {
-  const body = document.body;
-  if (!body) return '<div class="' + escapeHtmlAttr(rootClass) + '"></div>';
+function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, svgBoxes, urlTracker) {
+  const body = SAFE_DOM.body(document);
+  const docEl = SAFE_DOM.docEl(document);
+  const explicitBaseUrl = (options && typeof options.baseUrl === 'string' && /^https?:\/\//i.test(options.baseUrl.trim()))
+    ? options.baseUrl.trim()
+    : null;
+
+  // H2: Preserve dir and lang from body / html onto the root wrapper
+  const rootAttrs = ['class="' + escapeHtmlAttr(rootClass) + '"'];
+  const rawDir = (SAFE_DOM.getAttr(body, 'dir') || SAFE_DOM.getAttr(docEl, 'dir') || '').trim().toLowerCase();
+  if (rawDir === 'rtl' || rawDir === 'ltr' || rawDir === 'auto') {
+    rootAttrs.push('dir="' + escapeHtmlAttr(rawDir) + '"');
+  }
+  const rawLang = (SAFE_DOM.getAttr(body, 'lang') || SAFE_DOM.getAttr(docEl, 'lang') || '').trim();
+  if (rawLang) {
+    rootAttrs.push('lang="' + escapeHtmlAttr(rawLang) + '"');
+  }
+
+  if (!body) return '<div ' + rootAttrs.join(' ') + '></div>';
 
   const keepAuthored = Boolean(options && options.keepAuthoredClasses);
   const imageSet = new Set();
 
   function walkNode(node) {
-    if (node.nodeType === 3) {
-      return escapeHtmlText(node.nodeValue);
+    const nt = SAFE_DOM.nodeType(node);
+    if (nt === 3) {
+      return escapeHtmlText(SAFE_DOM.nodeValue(node));
     }
-    if (node.nodeType !== 1) {
+    if (nt !== 1) {
       return '';
     }
-    const tagLower = (node.tagName || '').toLowerCase();
+    const tagLower = SAFE_DOM.tagName(node).toLowerCase();
     if (UNSAFE_REMOVE_TAGS.has(tagLower) || SKIP_TAGS.has(tagLower)) return '';
-    if (node.hasAttribute && (node.hasAttribute('data-ohc-host') || node.hasAttribute('data-ohc-harness'))) return '';
+    if (SAFE_DOM.hasAttr(node, 'data-ohc-host') || SAFE_DOM.hasAttr(node, 'data-ohc-harness')) return '';
 
     const fin = finByEl.get(node);
-    const srcIdxAttr = (forPreview && fin && Number.isInteger(fin.docOrder))
-      ? ' data-ohc-src="' + fin.docOrder + '"'
-      : '';
 
     if (tagLower === 'svg') {
-      const svgCls = elToClass.get(node) || '';
-      if (forPreview) {
-        const innerSvg = serializeSvgNode(node, finByEl, elToClass, true, true, svgBoxes);
-        const wrapCls = svgCls ? (svgCls + ' ohc-svg') : 'ohc-svg';
-        return '<div class="' + escapeHtmlAttr(wrapCls) + '"' + srcIdxAttr + '>' + innerSvg + '</div>';
-      }
-      return serializeSvgNode(node, finByEl, elToClass, true, false, svgBoxes);
+      return serializeSvgNode(node, finByEl, elToClass, true, svgBoxes, explicitBaseUrl, urlTracker);
     }
 
     const attrs = [];
@@ -8433,7 +9729,7 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
       for (let i = 0; i < parts.length; i++) classes.push(parts[i]);
     }
     if (keepAuthored) {
-      const rawCls = (node.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean);
+      const rawCls = (SAFE_DOM.getAttr(node, 'class') || '').trim().split(/\s+/).filter(Boolean);
       for (let i = 0; i < rawCls.length; i++) {
         if (!isUtilityOrStateClass(rawCls[i]) && !classes.includes(rawCls[i])) {
           classes.push(rawCls[i]);
@@ -8443,20 +9739,26 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
     if (classes.length > 0) {
       attrs.push('class="' + escapeHtmlAttr(classes.join(' ')) + '"');
     }
-    if (forPreview && fin && Number.isInteger(fin.docOrder)) {
-      attrs.push('data-ohc-src="' + fin.docOrder + '"');
-    }
 
-    for (let i = 0; i < node.attributes.length; i++) {
-      const attr = node.attributes[i];
+    const rawAttrs = SAFE_DOM.attrs(node);
+    for (let i = 0; i < rawAttrs.length; i++) {
+      const attr = rawAttrs[i];
       const lower = attr.name.toLowerCase();
-      if (lower === 'data-ohc-src') continue;
+      if (lower === 'data-ohc-src' || lower === 'data-ohc-shadow-host') continue;
       if (!isAllowedHtmlAttr(lower)) continue;
       let val = attr.value;
-      if (URL_ATTRS.has(lower) && isUnsafeUrl(val)) {
-        val = '#';
+      if (lower === 'srcset') {
+        val = normalizeSrcsetAttr(val, explicitBaseUrl, urlTracker);
+      } else if (URL_ATTRS.has(lower)) {
+        if (isUnsafeUrl(val)) {
+          val = '#';
+        } else {
+          const info = classifyAndNormalizeUrl(val, explicitBaseUrl);
+          trackClassifiedUrl(info, urlTracker);
+          if (info.url) val = info.url;
+        }
       }
-      if (!forPreview && (lower === 'src' && tagLower === 'img') && val && !val.startsWith('data:')) {
+      if ((lower === 'src' && tagLower === 'img') && val && !val.startsWith('data:')) {
         imageSet.add(val);
       }
       if (val === '' && (lower === 'disabled' || lower === 'checked' || lower === 'required' || lower === 'readonly' || lower === 'selected' || lower === 'multiple' || lower === 'hidden' || lower === 'open' || lower === 'controls' || lower === 'autoplay' || lower === 'loop' || lower === 'muted' || lower === 'playsinline' || lower === 'novalidate' || lower === 'autofocus' || lower === 'itemscope' || lower === 'reversed' || lower === 'default')) {
@@ -8470,22 +9772,28 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
       return '<' + tagLower + (attrs.length ? ' ' + attrs.join(' ') : '') + '>';
     }
 
-    // C.5: Oxygen wraps bare text inside <li> and mixed element+text containers in a block <div class="oxy-text">,
+    const childList = SAFE_DOM.childNodes(node);
+
+    // C.5 + L1b: Oxygen wraps bare text inside <li> and mixed element+text containers in a block <div class="oxy-text">,
     // breaking inline ::before/::after bullets and flex/grid item counts/blockification.
-    // Emit surgical explicit <span> wrappers in dialect HTML so Oxygen maps them to inline <span class="oxy-text">.
+    // Emit surgical explicit <span> wrappers in dialect HTML EXCEPT inside white-space: pre* / <pre>/<textarea>/<code>
+    // containers where wrapping or trimming would alter whitespace (L1b).
     let inner = '';
-    if (!forPreview && fin) {
+    const preserveWs = nodePreservesWhitespace(node, fin);
+    if (fin && !preserveWs) {
       const isFlexOrGrid = finHasFlexOrGridDisplay(fin);
       const visibleElemChildren = [];
       let hasNonWsText = false;
-      for (let i = 0; i < node.childNodes.length; i++) {
-        const ch = node.childNodes[i];
-        if (ch.nodeType === 3 && ch.nodeValue && ch.nodeValue.trim() !== '') {
-          hasNonWsText = true;
-        } else if (ch.nodeType === 1) {
-          const ct = (ch.tagName || '').toLowerCase();
+      for (let i = 0; i < childList.length; i++) {
+        const ch = childList[i];
+        const cnt = SAFE_DOM.nodeType(ch);
+        if (cnt === 3) {
+          const nv = SAFE_DOM.nodeValue(ch);
+          if (nv && nv.trim() !== '') hasNonWsText = true;
+        } else if (cnt === 1) {
+          const ct = SAFE_DOM.tagName(ch).toLowerCase();
           if (!UNSAFE_REMOVE_TAGS.has(ct) && !SKIP_TAGS.has(ct) &&
-              !(ch.hasAttribute && (ch.hasAttribute('data-ohc-host') || ch.hasAttribute('data-ohc-harness')))) {
+              !SAFE_DOM.hasAttr(ch, 'data-ohc-host') && !SAFE_DOM.hasAttr(ch, 'data-ohc-harness')) {
             visibleElemChildren.push(ch);
           }
         }
@@ -8493,63 +9801,90 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
 
       if (isFlexOrGrid && hasNonWsText && visibleElemChildren.length > 0) {
         // Wrap each direct non-whitespace text node in <span> so it stays an independent flex/grid item
-        for (let i = 0; i < node.childNodes.length; i++) {
-          const ch = node.childNodes[i];
-          if (ch.nodeType === 3) {
-            const trimmed = ch.nodeValue ? ch.nodeValue.trim() : '';
+        for (let i = 0; i < childList.length; i++) {
+          const ch = childList[i];
+          if (SAFE_DOM.nodeType(ch) === 3) {
+            const nv = SAFE_DOM.nodeValue(ch);
+            const trimmed = nv ? nv.trim() : '';
             if (trimmed) inner += '<span>' + escapeHtmlText(trimmed) + '</span>';
           } else {
             inner += walkNode(ch);
           }
         }
       } else if (tagLower === 'li' && !isFlexOrGrid && finNeedsListInlineWrap(fin)) {
-        const hasBlockChild = visibleElemChildren.some(c => BLOCK_HTML_TAGS.has((c.tagName || '').toLowerCase()));
+        const hasBlockChild = visibleElemChildren.some(c => BLOCK_HTML_TAGS.has(SAFE_DOM.tagName(c).toLowerCase()));
         const isAlreadySingleSpan = !hasNonWsText && visibleElemChildren.length === 1 &&
-          (visibleElemChildren[0].tagName || '').toLowerCase() === 'span';
+          SAFE_DOM.tagName(visibleElemChildren[0]).toLowerCase() === 'span';
         if (!hasBlockChild && !isAlreadySingleSpan) {
           const hasClassedChild = visibleElemChildren.some(c => Boolean(elToClass.get(c)));
           if (!hasClassedChild) {
-            // Inline phrasing only (e.g. "Bare text" or "Prefix <strong>Bold</strong> suffix") -> single <span>
             let rawInner = '';
-            for (let i = 0; i < node.childNodes.length; i++) rawInner += walkNode(node.childNodes[i]);
+            for (let i = 0; i < childList.length; i++) rawInner += walkNode(childList[i]);
             inner = rawInner.trim() ? '<span>' + rawInner + '</span>' : rawInner;
           } else if (hasNonWsText) {
-            // Mix of classed inline children + direct text -> wrap direct non-ws text nodes individually
-            for (let i = 0; i < node.childNodes.length; i++) {
-              const ch = node.childNodes[i];
-              if (ch.nodeType === 3 && ch.nodeValue && ch.nodeValue.trim() !== '') {
-                inner += '<span>' + escapeHtmlText(ch.nodeValue) + '</span>';
+            for (let i = 0; i < childList.length; i++) {
+              const ch = childList[i];
+              const nv = SAFE_DOM.nodeType(ch) === 3 ? SAFE_DOM.nodeValue(ch) : '';
+              if (SAFE_DOM.nodeType(ch) === 3 && nv && nv.trim() !== '') {
+                inner += '<span>' + escapeHtmlText(nv) + '</span>';
               } else {
                 inner += walkNode(ch);
               }
             }
           } else {
-            for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+            for (let i = 0; i < childList.length; i++) inner += walkNode(childList[i]);
           }
         } else {
-          for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+          for (let i = 0; i < childList.length; i++) inner += walkNode(childList[i]);
+        }
+      } else if (
+        !isFlexOrGrid &&
+        !hasNonWsText &&
+        BLOCK_INLINE_JOIN_CONTAINERS.has(tagLower) &&
+        visibleElemChildren.length >= 2 &&
+        visibleElemChildren.every(c => PURE_INLINE_TEXT_TAGS.has(SAFE_DOM.tagName(c).toLowerCase()) && !childHasNonInlineDisplay(c, finByEl))
+      ) {
+        // Live Oxygen Text-split guard (design3/design4 logo): when a non-flex block container holds
+        // directly adjacent pure-inline spans with zero characters between them (e.g. <span>KA</span><span>MIL</span>),
+        // Oxygen splits each <span> into a separate Text element whose template newlines inject a +7px space.
+        // Emitting a zero-width Word Joiner (&#8288;) between directly adjacent inline elements keeps the container
+        // as one Oxygen Text element with exact 0px spacing (even under letter-spacing).
+        for (let i = 0; i < childList.length; i++) {
+          const ch = childList[i];
+          const prev = i > 0 ? childList[i - 1] : null;
+          if (
+            prev &&
+            SAFE_DOM.nodeType(prev) === 1 &&
+            SAFE_DOM.nodeType(ch) === 1 &&
+            PURE_INLINE_TEXT_TAGS.has(SAFE_DOM.tagName(prev).toLowerCase()) &&
+            PURE_INLINE_TEXT_TAGS.has(SAFE_DOM.tagName(ch).toLowerCase())
+          ) {
+            inner += '&#8288;';
+          }
+          inner += walkNode(ch);
         }
       } else {
-        for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+        for (let i = 0; i < childList.length; i++) inner += walkNode(childList[i]);
       }
     } else {
-      for (let i = 0; i < node.childNodes.length; i++) {
-        inner += walkNode(node.childNodes[i]);
+      for (let i = 0; i < childList.length; i++) {
+        inner += walkNode(childList[i]);
       }
     }
     return '<' + tagLower + (attrs.length ? ' ' + attrs.join(' ') : '') + '>' + inner + '</' + tagLower + '>';
   }
 
   let bodyInner = '';
-  for (let i = 0; i < body.childNodes.length; i++) {
-    bodyInner += walkNode(body.childNodes[i]);
+  const bodyChildren = SAFE_DOM.childNodes(body);
+  for (let i = 0; i < bodyChildren.length; i++) {
+    bodyInner += walkNode(bodyChildren[i]);
   }
 
-  if (!forPreview && reportData) {
+  if (reportData) {
     reportData.externalAssets.images = Array.from(imageSet);
   }
 
-  return '<div class="' + escapeHtmlAttr(rootClass) + '">' + bodyInner + '</div>';
+  return '<div ' + rootAttrs.join(' ') + '>' + bodyInner + '</div>';
 }
 
 // ===== index.js =====
@@ -8560,14 +9895,17 @@ const VERSION = '0.2.0';
 
 function captureSvgBoxes() {
   const boxes = new Map();
-  const svgs = document.querySelectorAll('body svg');
+  const body = SAFE_DOM.body(document);
+  if (!body) return boxes;
+  const svgs = SAFE_DOM.elQSA(body, 'svg');
   for (let i = 0; i < svgs.length; i++) {
     const svg = svgs[i];
     // Skip nested SVGs inside another SVG
-    if (svg.parentElement && svg.parentElement.closest('svg')) continue;
-    const rect = svg.getBoundingClientRect();
-    const cs = window.getComputedStyle(svg);
-    const hasFillAttr = svg.hasAttribute('fill');
+    const pEl = SAFE_DOM.parentEl(svg);
+    if (pEl && SAFE_DOM.closest(pEl, 'svg')) continue;
+    const rect = SAFE_DOM.rect(svg);
+    const cs = SAFE_DOM.getComputedStyle(window, svg);
+    const hasFillAttr = SAFE_DOM.hasAttr(svg, 'fill');
     boxes.set(svg, {
       width: rect.width,
       height: rect.height,
@@ -8578,6 +9916,241 @@ function captureSvgBoxes() {
   return boxes;
 }
 
+function scopeShadowCssText(cssText, hostAttrSel) {
+  if (!cssText || !cssText.trim()) return '';
+  const clean = stripCssComments(cssText);
+  let out = '';
+  let i = 0;
+  const len = clean.length;
+  function processBlock(start, end) {
+    let pos = start;
+    while (pos < end) {
+      while (pos < end && /\s/.test(clean[pos])) pos++;
+      if (pos >= end) break;
+      const hStart = pos;
+      while (pos < end && clean[pos] !== '{' && clean[pos] !== ';') {
+        if (clean[pos] === '\\') { pos = skipEscape(clean, pos); continue; }
+        if (clean[pos] === '"' || clean[pos] === "'") { pos = skipString(clean, pos); continue; }
+        pos++;
+      }
+      if (pos >= end) break;
+      if (clean[pos] === ';') {
+        out += clean.slice(hStart, pos + 1);
+        pos++;
+        continue;
+      }
+      const header = clean.slice(hStart, pos).trim();
+      const closeIdx = skipBalanced(clean, pos, '{', '}');
+      if (header.startsWith('@')) {
+        if (/^@(?:media|supports|layer|container)\b/i.test(header)) {
+          out += header + '{';
+          processBlock(pos + 1, closeIdx - 1);
+          out += '}';
+        } else {
+          out += clean.slice(hStart, closeIdx);
+        }
+      } else {
+        const parts = splitSelectorList(header);
+        const scoped = parts.map((sel) => {
+          const s = sel.trim();
+          if (!s) return s;
+          if (/:host\b/i.test(s)) {
+            return s.replace(/:host\(\s*([^)]+)\s*\)/gi, hostAttrSel + '$1').replace(/:host\b/gi, hostAttrSel);
+          }
+          return hostAttrSel + ' ' + s;
+        }).filter(Boolean);
+        out += scoped.join(', ') + clean.slice(pos, closeIdx);
+      }
+      pos = closeIdx;
+    }
+  }
+  processBlock(0, len);
+  return out;
+}
+
+function inspectAndFlattenShadowDom(reportData) {
+  const body = SAFE_DOM.body(document);
+  const injectedStyles = [];
+  const stampedHosts = [];
+  const shadowInfo = { flattened: 0, warnings: 0 };
+  if (!body) return { shadowInfo, cleanup() {} };
+
+  const headTarget = SAFE_DOM.head(document) || SAFE_DOM.docEl(document);
+  const allEls = Array.from(SAFE_DOM.elQSA(body, '*'));
+  let hostCounter = 0;
+
+  for (let i = 0; i < allEls.length; i++) {
+    const el = allEls[i];
+    const tag = SAFE_DOM.tagName(el).toLowerCase();
+    const sr = SAFE_DOM.shadowRoot(el);
+
+    if (sr) {
+      hostCounter++;
+      const hostAttrVal = String(hostCounter);
+      const hostSel = '[data-ohc-shadow-host="' + hostAttrVal + '"]';
+      SAFE_DOM.setAttr(el, 'data-ohc-shadow-host', hostAttrVal);
+      stampedHosts.push(el);
+
+      // Collect <style> elements and adoptedStyleSheets inside shadow root
+      let combinedCss = '';
+      if (sr.adoptedStyleSheets && sr.adoptedStyleSheets.length > 0) {
+        for (let s = 0; s < sr.adoptedStyleSheets.length; s++) {
+          try {
+            const rules = sr.adoptedStyleSheets[s].cssRules;
+            for (let r = 0; r < rules.length; r++) combinedCss += rules[r].cssText + '\n';
+          } catch (e) {}
+        }
+      }
+      const srStyles = sr.querySelectorAll ? sr.querySelectorAll('style') : [];
+      for (let s = 0; s < srStyles.length; s++) {
+        combinedCss += (SAFE_DOM.textContent(srStyles[s]) || '') + '\n';
+      }
+      if (combinedCss.trim() && headTarget) {
+        const st = SAFE_DOM.createElement(document, 'style');
+        SAFE_DOM.setAttr(st, 'data-ohc-shadow-scoped', '1');
+        st.textContent = scopeShadowCssText(combinedCss, hostSel);
+        SAFE_DOM.appendChild(headTarget, st);
+        injectedStyles.push(st);
+      }
+
+      // Flatten shadow DOM nodes into light DOM (substituting default <slot> if light children exist)
+      const origLightChildren = Array.from(SAFE_DOM.childNodes(el));
+      const shadowChildren = Array.from(sr.childNodes || []);
+      const frag = SAFE_DOM.createDocumentFragment(document);
+      let usedDefaultSlot = false;
+
+      function cloneShadowNode(n) {
+        const nt = SAFE_DOM.nodeType(n);
+        if (nt === 3) return SAFE_DOM.createTextNode(document, SAFE_DOM.nodeValue(n) || '');
+        if (nt !== 1) return null;
+        const nTag = SAFE_DOM.tagName(n).toLowerCase();
+        if (nTag === 'style' || nTag === 'script' || nTag === 'link') return null;
+        if (nTag === 'slot') {
+          const slotName = (SAFE_DOM.getAttr(n, 'name') || '').trim();
+          const slotFrag = SAFE_DOM.createDocumentFragment(document);
+          let matched = 0;
+          for (let k = 0; k < origLightChildren.length; k++) {
+            const lc = origLightChildren[k];
+            const lnt = SAFE_DOM.nodeType(lc);
+            if (!slotName) {
+              if (lnt === 1 && SAFE_DOM.hasAttr(lc, 'slot')) continue;
+              slotFrag.appendChild(lc.cloneNode(true));
+              matched++;
+            } else if (lnt === 1 && (SAFE_DOM.getAttr(lc, 'slot') || '').trim() === slotName) {
+              slotFrag.appendChild(lc.cloneNode(true));
+              matched++;
+            }
+          }
+          if (!slotName) usedDefaultSlot = true;
+          if (matched === 0) {
+            const fbKids = SAFE_DOM.childNodes(n);
+            for (let k = 0; k < fbKids.length; k++) {
+              const c = cloneShadowNode(fbKids[k]);
+              if (c) slotFrag.appendChild(c);
+            }
+          }
+          return slotFrag;
+        }
+        const clone = n.cloneNode(false);
+        const kids = SAFE_DOM.childNodes(n);
+        for (let k = 0; k < kids.length; k++) {
+          const c = cloneShadowNode(kids[k]);
+          if (c) clone.appendChild(c);
+        }
+        return clone;
+      }
+
+      for (let k = 0; k < shadowChildren.length; k++) {
+        const cloned = cloneShadowNode(shadowChildren[k]);
+        if (cloned) frag.appendChild(cloned);
+      }
+      // Replace light DOM with flattened shadow tree (discarding old unslotted declarative template)
+      while (SAFE_DOM.childNodes(el).length > 0) {
+        SAFE_DOM.removeChild(el, SAFE_DOM.childNodes(el)[0]);
+      }
+      SAFE_DOM.appendChild(el, frag);
+      shadowInfo.flattened++;
+      continue;
+    }
+
+    if (tag === 'template' && SAFE_DOM.hasAttr(el, 'shadowrootmode')) {
+      const mode = (SAFE_DOM.getAttr(el, 'shadowrootmode') || '').toLowerCase();
+      shadowInfo.warnings++;
+      reportData.warnings.push('Shadow DOM <template shadowrootmode="' + mode + '"> could not be flattened automatically');
+    } else if (tag.indexOf('-') !== -1 && SAFE_DOM.children(el).length === 0 && !(SAFE_DOM.textContent(el) || '').trim()) {
+      shadowInfo.warnings++;
+      reportData.warnings.push('Custom element <' + tag + '> has no light DOM content (closed shadow root or JS-rendered content may be missing)');
+    }
+  }
+
+  if (shadowInfo.flattened > 0) {
+    reportData.warnings.push('Flattened ' + shadowInfo.flattened + ' open shadow root(s) into light DOM');
+  }
+
+  return {
+    shadowInfo,
+    cleanup() {
+      for (let i = 0; i < injectedStyles.length; i++) {
+        const p = SAFE_DOM.parentNode(injectedStyles[i]);
+        if (p) SAFE_DOM.removeChild(p, injectedStyles[i]);
+      }
+      for (let i = 0; i < stampedHosts.length; i++) {
+        SAFE_DOM.removeAttr(stampedHosts[i], 'data-ohc-shadow-host');
+      }
+    }
+  };
+}
+
+function detectFailedTailwindCdn(options, collected, reportData) {
+  if (options && options.scriptsPolicy === 'none') return;
+  let twUrl = (options && typeof options.tailwindScriptUrl === 'string') ? options.tailwindScriptUrl : '';
+  if (!twUrl) {
+    const scripts = SAFE_DOM.docQSA(document, 'script[src]');
+    for (let i = 0; i < scripts.length; i++) {
+      const src = SAFE_DOM.getAttr(scripts[i], 'src') || '';
+      if (/cdn\.tailwindcss\.com|@tailwindcss\/browser|tailwindcss/i.test(src)) {
+        twUrl = normalizeProtocolRelativeUrl(src);
+        break;
+      }
+    }
+  }
+  const twExpected = Boolean(twUrl || (options && options.tailwindExpected));
+  if (!twExpected) return;
+
+  let hasGeneratedTwCss = false;
+  const rawSheets = SAFE_DOM.styleSheets(document);
+  const sheets = rawSheets ? Array.from(rawSheets) : [];
+  for (let i = 0; i < sheets.length; i++) {
+    const sh = sheets[i];
+    if (!sh || !sh.ownerNode) continue;
+    if (SAFE_DOM.tagName(sh.ownerNode).toLowerCase() !== 'style') continue;
+    const txt = SAFE_DOM.textContent(sh.ownerNode) || '';
+    if (txt.indexOf('--tw-') !== -1 || /tailwindcss/i.test(txt)) {
+      hasGeneratedTwCss = true;
+      break;
+    }
+  }
+  if (!hasGeneratedTwCss && collected && collected.styleRules) {
+    for (let i = 0; i < collected.styleRules.length; i++) {
+      const decls = collected.styleRules[i].declarations || [];
+      for (let d = 0; d < decls.length; d++) {
+        if (decls[d].prop && decls[d].prop.startsWith('--tw-')) {
+          hasGeneratedTwCss = true;
+          break;
+        }
+      }
+      if (hasGeneratedTwCss) break;
+    }
+  }
+
+  if (!hasGeneratedTwCss) {
+    const url = twUrl || 'https://cdn.tailwindcss.com';
+    const reason = 'Tailwind CDN script present but no Tailwind CSS utilities were generated (script failed to load or execute)';
+    recordFailedResource(reportData, 'script', url, reason);
+    reportData.warnings.push(reason);
+  }
+}
+
 async function compile(userOptions) {
   const options = Object.assign({
     prefix: 'ohc-',
@@ -8585,17 +10158,24 @@ async function compile(userOptions) {
     strictBreakpoints: false,
     keepAuthoredClasses: false,
     scriptsRan: false,
+    scriptsPolicy: 'tailwind',
     hostResetCss: '',
+    baseUrl: null,
+    failedResources: [],
+    tailwindExpected: false,
+    tailwindScriptUrl: '',
     setViewportWidth: null,
     fetchStylesheet: null
   }, userOptions || {});
 
   const t0 = performance.now();
   const timings = {};
+  const docEl = SAFE_DOM.docEl(document);
+  const bodyEl = SAFE_DOM.body(document);
 
   const reportData = {
     input: {
-      bytes: document.documentElement ? document.documentElement.outerHTML.length : 0,
+      bytes: docEl ? SAFE_DOM.outerHTML(docEl).length : 0,
       elements: 0,
       rules: 0,
       stylesheets: 0
@@ -8621,166 +10201,215 @@ async function compile(userOptions) {
     synthesizedResets: 0,
     hiddenElements: 0,
     unreadableStylesheets: [],
+    failedResources: [],
     externalAssets: {
+      hosts: [],
+      urls: [],
       images: [],
       fonts: []
+    },
+    relativeUrls: {
+      count: 0,
+      urls: []
+    },
+    shadowDom: {
+      flattened: 0,
+      warnings: 0
     },
     warnings: [],
     timings
   };
 
+  if (Array.isArray(options.failedResources)) {
+    for (let i = 0; i < options.failedResources.length; i++) {
+      const fr = options.failedResources[i];
+      if (fr && fr.url) {
+        recordFailedResource(reportData, fr.kind || 'resource', fr.url, fr.reason || 'Failed to load');
+      }
+    }
+  }
+
+  const urlTracker = createUrlTracker();
+
   // Capture SVG rendered dimensions and root html font-size at widest viewport
   if (typeof options.setViewportWidth === 'function') {
     await options.setViewportWidth(1440);
   }
-  const svgBoxes = captureSvgBoxes();
-  options.sourceHtmlFontSizePx = document.documentElement
-    ? (parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16)
-    : 16;
-  options.sourceBodyTopCollapsed = false;
-  if (document.body) {
-    const bcs = window.getComputedStyle(document.body);
-    const bmTop = parseFloat(bcs.marginTop) || 0;
-    const bpTop = parseFloat(bcs.paddingTop) || 0;
-    const bbTop = parseFloat(bcs.borderTopWidth) || 0;
-    if (bmTop > 0 && bpTop === 0 && bbTop === 0) {
-      const bRectTop = document.body.getBoundingClientRect().top + window.scrollY;
-      if (bRectTop > bmTop + 0.5) {
-        options.sourceBodyTopCollapsed = true;
-      }
-    }
-  }
 
-  // Step 1: Collect rules
-  const tCollect = performance.now();
-  const collected = await collectAllRules(options, reportData);
-  timings.collectMs = Math.round(performance.now() - tCollect);
+  // L3: Flatten open shadow roots and report unflattened/closed shadow DOM or custom elements
+  const shadowHandle = inspectAndFlattenShadowDom(reportData);
+  reportData.shadowDom = shadowHandle.shadowInfo;
 
-  // Build bands & evaluate all unique media stacks
-  const tMedia = performance.now();
-  const bands = buildBands(options.breakpoints, options.strictBreakpoints);
-  const uniqueStacks = new Map();
-  uniqueStacks.set('', []);
-  for (let i = 0; i < collected.styleRules.length; i++) {
-    const r = collected.styleRules[i];
-    if (!uniqueStacks.has(r.mediaKey)) {
-      uniqueStacks.set(r.mediaKey, r.mediaStack);
-    }
-  }
-  const mediaEvalMap = await evaluateMediaStacks(uniqueStacks, bands, options.setViewportWidth, options.strictBreakpoints);
-  // Restore viewport to 1440 after probing
-  if (typeof options.setViewportWidth === 'function') {
-    await options.setViewportWidth(1440);
-  }
-  for (const [mKey, info] of mediaEvalMap.entries()) {
-    if (!mKey) continue;
-    if (info.kind === 'band-exact') {
-      if (info.isExactEdge) {
-        reportData.breakpoints.exact.push({ media: mKey, bands: info.bands });
-      } else {
-        reportData.breakpoints.snapped.push({ media: mKey, bands: info.bands });
-      }
-    }
-  }
-  timings.mediaMs = Math.round(performance.now() - tMedia);
-
-  // Step 2 & 3a: Enumerate body elements, match selectors, resolve cascade winners, reveal fixup
-  const tMatch = performance.now();
-  const bodyInfo = enumerateBodyElements();
-  reportData.input.elements = bodyInfo.elements.length;
-  const cascadeData = matchAndCollectCascade(
-    collected.styleRules,
-    mediaEvalMap,
-    bands,
-    bodyInfo,
-    options,
-    reportData
-  );
-  timings.matchMs = Math.round(performance.now() - tMatch);
-
-  // Step 3b-7: Host defaults, elision, custom props, SVG boxes, band compression
-  const tResolve = performance.now();
-  const hostDefaults = createHostDefaultInspector(options.hostResetCss || '');
+  let collected;
   let resolved;
+  let synth;
+  let emittedCss;
+  let dialectHtml;
+
   try {
-    resolved = resolveAllElements(
-      cascadeData,
-      bands,
-      hostDefaults,
-      svgBoxes,
-      collected.keyframes,
-      collected.propertyRules,
+    const svgBoxes = captureSvgBoxes();
+    options.sourceHtmlFontSizePx = docEl
+      ? (parseFloat(SAFE_DOM.getComputedStyle(window, docEl).fontSize) || 16)
+      : 16;
+    options.sourceBodyTopCollapsed = false;
+    if (bodyEl) {
+      const bcs = SAFE_DOM.getComputedStyle(window, bodyEl);
+      const bmTop = parseFloat(bcs.marginTop) || 0;
+      const bpTop = parseFloat(bcs.paddingTop) || 0;
+      const bbTop = parseFloat(bcs.borderTopWidth) || 0;
+      if (bmTop > 0 && bpTop === 0 && bbTop === 0) {
+        const bRectTop = SAFE_DOM.rect(bodyEl).top + window.scrollY;
+        if (bRectTop > bmTop + 0.5) {
+          options.sourceBodyTopCollapsed = true;
+        }
+      }
+    }
+
+    // Step 1: Collect rules
+    const tCollect = performance.now();
+    collected = await collectAllRules(options, reportData, urlTracker);
+    detectFailedTailwindCdn(options, collected, reportData);
+    timings.collectMs = Math.round(performance.now() - tCollect);
+
+    // Build bands & evaluate all unique media stacks
+    const tMedia = performance.now();
+    const bands = buildBands(options.breakpoints, options.strictBreakpoints);
+    const uniqueStacks = new Map();
+    uniqueStacks.set('', []);
+    for (let i = 0; i < collected.styleRules.length; i++) {
+      const r = collected.styleRules[i];
+      if (!uniqueStacks.has(r.mediaKey)) {
+        uniqueStacks.set(r.mediaKey, r.mediaStack);
+      }
+    }
+    const mediaEvalMap = await evaluateMediaStacks(uniqueStacks, bands, options.setViewportWidth, options.strictBreakpoints);
+    // Restore viewport to 1440 after probing
+    if (typeof options.setViewportWidth === 'function') {
+      await options.setViewportWidth(1440);
+    }
+    for (const [mKey, info] of mediaEvalMap.entries()) {
+      if (!mKey) continue;
+      if (info.kind === 'band-exact') {
+        if (info.isExactEdge) {
+          reportData.breakpoints.exact.push({ media: mKey, bands: info.bands });
+        } else {
+          reportData.breakpoints.snapped.push({ media: mKey, bands: info.bands });
+        }
+      }
+    }
+    timings.mediaMs = Math.round(performance.now() - tMedia);
+
+    // Step 2 & 3a: Enumerate body elements, match selectors, resolve cascade winners, reveal fixup
+    const tMatch = performance.now();
+    const bodyInfo = enumerateBodyElements();
+    reportData.input.elements = bodyInfo.elements.length;
+    const cascadeData = matchAndCollectCascade(
+      collected.styleRules,
       mediaEvalMap,
+      bands,
+      bodyInfo,
+      options,
+      reportData,
+      urlTracker
+    );
+    timings.matchMs = Math.round(performance.now() - tMatch);
+
+    // Step 3b-7: Host defaults, elision, custom props, SVG boxes, band compression
+    const tResolve = performance.now();
+    const hostDefaults = createHostDefaultInspector(options.hostResetCss || '');
+    try {
+      resolved = resolveAllElements(
+        cascadeData,
+        bands,
+        hostDefaults,
+        svgBoxes,
+        collected.keyframes,
+        collected.propertyRules,
+        mediaEvalMap,
+        options,
+        reportData
+      );
+    } finally {
+      hostDefaults.destroy();
+    }
+    timings.resolveMs = Math.round(performance.now() - tResolve);
+
+    // Step 8-11: Keyframes rename, @property prefixing (L6), font-face filter, class synthesis & ctx coupling
+    const tSynth = performance.now();
+    const usedKeyframes = rewriteKeyframesInDeclarations(
+      resolved.rootFin,
+      resolved.allFins,
+      collected.keyframes,
+      options.prefix
+    );
+    const rewrittenPropertyRules = rewritePropertyRulesInDeclarations(
+      resolved.rootFin,
+      resolved.allFins,
+      collected.propertyRules,
+      usedKeyframes,
+      options.prefix
+    );
+    const usedFontFaces = collectUsedFontFaces(
+      resolved.rootFin,
+      resolved.allFins,
+      collected.fontFaces
+    );
+    synth = synthesizeClasses(
+      resolved.rootFin,
+      resolved.allFins,
+      resolved.finByEl,
+      cascadeData.rootSentinel,
+      options
+    );
+    // Output quality Pass (f): conservative component + modifier split (strictly disjoint property families)
+    splitComponentModifiers(synth, bands, options, reportData);
+    // Output quality Pass (c): extract page-scoped design tokens (fonts, colors, spacing, radii) onto root class
+    extractDesignTokens(resolved.rootFin, synth, bands, options, reportData);
+    // Finalize collision-safe deterministic content-hashed class names (after splitting & token extraction)
+    finalizeContentHashedNames(synth, bands, options);
+    timings.synthesizeMs = Math.round(performance.now() - tSynth);
+
+    // Step 12 & 14: Emit ONE unified CSS and dialect HTML output (L1)
+    const tEmit = performance.now();
+    emittedCss = emitAllCss(
+      resolved.rootFin,
+      synth,
+      bands,
+      mediaEvalMap,
+      usedKeyframes,
+      usedFontFaces,
+      rewrittenPropertyRules,
+      collected.fontImports,
       options,
       reportData
     );
+    dialectHtml = emitBodyHtml(
+      emittedCss.rootClass,
+      resolved.finByEl,
+      synth.elToClass,
+      options,
+      reportData,
+      svgBoxes,
+      urlTracker
+    );
+    timings.emitMs = Math.round(performance.now() - tEmit);
   } finally {
-    hostDefaults.destroy();
+    shadowHandle.cleanup();
   }
-  timings.resolveMs = Math.round(performance.now() - tResolve);
 
-  // Step 8-11: Keyframes rename, font-face filter, class synthesis & ctx coupling
-  const tSynth = performance.now();
-  const usedKeyframes = rewriteKeyframesInDeclarations(
-    resolved.rootFin,
-    resolved.allFins,
-    collected.keyframes,
-    options.prefix
-  );
-  const usedFontFaces = collectUsedFontFaces(
-    resolved.rootFin,
-    resolved.allFins,
-    collected.fontFaces
-  );
-  const synth = synthesizeClasses(
-    resolved.rootFin,
-    resolved.allFins,
-    resolved.finByEl,
-    cascadeData.rootSentinel,
-    options
-  );
-  // Output quality Pass (f): conservative component + modifier split (strictly disjoint property families)
-  splitComponentModifiers(synth, bands, options, reportData);
-  // Output quality Pass (c): extract page-scoped design tokens (fonts, colors, spacing, radii) onto root class
-  extractDesignTokens(resolved.rootFin, synth, bands, options, reportData);
-  // Finalize collision-safe deterministic content-hashed class names (after splitting & token extraction)
-  finalizeContentHashedNames(synth, bands, options);
-  timings.synthesizeMs = Math.round(performance.now() - tSynth);
-
-  // Step 12 & 14: Emit CSS and HTML (both dialect and preview variants)
-  const tEmit = performance.now();
-  const emittedCss = emitAllCss(
-    resolved.rootFin,
-    synth,
-    bands,
-    mediaEvalMap,
-    usedKeyframes,
-    usedFontFaces,
-    collected.propertyRules,
-    collected.fontImports,
-    options,
-    reportData
-  );
-  const dialectHtml = emitBodyHtml(
-    emittedCss.rootClass,
-    resolved.finByEl,
-    synth.elToClass,
-    options,
-    reportData,
-    false,
-    svgBoxes
-  );
-  const previewHtml = emitBodyHtml(
-    emittedCss.rootClass,
-    resolved.finByEl,
-    synth.elToClass,
-    options,
-    null,
-    true,
-    svgBoxes
-  );
-  timings.emitMs = Math.round(performance.now() - tEmit);
   timings.totalMs = Math.round(performance.now() - t0);
+
+  reportData.externalAssets.hosts = Array.from(urlTracker.externalHosts).sort();
+  reportData.externalAssets.urls = Array.from(urlTracker.externalUrls).sort();
+  reportData.relativeUrls = {
+    count: urlTracker.relativeUrls.size,
+    urls: Array.from(urlTracker.relativeUrls).sort()
+  };
+  if (urlTracker.relativeUrls.size > 0) {
+    reportData.warnings.push(
+      urlTracker.relativeUrls.size + ' relative URL(s) will not resolve on the site unless rewritten or compiled with --base-url'
+    );
+  }
 
   reportData.output.htmlBytes = new TextEncoder().encode(dialectHtml).length;
   reportData.output.cssBytes = new TextEncoder().encode(emittedCss.css).length;
@@ -8788,7 +10417,7 @@ async function compile(userOptions) {
 
   return {
     html: dialectHtml,
-    previewHtml,
+    previewHtml: dialectHtml,
     css: emittedCss.css,
     leftoverCss: emittedCss.leftoverCss,
     rootClass: emittedCss.rootClass,

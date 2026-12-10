@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "description": "Canonical 40-fixture HTML regression corpus for the Oxygen HTML Converter compiler.",
+  "description": "Canonical 41-fixture HTML regression corpus for the Oxygen HTML Converter compiler.",
   "stableHtmlFixtures": [
     {
       "fixture": "site-kit/service-audit.html",
@@ -161,6 +161,10 @@
     {
       "fixture": "source-normalization/generated-page.html",
       "title": "Generated source normalization"
+    },
+    {
+      "fixture": "regressions/rtl-layout.html",
+      "title": "RTL layout direction, logical properties, and bidi island"
     }
   ]
 }

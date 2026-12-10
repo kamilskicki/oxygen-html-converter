@@ -214,18 +214,27 @@ final class ImportService
             : null;
 
         $beforeStore = $this->runtime->readDesignStore();
+        $beforeRegistry = $this->journal->readSelectorRegistry();
         $allJournals = $this->journal->readAllCompleted();
         $incomingCssHashes = $this->extractSelectorCssHashes($sanitized->css);
 
-        // H1 server defence in depth: never overwrite an existing site selector that this
-        // post's journal does not exclusively own (identical content = reuse, recorded as "used").
-        $conflicts = $this->findUnownedSelectorConflicts(
+        // M1 + H1 server defence in depth:
+        // - Same plugin-created selector name + same creation CSS signature => reuse the
+        //   site's current version untouched (even if user-edited) and report reused edits.
+        // - Same name + different CSS signature not exclusively owned by this post => conflict.
+        // - Non-plugin-created selector name => conflict.
+        $selectorAnalysis = $this->analyzeExistingSelectors(
             $targetPostId,
             $beforeStore,
             $incomingCssHashes,
             $previousCompleted,
-            $allJournals
+            $allJournals,
+            $beforeRegistry
         );
+        $conflicts = $selectorAnalysis['conflicts'];
+        $reusedSelectorNames = $selectorAnalysis['reusedNames'];
+        $reusedEditedSelectorNames = $selectorAnalysis['reusedEditedNames'];
+
         if ($conflicts !== []) {
             return ImportResult::failed(
                 sprintf(
@@ -351,7 +360,10 @@ final class ImportService
                 }
             }
 
-            $fragment = $sanitized->css !== '' ? "<style>\n" . $sanitized->css . "\n</style>\n" . $markedHtml : $markedHtml;
+            $vendorCss = $reusedSelectorNames !== []
+                ? $this->stripSelectorRulesFromCss($sanitized->css, $reusedSelectorNames)
+                : $sanitized->css;
+            $fragment = $vendorCss !== '' ? "<style>\n" . $vendorCss . "\n</style>\n" . $markedHtml : $markedHtml;
             $collection = is_string($options['collection'] ?? null) && trim($options['collection']) !== '' ? trim($options['collection']) : self::DEFAULT_COLLECTION;
             $varsCollection = is_string($options['variablesCollection'] ?? null) && trim($options['variablesCollection']) !== '' ? trim($options['variablesCollection']) : $collection;
 
@@ -462,6 +474,21 @@ final class ImportService
                 }
             }
 
+            if ($reusedEditedSelectorNames !== []) {
+                $reusedEditedCount = count($reusedEditedSelectorNames);
+                $notices[] = sprintf(
+                    /* translators: 1: number of reused edited classes, 2: comma-separated list of class names. */
+                    _n(
+                        '%1$d class reuses a version edited on this site: %2$s',
+                        '%1$d classes reuse versions edited on this site: %2$s',
+                        $reusedEditedCount,
+                        'oxygen-html-converter'
+                    ),
+                    $reusedEditedCount,
+                    implode(', ', $reusedEditedSelectorNames)
+                );
+            }
+
             $used = $this->computeUsedDesignTokens($effectiveStore, $diff, $sanitized, $markedLoc);
 
             // M2: retire 0.9.x legacy per-page CSS meta after successful import, preserving it in the journal for undo.
@@ -492,6 +519,41 @@ final class ImportService
                 'legacyPageStylesSnapshot' => $legacyPageStylesSnapshot,
             ], $diff));
 
+            $registryUpdates = [];
+            foreach ($diff['createdSelectors'] as $createdEntry) {
+                if ($createdEntry['name'] !== '' && isset($createdEntry['cssHash']) && $createdEntry['cssHash'] !== '') {
+                    $registryUpdates[$createdEntry['name']] = [
+                        'id' => $createdEntry['id'],
+                        'hash' => $createdEntry['hash'],
+                        'cssHash' => $createdEntry['cssHash'],
+                    ];
+                }
+            }
+            foreach ($diff['overwrittenSelectors'] as $ovEntry) {
+                if ($ovEntry['name'] !== '' && isset($incomingCssHashes[$ovEntry['name']])) {
+                    $registryUpdates[$ovEntry['name']] = [
+                        'id' => $ovEntry['id'],
+                        'hash' => $ovEntry['afterHash'],
+                        'cssHash' => $incomingCssHashes[$ovEntry['name']],
+                    ];
+                }
+            }
+            if ($registryUpdates !== []) {
+                $this->journal->recordSelectorsInRegistry($registryUpdates);
+            }
+            if ($prunedDuringReplace['selectors'] !== []) {
+                $prunedNames = [];
+                foreach ($prunedDuringReplace['selectors'] as $prunedEntry) {
+                    $pName = is_string($prunedEntry['record']['name'] ?? null) ? $prunedEntry['record']['name'] : '';
+                    if ($pName !== '' && !isset($registryUpdates[$pName])) {
+                        $prunedNames[] = $pName;
+                    }
+                }
+                if ($prunedNames !== []) {
+                    $this->journal->removeSelectorsFromRegistry($prunedNames);
+                }
+            }
+
             $succeededResult = ImportResult::succeeded(
                 $postId,
                 $this->runtime->builderEditUrl($postId),
@@ -503,6 +565,7 @@ final class ImportService
                     'createdVariables' => (int) ($response['created_variables'] ?? 0),
                     'createdBlocks' => is_array($response['created_blocks'] ?? null) ? count($response['created_blocks']) : 0,
                     'overwrittenSelectors' => count($diff['overwrittenSelectors']),
+                    'reusedEditedSelectors' => count($reusedEditedSelectorNames),
                     'removedPreviousElements' => $removedPreviousCount,
                     'prunedPreviousSelectors' => $prunedPreviousSelectors,
                     'prunedPreviousVariables' => $prunedPreviousVariables,
@@ -528,6 +591,7 @@ final class ImportService
             if ($retiredLegacyPageStyles && $legacyPageStylesSnapshot !== null && function_exists('update_post_meta')) {
                 update_post_meta($postId, LegacyStyleEmitter::PAGE_META_KEY, wp_slash($legacyPageStylesSnapshot));
             }
+            $this->journal->writeSelectorRegistry($beforeRegistry);
             $rolledBack = $this->rollbackAfterFailureLocked(
                 $postId,
                 $createdDraft,
@@ -615,7 +679,12 @@ final class ImportService
         }
 
         $remainingPostTree = $this->runtime->readTree($postId);
-        $diffStats = $this->revertDesignStoreDiff($record, $notices, $postId, $remainingPostTree, true);
+        /** @var list<string> $removedSelectorNames */
+        $removedSelectorNames = [];
+        $diffStats = $this->revertDesignStoreDiff($record, $notices, $postId, $remainingPostTree, true, $removedSelectorNames);
+        if ($removedSelectorNames !== []) {
+            $this->journal->removeSelectorsFromRegistry($removedSelectorNames);
+        }
 
         $restoredLegacyPageStyles = 0;
         if (
@@ -1536,6 +1605,7 @@ final class ImportService
      * @param int                       $postId
      * @param array<string, mixed>|null $remainingPostTree
      * @param bool                      $checkCrossPostRefs
+     * @param list<string>|null         $removedSelectorNamesOut
      * @return array<string, int>
      */
     private function revertDesignStoreDiff(
@@ -1543,7 +1613,8 @@ final class ImportService
         array &$notices,
         int $postId = 0,
         ?array $remainingPostTree = null,
-        bool $checkCrossPostRefs = false
+        bool $checkCrossPostRefs = false,
+        ?array &$removedSelectorNamesOut = null
     ): array {
         $createdSel = is_array($diff['createdSelectors'] ?? null) ? $diff['createdSelectors'] : [];
         $overwrittenSel = is_array($diff['overwrittenSelectors'] ?? null) ? $diff['overwrittenSelectors'] : [];
@@ -1614,6 +1685,8 @@ final class ImportService
         }
 
         if ($hasSel) {
+            /** @var list<string> $removedSelNames */
+            $removedSelNames = [];
             [$nextSel, $changed, $stats['removedSelectors'], $stats['restoredSelectors'], $stats['keptEditedSelectors']]
                 = $this->applySelectiveRecordRevert(
                     $liveStore['selectors'],
@@ -1629,8 +1702,14 @@ final class ImportService
                     $allJournals,
                     $updatedJournals,
                     $unusedBackups,
-                    $notices
+                    $notices,
+                    $removedSelNames
                 );
+            if ($removedSelectorNamesOut !== null && $removedSelNames !== []) {
+                foreach ($removedSelNames as $removedSelName) {
+                    $removedSelectorNamesOut[] = $removedSelName;
+                }
+            }
             [$nextCols, $colChanged] = $this->pruneUnusedCollections($liveStore['selectorCollections'], $createdSelCols, $nextSel);
             if ($changed || $colChanged) {
                 $this->runtime->saveSelectors($nextSel, $nextCols);
@@ -1680,6 +1759,7 @@ final class ImportService
      * @param array<int, array<string, mixed>> $updatedJournals
      * @param array<int, array<string, mixed>> $transferredBackups
      * @param list<string>                     $notices
+     * @param list<string>|null                $removedNamesOut
      * @return array{0: list<array<string, mixed>>, 1: bool, 2: int, 3: int, 4: int}
      */
     private function applySelectiveRecordRevert(
@@ -1696,7 +1776,8 @@ final class ImportService
         array $allJournals,
         array &$updatedJournals,
         array &$transferredBackups,
-        array &$notices
+        array &$notices,
+        ?array &$removedNamesOut = null
     ): array {
         $createdMap = [];
         foreach ($created as $e) {
@@ -1768,6 +1849,9 @@ final class ImportService
                 if (ImportJournal::hashValue($rec) === (string) $entry['hash']) {
                     $changed = true;
                     $removed++;
+                    if ($removedNamesOut !== null && $liveName !== '') {
+                        $removedNamesOut[] = $liveName;
+                    }
                     continue;
                 }
                 $keptEdited++;
@@ -1964,24 +2048,31 @@ final class ImportService
     }
 
     /**
-     * Pre-write check: reject if any payload selector name already exists in the
-     * site design store with different content and is not exclusively owned by this post.
+     * Pre-write analysis of existing site selectors matching incoming CSS rules:
+     * - Same plugin-created selector name + payload signature equal to the creation
+     *   signature => reuse the site's current version untouched (even if edited by the
+     *   user) and list edited ones so the caller reports them clearly.
+     * - Same name + different payload signature and not exclusively owned by this post
+     *   => conflict (real collision).
+     * - Names not created by this plugin => conflict.
      *
      * @param array{selectors: list<array<string, mixed>>, selectorCollections: list<string>, variables: list<array<string, mixed>>, variableCollections: list<string>} $beforeStore
-     * @param array<string, string>            $incomingCssHashes
-     * @param array<string, mixed>|null        $previousCompleted
-     * @param array<int, array<string, mixed>> $allJournals
-     * @return list<string>
+     * @param array<string, string>                                                $incomingCssHashes
+     * @param array<string, mixed>|null                                            $previousCompleted
+     * @param array<int, array<string, mixed>>                                     $allJournals
+     * @param array<string, array{id: string, hash: string, cssHash: string}>      $selectorRegistry
+     * @return array{conflicts: list<string>, reusedNames: list<string>, reusedEditedNames: list<string>}
      */
-    private function findUnownedSelectorConflicts(
+    private function analyzeExistingSelectors(
         int $targetPostId,
         array $beforeStore,
         array $incomingCssHashes,
         ?array $previousCompleted,
-        array $allJournals
+        array $allJournals,
+        array $selectorRegistry
     ): array {
         if ($incomingCssHashes === [] || $beforeStore['selectors'] === []) {
-            return [];
+            return ['conflicts' => [], 'reusedNames' => [], 'reusedEditedNames' => []];
         }
 
         $thisPostOwnedIds = [];
@@ -1995,8 +2086,22 @@ final class ImportService
 
         $otherUsers = $this->indexOtherPostJournalUsers($targetPostId, $allJournals)['selectors'];
 
-        /** @var array<string, array{hash: string, cssHash: string}> $pluginKnownCreators */
-        $pluginKnownCreators = [];
+        /** @var array<string, array{hash: string, cssHash: string}> $pluginKnownById */
+        $pluginKnownById = [];
+        /** @var array<string, array{hash: string, cssHash: string}> $pluginKnownByName */
+        $pluginKnownByName = [];
+
+        foreach ($selectorRegistry as $regName => $regEntry) {
+            $pluginKnownById[$regEntry['id']] = [
+                'hash' => $regEntry['hash'],
+                'cssHash' => $regEntry['cssHash'],
+            ];
+            $pluginKnownByName[$regName] = [
+                'hash' => $regEntry['hash'],
+                'cssHash' => $regEntry['cssHash'],
+            ];
+        }
+
         foreach ($allJournals as $journalRec) {
             foreach (is_array($journalRec['createdSelectors'] ?? null) ? $journalRec['createdSelectors'] : [] as $entry) {
                 if (
@@ -2005,15 +2110,23 @@ final class ImportService
                     && is_string($entry['hash'] ?? null) && $entry['hash'] !== ''
                     && is_string($entry['cssHash'] ?? null) && $entry['cssHash'] !== ''
                 ) {
-                    $pluginKnownCreators[$entry['id']] = [
+                    $sig = [
                         'hash' => $entry['hash'],
                         'cssHash' => $entry['cssHash'],
                     ];
+                    $pluginKnownById[$entry['id']] = $sig;
+                    $entryName = is_string($entry['name'] ?? null) ? $entry['name'] : '';
+                    if ($entryName !== '') {
+                        $pluginKnownByName[$entryName] = $sig;
+                    }
                 }
             }
         }
 
         $conflicts = [];
+        $reusedNames = [];
+        $reusedEditedNames = [];
+
         foreach ($beforeStore['selectors'] as $sel) {
             $selId = is_string($sel['id'] ?? null) ? $sel['id'] : '';
             $selName = is_string($sel['name'] ?? null) ? $sel['name'] : '';
@@ -2022,17 +2135,19 @@ final class ImportService
             }
 
             $incomingHash = $incomingCssHashes[$selName];
+            $known = $pluginKnownById[$selId] ?? ($pluginKnownByName[$selName] ?? null);
 
-            // Identical unmodified plugin selector => safe reuse (recorded as "used").
-            if (
-                isset($pluginKnownCreators[$selId])
-                && $pluginKnownCreators[$selId]['cssHash'] === $incomingHash
-                && ImportJournal::hashValue($sel) === $pluginKnownCreators[$selId]['hash']
-            ) {
+            // Same plugin-created selector name + creation CSS signature matches incoming payload
+            // => reuse the site's current version untouched so user edits always win.
+            if ($known !== null && $known['cssHash'] === $incomingHash) {
+                $reusedNames[] = $selName;
+                if (ImportJournal::hashValue($sel) !== $known['hash']) {
+                    $reusedEditedNames[] = $selName;
+                }
                 continue;
             }
 
-            // Exclusively owned by this post (and no other post uses it) => allowed to update.
+            // Different payload signature: only allowed if exclusively owned by this post.
             $exclusivelyOwned = $targetPostId > 0
                 && isset($thisPostOwnedIds[$selId])
                 && empty($otherUsers[$selId])
@@ -2044,7 +2159,141 @@ final class ImportService
             $conflicts[] = $selName;
         }
 
-        return array_values(array_unique($conflicts));
+        return [
+            'conflicts' => array_values(array_unique($conflicts)),
+            'reusedNames' => array_values(array_unique($reusedNames)),
+            'reusedEditedNames' => array_values(array_unique($reusedEditedNames)),
+        ];
+    }
+
+    /**
+     * Strip dialect CSS rules belonging to reused selectors (including inside `@media`
+     * blocks and matching `@keyframes`) before passing `<style>` to Oxygen's importer
+     * so existing (possibly user-edited) site selectors remain untouched.
+     *
+     * @param list<string> $reusedNames
+     */
+    private function stripSelectorRulesFromCss(string $dialectCss, array $reusedNames): string
+    {
+        if (trim($dialectCss) === '' || $reusedNames === []) {
+            return $dialectCss;
+        }
+        $reusedSet = array_fill_keys($reusedNames, true);
+        $tokenizer = new CssTokenizer($dialectCss);
+        return trim($this->filterCssStatementsExcludingSelectors($tokenizer, $reusedSet));
+    }
+
+    /**
+     * @param array<string, true> $excludedNames
+     */
+    private function filterCssStatementsExcludingSelectors(CssTokenizer $tokenizer, array $excludedNames): string
+    {
+        $out = [];
+        while (($tok = $tokenizer->peek()) !== null) {
+            $type = $tok['type'];
+            if ($type === CssTokenizer::T_RBRACE) {
+                $tokenizer->next();
+                break;
+            }
+            if ($type === CssTokenizer::T_WS || $type === CssTokenizer::T_SEMI || $type === CssTokenizer::T_CDO || $type === CssTokenizer::T_CDC) {
+                $tokenizer->next();
+                continue;
+            }
+            if ($type === CssTokenizer::T_AT) {
+                $atTok = $tokenizer->next();
+                $atRaw = $atTok !== null ? $atTok['raw'] : '';
+                $atName = $atTok !== null ? $atTok['value'] : '';
+                [$preludeTokens, $delim] = $this->readTokensUntilBlockOrSemi($tokenizer);
+                $preludeRaw = trim($this->joinRawTokens($preludeTokens));
+                if ($delim !== CssTokenizer::T_LBRACE) {
+                    if ($delim === CssTokenizer::T_SEMI) {
+                        $tokenizer->next();
+                    }
+                    $out[] = $atRaw . ($preludeRaw !== '' ? ' ' . $preludeRaw : '') . ';';
+                    continue;
+                }
+                $tokenizer->next();
+                if ($atName === 'keyframes' || str_ends_with($atName, '-keyframes')) {
+                    $bodyRaw = $this->readBlockBodyRaw($tokenizer);
+                    $kfName = '';
+                    foreach ($preludeTokens as $pt) {
+                        if ($pt['type'] === CssTokenizer::T_IDENT || $pt['type'] === CssTokenizer::T_STRING) {
+                            $kfName = $pt['value'];
+                            break;
+                        }
+                    }
+                    if ($kfName !== '' && (isset($excludedNames[$kfName]) || isset($excludedNames['@keyframes ' . $kfName]))) {
+                        continue;
+                    }
+                    $out[] = $atRaw . ($preludeRaw !== '' ? ' ' . $preludeRaw : '') . " {\n" . trim($bodyRaw) . "\n}";
+                } elseif ($atName === 'media') {
+                    $inner = trim($this->filterCssStatementsExcludingSelectors($tokenizer, $excludedNames));
+                    if ($inner !== '') {
+                        $out[] = $atRaw . ($preludeRaw !== '' ? ' ' . $preludeRaw : '') . " {\n" . $inner . "\n}";
+                    }
+                } else {
+                    $bodyRaw = $this->readBlockBodyRaw($tokenizer);
+                    $out[] = $atRaw . ($preludeRaw !== '' ? ' ' . $preludeRaw : '') . ' {' . $bodyRaw . '}';
+                }
+                continue;
+            }
+
+            [$selTokens, $delim] = $this->readTokensUntilBlockOrSemi($tokenizer);
+            if ($delim !== CssTokenizer::T_LBRACE) {
+                if ($delim === CssTokenizer::T_SEMI) {
+                    $tokenizer->next();
+                }
+                continue;
+            }
+            $tokenizer->next();
+            $bodyRaw = $this->readBlockBodyRaw($tokenizer);
+
+            $rootClass = null;
+            for ($i = 0, $cnt = count($selTokens); $i < $cnt; $i++) {
+                if ($selTokens[$i]['type'] === CssTokenizer::T_WS) {
+                    continue;
+                }
+                if ($selTokens[$i]['type'] === CssTokenizer::T_DELIM && $selTokens[$i]['raw'] === '.' && $i + 1 < $cnt && $selTokens[$i + 1]['type'] === CssTokenizer::T_IDENT) {
+                    $rootClass = $selTokens[$i + 1]['value'];
+                }
+                break;
+            }
+            if ($rootClass !== null && isset($excludedNames[$rootClass])) {
+                continue;
+            }
+            $out[] = trim($this->joinRawTokens($selTokens)) . ' {' . $bodyRaw . '}';
+        }
+        return implode("\n", $out);
+    }
+
+    private function readBlockBodyRaw(CssTokenizer $tokenizer): string
+    {
+        $depth = 1;
+        $raw = '';
+        while (($tok = $tokenizer->next()) !== null) {
+            if ($tok['type'] === CssTokenizer::T_LBRACE) {
+                $depth++;
+            } elseif ($tok['type'] === CssTokenizer::T_RBRACE) {
+                $depth--;
+                if ($depth === 0) {
+                    break;
+                }
+            }
+            $raw .= $tok['raw'];
+        }
+        return $raw;
+    }
+
+    /**
+     * @param list<array{type: string, raw: string, value: string}> $tokens
+     */
+    private function joinRawTokens(array $tokens): string
+    {
+        $out = '';
+        foreach ($tokens as $tok) {
+            $out .= $tok['raw'];
+        }
+        return $out;
     }
 
     /**

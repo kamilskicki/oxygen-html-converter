@@ -9,6 +9,7 @@ Imported pages are stored in Oxygen's native document tree, selectors, variables
 - WordPress **6.9+**
 - PHP **8.2+** with `dom` and `libxml` extensions
 - Oxygen Builder **6.2+** running in Oxygen mode with **Oxygen → Settings → Agents & MCP** enabled
+- **Chromium-based browser** (Chrome, Edge, Brave, Opera, or Chromium) for the **Tools → HTML to Oxygen** beta admin screen (required for deterministic CSS compilation; non-Chromium browsers show a notice and disable Analyze)
 
 Oxygen 6.1 and Breakdance mode are not supported.
 
@@ -40,10 +41,10 @@ Oxygen 6.1 and Breakdance mode are not supported.
 From the plugin's **source repository** (the `bin/` CLI and Playwright dependencies are excluded from the installable WordPress plugin release ZIP), you can compile a local HTML file to Oxygen dialect with Playwright/Chromium:
 
 ```bash
-node bin/ohc-compile.cjs page.html --out out/
+node bin/ohc-compile.cjs page.html --out out/ [--base-url https://example.com/] [--allow-failed-resources]
 ```
 
-This writes `out/dialect.html`, `out/leftover.css`, `out/compiled.html`, and `out/report.json`.
+This writes `out/dialect.html`, `out/leftover.css`, `out/compiled.html`, and `out/report.json`. By default the CLI exits non-zero if any stylesheet or allowed script fails to load (including Tailwind CDN failures); pass `--allow-failed-resources` to override. `--scripts=all` is available in the CLI only and marked **experimental**.
 
 When WordPress 6.9+ Abilities API is available, the plugin registers two MCP-exposed abilities under category `oxygen-html-converter`:
 
@@ -52,9 +53,13 @@ When WordPress 6.9+ Abilities API is available, the plugin registers two MCP-exp
 
 ## Known Limits
 
-- **Scripts removed**: Interactive JS behavior (icon loaders, counters, toggles) does not run on imported pages. Selecting *Run page scripts to capture final state* during analysis captures the post-script DOM snapshot in an isolated hydration frame before stripping all scripts and compiling in a second scriptless frame. Chromium (with Site Isolation) is recommended when analyzing untrusted pages in this mode.
+- **Browser requirement (beta)**: The **Tools → HTML to Oxygen** admin screen supports Chromium-based browsers only for the `1.0.0-beta.1` release to avoid cross-engine CSSOM/UA metric divergence.
+- **Scripts removed**: Interactive JS behavior (counters, toggles, custom scripts) does not run on imported pages. In the admin UI, analysis supports **Tailwind + icon libraries** (default) and **None**; the CLI additionally retains `--scripts=all` as an **experimental** option.
+- **RTL & logical properties**: `dir` and `lang` from `<html>`/`<body>` are preserved onto the imported root wrapper, logical properties and RTL list indentation are handled, and `inset-inline*` rules under RTL route cleanly to `leftoverCss` where Oxygen's native mapper assumes LTR.
+- **Shadow DOM & custom elements**: Open declarative shadow roots are flattened with scoped `<style>` rules; closed shadow roots and empty custom elements emit a loud warning in the report.
 - **Breakpoint snapping**: By default, width queries within 1px of an Oxygen breakpoint edge (such as `max-width: 768px` vs Oxygen's `767px`) snap to the Oxygen band and are listed in the report. Enable **Strict breakpoints** to keep them verbatim in leftover CSS instead.
-- **Remote assets**: External image and font URLs remain remote; cross-origin stylesheets without CORS headers cannot be read in the browser sandbox and are reported.
+- **Remote & relative assets**: External image, font, and CSS URLs remain remote (protocol-relative `//` URLs normalize to `https://`; `@import` is restricted to web-font hosts `fonts.googleapis.com`, `fonts.bunny.net`, `use.typekit.net`, and `rsms.me/inter`, filterable via `oxy_html_converter_allowed_import_hosts`). Relative URLs are listed in the report as unable to resolve on the site unless rewritten or compiled with CLI `--base-url`. Failed stylesheets or allowed scripts trigger an error state in the admin UI requiring an explicit "Continue anyway" confirmation before import.
+- **Shared classes edited in Oxygen**: When you edit a plugin-created class in Oxygen, later imports of the same design reuse your edited class untouched (via `ohc_selector_registry` creation signatures) and list the reused edited classes in notices; real name collisions with different rules or non-plugin-created classes are still rejected with `selector_conflict`.
 - **Legacy 0.9.x pages**: Pages imported by `0.9.x` stored runtime CSS in `_oxy_html_converter_page_styles` and `oxy_html_converter_global_styles`. A read-only `LegacyStyleEmitter` keeps emitting that CSS while such data exists, and shows a per-user dismissible admin notice + **Legacy styles** section on the tool page. Re-importing a legacy page automatically retires its `_oxy_html_converter_page_styles` meta into the import journal (restored if you undo). Keep the plugin active until all legacy pages are re-imported.
 
 ## Development & Tests

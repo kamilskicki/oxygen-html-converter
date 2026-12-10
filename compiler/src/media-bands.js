@@ -250,15 +250,17 @@ function evalPureWidthMediaAtPx(cond, w) {
 }
 
 function createMediaProbeIframe() {
-  const iframe = document.createElement('iframe');
-  iframe.setAttribute('aria-hidden', 'true');
-  iframe.style.cssText = 'position:fixed;left:-99999px;top:-99999px;width:1440px;height:600px;visibility:hidden;pointer-events:none;border:0;';
-  document.documentElement.appendChild(iframe);
+  const iframe = SAFE_DOM.createElement(document, 'iframe');
+  SAFE_DOM.setAttr(iframe, 'aria-hidden', 'true');
+  SAFE_DOM.style(iframe).cssText = 'position:fixed;left:-99999px;top:-99999px;width:1440px;height:600px;visibility:hidden;pointer-events:none;border:0;';
+  const docEl = SAFE_DOM.docEl(document);
+  SAFE_DOM.appendChild(docEl, iframe);
   try {
     const doc = iframe.contentDocument;
     const win = iframe.contentWindow;
     if (!doc || !win) {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      const p = SAFE_DOM.parentNode(iframe);
+      if (p) SAFE_DOM.removeChild(p, iframe);
       return null;
     }
     doc.open();
@@ -266,7 +268,8 @@ function createMediaProbeIframe() {
     doc.close();
     return iframe;
   } catch (e) {
-    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    const p = SAFE_DOM.parentNode(iframe);
+    if (p) SAFE_DOM.removeChild(p, iframe);
     return null;
   }
 }
@@ -376,7 +379,8 @@ async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict
         if (typeof setViewportWidth === 'function' && Math.abs((window.innerWidth || 0) - w) > 0.5) {
           await setViewportWidth(w);
         }
-        void document.documentElement.offsetWidth;
+        const dEl = SAFE_DOM.docEl(document);
+        if (dEl) void dEl.offsetWidth;
         canUseMatchMedia = Math.abs((window.innerWidth || 0) - w) <= 1;
       }
       for (let i = 0; i < pureStacks.length; i++) {
@@ -402,8 +406,9 @@ async function evaluateMediaStacks(uniqueStacks, bands, setViewportWidth, strict
       }
     }
   } finally {
-    if (probeIframe && probeIframe.parentNode) {
-      probeIframe.parentNode.removeChild(probeIframe);
+    if (probeIframe) {
+      const p = SAFE_DOM.parentNode(probeIframe);
+      if (p) SAFE_DOM.removeChild(p, probeIframe);
     }
   }
 

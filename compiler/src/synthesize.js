@@ -119,6 +119,95 @@ function rewriteKeyframesInDeclarations(rootFin, allFins, keyframes, prefix) {
   return usedKfList;
 }
 
+function rewritePropertyRulesInDeclarations(rootFin, allFins, propertyRules, usedKeyframes, prefix) {
+  if (!propertyRules || propertyRules.length === 0) return [];
+  const pfx = prefix || 'ohc-';
+  const requiredVarPrefix = '--' + pfx;
+  const renameMap = new Map();
+  const usedNewNames = new Map();
+  const rewrittenRules = [];
+
+  for (let i = 0; i < propertyRules.length; i++) {
+    const pr = propertyRules[i];
+    if (!pr || !pr.name || !pr.name.startsWith('--')) continue;
+    const oldName = pr.name;
+    let newName = oldName;
+    if (!oldName.startsWith(requiredVarPrefix)) {
+      const bodyOnly = pr.cssText.replace(/^@property\s+--[^\s{]+/i, '').trim();
+      const slug = sanitizeSemantic(oldName.slice(2)) || 'prop';
+      const fullHash = hashBase36(oldName + '|' + bodyOnly, 10);
+      let len = 5;
+      newName = requiredVarPrefix + slug + '-' + fullHash.slice(0, len);
+      while (usedNewNames.has(newName) && usedNewNames.get(newName) !== bodyOnly && len < fullHash.length) {
+        len++;
+        newName = requiredVarPrefix + slug + '-' + fullHash.slice(0, len);
+      }
+      usedNewNames.set(newName, bodyOnly);
+      renameMap.set(oldName, newName);
+      rewrittenRules.push({
+        oldName,
+        name: newName,
+        cssText: '@property ' + newName + ' ' + bodyOnly
+      });
+    } else {
+      rewrittenRules.push(pr);
+    }
+  }
+
+  if (renameMap.size === 0) return rewrittenRules;
+
+  function rewriteVarRefsInText(val) {
+    if (!val || val.indexOf('--') === -1) return val;
+    let out = val;
+    for (const [oldName, newName] of renameMap.entries()) {
+      if (out.indexOf(oldName) !== -1) {
+        const re = new RegExp(oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-zA-Z0-9_-])', 'g');
+        out = out.replace(re, newName);
+      }
+    }
+    return out;
+  }
+
+  const allWithRoot = [rootFin].concat(allFins);
+  for (let i = 0; i < allWithRoot.length; i++) {
+    const fin = allWithRoot[i];
+    for (let b = 0; b < fin.compressedBands.length; b++) {
+      for (const pMap of fin.compressedBands[b].values()) {
+        for (const [p, e] of Array.from(pMap.entries())) {
+          if (e && e.value && e.value.indexOf('--') !== -1) {
+            e.value = rewriteVarRefsInText(e.value);
+          }
+          if (renameMap.has(p)) {
+            pMap.delete(p);
+            pMap.set(renameMap.get(p), e);
+          }
+        }
+      }
+    }
+    if (fin.compressedLeftover) {
+      for (let k = 0; k < fin.compressedLeftover.length; k++) {
+        const it = fin.compressedLeftover[k];
+        if (it.value && it.value.indexOf('--') !== -1) {
+          it.value = rewriteVarRefsInText(it.value);
+        }
+        if (renameMap.has(it.prop)) {
+          it.prop = renameMap.get(it.prop);
+        }
+      }
+    }
+  }
+
+  if (usedKeyframes) {
+    for (let i = 0; i < usedKeyframes.length; i++) {
+      if (usedKeyframes[i].cssText && usedKeyframes[i].cssText.indexOf('--') !== -1) {
+        usedKeyframes[i].cssText = rewriteVarRefsInText(usedKeyframes[i].cssText);
+      }
+    }
+  }
+
+  return rewrittenRules;
+}
+
 function collectUsedFontFaces(rootFin, allFins, fontFaces) {
   if (!fontFaces || fontFaces.length === 0) return [];
   const usedFamilies = new Set();

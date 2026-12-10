@@ -110,7 +110,28 @@
         var hiddenCount = hasFacts ? Number(facts.hiddenElements) || 0 : Number(report.hiddenElements) || 0;
         var externalHosts = hasFacts && Array.isArray(facts.externalHosts) ? facts.externalHosts : [];
         var externalUrls = hasFacts && Array.isArray(facts.externalUrls) ? facts.externalUrls : [];
+        var relativeUrls = hasFacts && Array.isArray(facts.relativeUrls)
+            ? facts.relativeUrls
+            : ((report.relativeUrls && Array.isArray(report.relativeUrls.urls)) ? report.relativeUrls.urls : []);
+        var failedResources = Array.isArray(report.failedResources) ? report.failedResources : [];
         var nonPrefixed = hasFacts && Array.isArray(facts.nonPrefixedClasses) ? facts.nonPrefixedClasses : [];
+
+        // M7: Failed external resources error callout at top of report
+        if (failedResources.length > 0) {
+            var failBox = el('div', 'ohc-failed-resources-box');
+            failBox.setAttribute('role', 'alert');
+            failBox.appendChild(el('h3', '', strings.failedResourcesHeading || 'Failed external resources (output may be unstyled)'));
+            var failUl = el('ul', 'ohc-report-list');
+            for (var fi = 0; fi < failedResources.length; fi++) {
+                var fr = failedResources[fi] || {};
+                var kind = fr.kind ? '[' + String(fr.kind) + '] ' : '';
+                var url = fr.url ? String(fr.url) : '(unknown URL)';
+                var reason = fr.reason ? ' — ' + String(fr.reason) : '';
+                failUl.appendChild(el('li', '', kind + url + reason));
+            }
+            failBox.appendChild(failUl);
+            container.appendChild(failBox);
+        }
 
         container.appendChild(el('h3', '', strings.summaryHeading || 'Payload summary (verified)'));
 
@@ -168,6 +189,22 @@
             hostLines,
             strings.noIssues || 'None'
         );
+
+        // L4: Relative URLs that will not resolve on the WordPress site
+        if (relativeUrls.length > 0) {
+            var relLines = [
+                fmt(
+                    strings.relativeUrlsSummary || '{count} relative URL(s) will not resolve on the site unless rewritten:',
+                    { count: relativeUrls.length }
+                )
+            ].concat(relativeUrls.slice(0, 15));
+            appendListSection(
+                container,
+                strings.relativeUrlsHeading || 'Relative URLs (will not resolve on the site)',
+                relLines,
+                ''
+            );
+        }
 
         // Approximated breakpoints (snapped by 1px)
         var snapped = Array.isArray(breakpoints.snapped) ? breakpoints.snapped : [];

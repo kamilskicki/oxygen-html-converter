@@ -1325,6 +1325,154 @@ final class ImportServiceTest extends TestCase
         $this->assertArrayNotHasKey('idempotentReplay', $retried->counts);
     }
 
+    /**
+     * Regression for C6 M1 (all three policy cases + ThreePageOwnershipPocTest):
+     * 1. Plugin-created selector edited in Oxygen + later import with SAME creation signature
+     *    => reuses the site's current edited version untouched and reports reusedEditedSelectors + notice
+     *       (even if earlier creating posts were undone, via ohc_selector_registry).
+     * 2. Same selector name + DIFFERENT creation signature without exclusive ownership
+     *    => aborts with selector_conflict (real collision).
+     * 3. Pre-existing selector NOT created by this plugin
+     *    => aborts with selector_conflict.
+     */
+    public function testM1EditedSharedClassReuseConflictAndNonPluginRejection(): void
+    {
+        $this->runtime->htmlToPageHandler = function (int $pid, string $html, array $args, FakeOxygenRuntime $rt): array {
+            $marker = preg_match('/\bdata-ohc-import="([^"]+)"/', $html, $m) === 1 ? $m[1] : '';
+            $nodeId = 300 + count($rt->htmlToPageCalls);
+            $tree = $rt->trees[$pid] ?? ['root' => ['id' => 1, 'data' => ['type' => 'root', 'properties' => []], 'children' => []], '_nextNodeId' => 200, 'status' => 'exported'];
+            $tree['root']['children'][] = [
+                'id' => $nodeId,
+                'data' => [
+                    'type' => 'OxygenElements\\Container',
+                    'properties' => [
+                        'settings' => ['advanced' => ['attributes' => [['name' => 'data-ohc-import', 'value' => $marker]]]],
+                    ],
+                ],
+                'children' => [],
+            ];
+            $rt->trees[$pid] = $tree;
+
+            $col = (string) ($args['collection'] ?? 'Imported HTML');
+            if (!in_array($col, $rt->designStore['selectorCollections'], true)) {
+                $rt->designStore['selectorCollections'][] = $col;
+            }
+
+            $created = 0;
+            if (preg_match_all('/\.([a-zA-Z0-9_-]+)\s*\{([^}]*)\}/', $html, $matches, PREG_SET_ORDER)) {
+                foreach ($matches as $rule) {
+                    $name = $rule[1];
+                    $body = trim($rule[2]);
+                    $found = false;
+                    foreach ($rt->designStore['selectors'] as $idx => $s) {
+                        if (($s['name'] ?? '') === $name) {
+                            // Oxygen overwrites existing selector if CSS rule is passed!
+                            $rt->designStore['selectors'][$idx]['properties']['breakpoint_base']['custom_css'] = $body;
+                            $found = true;
+                            break;
+                        }
+                    }
+                    if (!$found) {
+                        $rt->designStore['selectors'][] = [
+                            'id' => 'sel-' . $name . '-' . count($rt->designStore['selectors']),
+                            'name' => $name,
+                            'type' => 'class',
+                            'collection' => $col,
+                            'properties' => ['breakpoint_base' => ['custom_css' => $body]],
+                        ];
+                        $created++;
+                    }
+                }
+            }
+
+            return [
+                'success' => true,
+                'inserted_element_ids' => [$nodeId],
+                'created_selectors' => $created,
+                'created_variables' => 0,
+                'created_blocks' => [],
+                'warnings' => [],
+            ];
+        };
+
+        $sharedPayload = new DialectPayload(
+            '<div class="ohc-card-1a2b3">Card</div>',
+            '.ohc-card-1a2b3 { color: #111; padding: 12px; }'
+        );
+
+        // Import Page A and Page B sharing ohc-card-1a2b3
+        $resA = $this->service->import($sharedPayload, ImportTarget::createDraft('Page A', 'page'));
+        $resB = $this->service->import($sharedPayload, ImportTarget::createDraft('Page B', 'page'));
+        $this->assertTrue($resA->success);
+        $this->assertTrue($resB->success);
+
+        // User edits ohc-card-1a2b3 in Oxygen to #ff0000
+        foreach ($this->runtime->designStore['selectors'] as $idx => $s) {
+            if (($s['name'] ?? '') === 'ohc-card-1a2b3') {
+                $this->runtime->designStore['selectors'][$idx]['properties']['breakpoint_base']['custom_css'] = 'color: #ff0000; padding: 24px;';
+            }
+        }
+
+        // Undo Page A -> edited class MUST survive
+        $undoA = $this->service->undo($resA->postId);
+        $this->assertTrue($undoA->success);
+
+        // Case 1a: Import Page C with SAME payload signature -> REUSES edited site version untouched!
+        $resC = $this->service->import($sharedPayload, ImportTarget::createDraft('Page C', 'page'));
+        $this->assertTrue($resC->success, 'Same design re-import after edit must reuse edited class: ' . (string) $resC->error);
+        $this->assertSame(1, $resC->counts['reusedEditedSelectors'] ?? 0);
+        $this->assertNotEmpty(array_filter(
+            $resC->notices,
+            static fn (string $n): bool => str_contains($n, 'ohc-card-1a2b3') && str_contains($n, 'edited on this site')
+        ));
+        // User edit MUST remain intact (rule was stripped from <style> sent to Oxygen)
+        $storedCard = array_values(array_filter(
+            $this->runtime->designStore['selectors'],
+            static fn (array $s): bool => ($s['name'] ?? '') === 'ohc-card-1a2b3'
+        ));
+        $this->assertCount(1, $storedCard);
+        $this->assertSame('color: #ff0000; padding: 24px;', $storedCard[0]['properties']['breakpoint_base']['custom_css']);
+
+        // Case 2: Same selector name with DIFFERENT payload CSS -> real collision -> selector_conflict!
+        $collidingPayload = new DialectPayload(
+            '<div class="ohc-card-1a2b3">Different</div>',
+            '.ohc-card-1a2b3 { color: #0000ff; background: yellow; }'
+        );
+        $collision = $this->service->import($collidingPayload, ImportTarget::createDraft('Page D', 'page'));
+        $this->assertFalse($collision->success);
+        $this->assertSame('selector_conflict', $collision->errorCode);
+
+        // Undo Page B and Page C -> edited selector STILL kept in designStore AND ohc_selector_registry
+        $this->assertTrue($this->service->undo($resB->postId)->success);
+        $this->assertTrue($this->service->undo($resC->postId)->success);
+        $storedAfterAllUndos = array_values(array_filter(
+            $this->runtime->designStore['selectors'],
+            static fn (array $s): bool => ($s['name'] ?? '') === 'ohc-card-1a2b3'
+        ));
+        $this->assertCount(1, $storedAfterAllUndos);
+        $this->assertSame('color: #ff0000; padding: 24px;', $storedAfterAllUndos[0]['properties']['breakpoint_base']['custom_css']);
+
+        // Case 1b: Even after ALL earlier posts were undone, importing the same design STILL reuses edited class via registry!
+        $resE = $this->service->import($sharedPayload, ImportTarget::createDraft('Page E', 'page'));
+        $this->assertTrue($resE->success, 'Registry must still recognize plugin-created edited class after all prior posts undone');
+        $this->assertSame(1, $resE->counts['reusedEditedSelectors'] ?? 0);
+
+        // Case 3: Pre-existing selector NOT created by this plugin -> ALWAYS rejected with selector_conflict!
+        $this->runtime->designStore['selectors'][] = [
+            'id' => 'user-manual-1',
+            'name' => 'ohc-manual-class',
+            'type' => 'class',
+            'collection' => 'Default',
+            'properties' => ['breakpoint_base' => ['custom_css' => 'color: green;']],
+        ];
+        $foreignConflict = $this->service->import(
+            new DialectPayload('<div class="ohc-manual-class">X</div>', '.ohc-manual-class { color: green; }'),
+            ImportTarget::createDraft('Page F', 'page')
+        );
+        $this->assertFalse($foreignConflict->success);
+        $this->assertSame('selector_conflict', $foreignConflict->errorCode);
+    }
+
     private function createExistingPostWithUserSections(): int
     {
         $postId = (int) wp_insert_post([

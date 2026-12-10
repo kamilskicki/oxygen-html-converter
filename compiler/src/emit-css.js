@@ -138,6 +138,69 @@ function sanitizeCssValueForEmit(val) {
   return out;
 }
 
+function compactTransition(pMap) {
+  if (pMap.has('transition')) return;
+  const tb = pMap.get('transition-behavior');
+  if (tb && tb.value !== 'normal' && tb.value !== 'initial') return;
+  const ep = pMap.get('transition-property');
+  const ed = pMap.get('transition-duration');
+  if (!ep || !ed) return;
+  const et = pMap.get('transition-timing-function');
+  const el = pMap.get('transition-delay');
+  const present = [ep, ed];
+  if (et) present.push(et);
+  if (el) present.push(el);
+  for (let i = 0; i < present.length; i++) {
+    const e = present[i];
+    if (e.important !== ep.important) return;
+    if (e.afterShorthand || e.isVarShorthand) return;
+    if (!e.value || e.value.indexOf('var(') !== -1) return;
+    if (/^(?:inherit|initial|unset|revert|revert-layer)$/i.test(e.value.trim())) return;
+  }
+
+  const props = splitTopLevelCommas(ep.value);
+  const durs = splitTopLevelCommas(ed.value);
+  const tfs = et ? splitTopLevelCommas(et.value) : ['ease'];
+  const dels = el ? splitTopLevelCommas(el.value) : ['0s'];
+  if (props.length === 0 || durs.length === 0 || tfs.length === 0 || dels.length === 0) return;
+
+  const n = props.length;
+  if ((durs.length !== 1 && durs.length !== n) || (tfs.length !== 1 && tfs.length !== n) || (dels.length !== 1 && dels.length !== n)) {
+    return;
+  }
+
+  if (n === 1 && props[0].toLowerCase() === 'none' && (durs[0] === '0s' || durs[0] === '0ms') && (dels[0] === '0s' || dels[0] === '0ms')) {
+    pMap.delete('transition-property');
+    pMap.delete('transition-duration');
+    pMap.delete('transition-timing-function');
+    pMap.delete('transition-delay');
+    if (tb) pMap.delete('transition-behavior');
+    pMap.set('transition', { value: 'none', important: ep.important, isVarShorthand: false, afterShorthand: false });
+    return;
+  }
+
+  const items = [];
+  for (let i = 0; i < n; i++) {
+    const p = props[i];
+    const d = durs[i % durs.length];
+    const t = tfs[i % tfs.length];
+    const dl = dels[i % dels.length];
+    const hasDelay = dl !== '0s' && dl !== '0ms';
+    const hasCustomEase = t.toLowerCase() !== 'ease';
+    let seg = p + ' ' + d;
+    if (hasCustomEase) seg += ' ' + t;
+    if (hasDelay) seg += ' ' + dl;
+    items.push(seg);
+  }
+
+  pMap.delete('transition-property');
+  pMap.delete('transition-duration');
+  pMap.delete('transition-timing-function');
+  pMap.delete('transition-delay');
+  if (tb) pMap.delete('transition-behavior');
+  pMap.set('transition', { value: items.join(', '), important: ep.important, isVarShorthand: false, afterShorthand: false });
+}
+
 function formatDeclList(rawMap) {
   const pMap = new Map(rawMap);
   if (!pMap.has('padding')) compactFourSides(pMap, 'padding-', '', 'padding');
@@ -145,6 +208,7 @@ function formatDeclList(rawMap) {
   if (!pMap.has('border-radius')) compactBorderRadius(pMap);
   compactInset(pMap);
   compactBorders(pMap);
+  compactTransition(pMap);
   if (!pMap.has('gap')) compactPair(pMap, 'row-gap', 'column-gap', 'gap');
   if (!pMap.has('overflow') && pMap.has('overflow-x') && pMap.has('overflow-y') &&
       pMap.get('overflow-x').value === pMap.get('overflow-y').value) {
@@ -333,7 +397,7 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
           const first = '.' + cCls.split(/\s+/)[0];
           if (childSels.indexOf('> ' + first) === -1) childSels.push('> ' + first);
         } else {
-          const tag = (ctrls[c].tagName || '').toLowerCase();
+          const tag = SAFE_DOM.tagName(ctrls[c]).toLowerCase();
           if (tag && childSels.indexOf('> ' + tag) === -1) childSels.push('> ' + tag);
         }
       }

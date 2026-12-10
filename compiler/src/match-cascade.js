@@ -17,12 +17,12 @@ const FORM_ONLY_PC_RE = /^:(?:disabled|enabled|checked|indeterminate|placeholder
 
 function isTargetRelevantForElement(sel, el) {
   if (!sel || sel.kind === 'self') return true;
-  const tag = el && el.tagName ? el.tagName.toLowerCase() : '';
+  const tag = SAFE_DOM.tagName(el).toLowerCase();
   if (sel.pseudoElement) {
     if (INPUT_ONLY_PE_RE.test(sel.pseudoElement) && !FORM_CONTROL_TAGS.has(tag)) {
       return false;
     }
-    if (sel.pseudoElement.toLowerCase() === '::backdrop' && tag !== 'dialog' && !(el && el.hasAttribute && el.hasAttribute('popover'))) {
+    if (sel.pseudoElement.toLowerCase() === '::backdrop' && tag !== 'dialog' && !SAFE_DOM.hasAttr(el, 'popover')) {
       return false;
     }
   }
@@ -36,17 +36,17 @@ function enumerateBodyElements() {
   const elements = [];
   const elSet = new Set();
   const svgOwnerMap = new Map(); // descendant -> owning <svg>
-  const body = document.body;
+  const body = SAFE_DOM.body(document);
   if (!body) return { elements, elSet, svgOwnerMap };
 
   function walk(node, owningSvg) {
-    const children = node.children;
+    const children = SAFE_DOM.children(node);
     if (!children) return;
     for (let i = 0; i < children.length; i++) {
       const el = children[i];
-      const tag = (el.tagName || '').toLowerCase();
+      const tag = SAFE_DOM.tagName(el).toLowerCase();
       if (SKIP_TAGS.has(tag)) continue;
-      if (el.hasAttribute && (el.hasAttribute('data-ohc-host') || el.hasAttribute('data-ohc-harness'))) continue;
+      if (SAFE_DOM.hasAttr(el, 'data-ohc-host') || SAFE_DOM.hasAttr(el, 'data-ohc-harness')) continue;
       elements.push(el);
       elSet.add(el);
       if (owningSvg) {
@@ -165,10 +165,12 @@ function finalizeWinnerMap(winMap) {
 function findCtxAncestors(subjectEl, analyzed, rootSentinel) {
   const ancSel = analyzed.staticAncestorSelector;
   const comb = analyzed.directCombinator;
+  const docEl = SAFE_DOM.docEl(document);
+  const bodyEl = SAFE_DOM.body(document);
   const out = [];
   const seen = new Set();
   function add(el) {
-    const mapped = (el === document.documentElement || el === document.body) ? rootSentinel : el;
+    const mapped = (el === docEl || el === bodyEl) ? rootSentinel : el;
     if (!seen.has(mapped)) {
       seen.add(mapped);
       out.push(mapped);
@@ -176,44 +178,44 @@ function findCtxAncestors(subjectEl, analyzed, rootSentinel) {
   }
   try {
     if (comb === '>') {
-      const p = subjectEl.parentElement;
-      if (p && p.matches(ancSel)) add(p);
+      const p = SAFE_DOM.parentEl(subjectEl);
+      if (p && SAFE_DOM.matches(p, ancSel)) add(p);
       return out;
     }
     if (comb === '+') {
-      const prev = subjectEl.previousElementSibling;
-      if (prev && prev.matches(ancSel)) add(prev);
+      const prev = SAFE_DOM.prevElSib(subjectEl);
+      if (prev && SAFE_DOM.matches(prev, ancSel)) add(prev);
       return out;
     }
     if (comb === '~') {
-      let prev = subjectEl.previousElementSibling;
+      let prev = SAFE_DOM.prevElSib(subjectEl);
       while (prev) {
-        if (prev.matches(ancSel)) add(prev);
-        prev = prev.previousElementSibling;
+        if (SAFE_DOM.matches(prev, ancSel)) add(prev);
+        prev = SAFE_DOM.prevElSib(prev);
       }
       return out;
     }
     if (analyzed.relation === ' ') {
-      let cur = subjectEl.parentElement;
+      let cur = SAFE_DOM.parentEl(subjectEl);
       while (cur) {
-        if (cur.matches(ancSel)) add(cur);
-        cur = cur.parentElement;
+        if (SAFE_DOM.matches(cur, ancSel)) add(cur);
+        cur = SAFE_DOM.parentEl(cur);
       }
       return out;
     }
     if (analyzed.relation === '+desc' || analyzed.relation === '~desc') {
-      let cur = subjectEl.parentElement;
-      while (cur && cur !== document.documentElement) {
-        let sib = cur.previousElementSibling;
+      let cur = SAFE_DOM.parentEl(subjectEl);
+      while (cur && cur !== docEl) {
+        let sib = SAFE_DOM.prevElSib(cur);
         if (analyzed.relation === '+desc') {
-          if (sib && sib.matches(ancSel)) add(sib);
+          if (sib && SAFE_DOM.matches(sib, ancSel)) add(sib);
         } else {
           while (sib) {
-            if (sib.matches(ancSel)) add(sib);
-            sib = sib.previousElementSibling;
+            if (SAFE_DOM.matches(sib, ancSel)) add(sib);
+            sib = SAFE_DOM.prevElSib(sib);
           }
         }
-        cur = cur.parentElement;
+        cur = SAFE_DOM.parentEl(cur);
       }
       return out;
     }
@@ -249,16 +251,26 @@ function getOrCreateTarget(map, targetKey) {
   return w;
 }
 
-function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, options, reportData) {
+function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, options, reportData, urlTracker) {
   const rootSentinel = { __isRootSentinel: true };
-  const htmlRec = createElementRecord(document.documentElement, -2, false, null);
-  const bodyRec = createElementRecord(document.body, -1, false, null);
+  const docEl = SAFE_DOM.docEl(document);
+  const bodyEl = SAFE_DOM.body(document);
+  const htmlRec = createElementRecord(docEl, -2, false, null);
+  const bodyRec = createElementRecord(bodyEl, -1, false, null);
   const elRecords = new Map();
   const orderedRecords = [];
 
-  // Detect RTL / vertical writing mode per element cheaply (mostly LTR)
-  const docCs = document.body ? window.getComputedStyle(document.body) : null;
-  const docRtl = docCs ? (docCs.direction === 'rtl' || (docCs.writingMode && !docCs.writingMode.startsWith('horizontal'))) : false;
+  // Detect RTL / vertical writing mode on html, body, or any subtree (H2)
+  const htmlCs = docEl ? SAFE_DOM.getComputedStyle(window, docEl) : null;
+  const bodyCs = bodyEl ? SAFE_DOM.getComputedStyle(window, bodyEl) : null;
+  const htmlDirAttr = (SAFE_DOM.getAttr(docEl, 'dir') || '').trim().toLowerCase();
+  const bodyDirAttr = (SAFE_DOM.getAttr(bodyEl, 'dir') || '').trim().toLowerCase();
+  const docRtl = Boolean(
+    htmlDirAttr === 'rtl' ||
+    bodyDirAttr === 'rtl' ||
+    (htmlCs && (htmlCs.direction === 'rtl' || (htmlCs.writingMode && !htmlCs.writingMode.startsWith('horizontal')))) ||
+    (bodyCs && (bodyCs.direction === 'rtl' || (bodyCs.writingMode && !bodyCs.writingMode.startsWith('horizontal'))))
+  );
 
   for (let i = 0; i < bodyInfo.elements.length; i++) {
     const el = bodyInfo.elements[i];
@@ -269,19 +281,41 @@ function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, optio
   }
 
   const allTargetsForUniversal = [htmlRec, bodyRec].concat(orderedRecords);
-  const scratchEl = document.createElement('div');
-  const scratchStyle = scratchEl.style;
+  const scratchEl = SAFE_DOM.createElement(document, 'div');
+  const scratchStyle = SAFE_DOM.style(scratchEl);
 
-  // Track which elements have explicit dir="rtl" or vertical writing-mode
+  // Track which elements have RTL direction or vertical writing-mode (H2)
   const rtlEls = new Set();
   if (docRtl) {
+    if (docEl) rtlEls.add(docEl);
+    if (bodyEl) rtlEls.add(bodyEl);
     for (let i = 0; i < orderedRecords.length; i++) rtlEls.add(orderedRecords[i].el);
   } else {
-    const rtlNodes = document.querySelectorAll('[dir="rtl"]');
+    let rtlNodes = [];
+    try {
+      rtlNodes = SAFE_DOM.docQSA(document, '[dir="rtl" i], [dir="auto" i]');
+    } catch (e) {
+      rtlNodes = SAFE_DOM.docQSA(document, '[dir="rtl"], [dir="RTL"]');
+    }
     for (let i = 0; i < rtlNodes.length; i++) {
       rtlEls.add(rtlNodes[i]);
-      const desc = rtlNodes[i].querySelectorAll('*');
+      const desc = SAFE_DOM.elQSA(rtlNodes[i], '*');
       for (let j = 0; j < desc.length; j++) rtlEls.add(desc[j]);
+    }
+    // Also detect CSS-only direction: rtl or vertical writing-mode in rules
+    const hasCssDirOrWm = styleRules.some(r => r.declarations.some(d =>
+      (d.prop === 'direction' && d.value.toLowerCase() === 'rtl') ||
+      (d.prop === 'writing-mode' && !d.value.toLowerCase().startsWith('horizontal'))
+    ));
+    if (hasCssDirOrWm) {
+      for (let i = 0; i < orderedRecords.length; i++) {
+        const el = orderedRecords[i].el;
+        if (rtlEls.has(el)) continue;
+        const cs = SAFE_DOM.getComputedStyle(window, el);
+        if (cs && (cs.direction === 'rtl' || (cs.writingMode && !cs.writingMode.startsWith('horizontal')))) {
+          rtlEls.add(el);
+        }
+      }
     }
   }
 
@@ -312,7 +346,7 @@ function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, optio
       } else {
         let nodes = null;
         try {
-          nodes = document.querySelectorAll(sel.staticSelector);
+          nodes = SAFE_DOM.docQSA(document, sel.staticSelector);
         } catch (e) {
           continue;
         }
@@ -320,8 +354,8 @@ function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, optio
         matchedRecs = [];
         for (let n = 0; n < nodes.length; n++) {
           const el = nodes[n];
-          if (el === document.documentElement) matchedRecs.push(htmlRec);
-          else if (el === document.body) matchedRecs.push(bodyRec);
+          if (el === docEl) matchedRecs.push(htmlRec);
+          else if (el === bodyEl) matchedRecs.push(bodyRec);
           else {
             const rec = elRecords.get(el);
             if (rec) matchedRecs.push(rec);
@@ -398,16 +432,26 @@ function matchAndCollectCascade(styleRules, mediaEvalMap, bands, bodyInfo, optio
   }
 
   // Apply inline style="" attributes to body, html, and all body elements
+  const explicitBaseUrl = (options && typeof options.baseUrl === 'string' && /^https?:\/\//i.test(options.baseUrl.trim()))
+    ? options.baseUrl.trim()
+    : null;
   const inlineRecords = [htmlRec, bodyRec].concat(orderedRecords);
   let inlineOrderBase = styleRules.length + 10000;
   for (let i = 0; i < inlineRecords.length; i++) {
     const rec = inlineRecords[i];
     const el = rec.el;
-    if (!el || !el.getAttribute) continue;
-    const rawStyleAttr = el.getAttribute('style');
+    if (!el) continue;
+    const rawStyleAttr = SAFE_DOM.getAttr(el, 'style');
     if (!rawStyleAttr || !rawStyleAttr.trim()) continue;
-    const decls = extractDeclarations(el.style, scratchStyle, rawStyleAttr);
+    const elStyle = SAFE_DOM.style(el);
+    if (!elStyle) continue;
+    const decls = extractDeclarations(elStyle, scratchStyle, rawStyleAttr);
     if (decls.length === 0) continue;
+    for (let d = 0; d < decls.length; d++) {
+      if (decls[d] && decls[d].value) {
+        decls[d].value = normalizeAndTrackCssValueUrls(decls[d].value, explicitBaseUrl, urlTracker);
+      }
+    }
     const isRtl = rtlEls.has(el);
     const ruleOrder = ++inlineOrderBase;
     let baseMediaMap = rec.byMedia.get('');
@@ -548,8 +592,8 @@ function applyRevealFixups(styleRules, mediaEvalMap, orderedRecords, bands, rtlE
       let matchesStripped = false;
       let matchesOrig = false;
       try {
-        matchesStripped = rec.el.matches(cand.probeSel);
-        if (matchesStripped) matchesOrig = rec.el.matches(cand.origSel);
+        matchesStripped = SAFE_DOM.matches(rec.el, cand.probeSel);
+        if (matchesStripped) matchesOrig = SAFE_DOM.matches(rec.el, cand.origSel);
       } catch (e) {
         continue;
       }

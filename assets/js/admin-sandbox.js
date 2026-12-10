@@ -1,7 +1,85 @@
 (function (global) {
     'use strict';
 
-    var SVG_HOST_RULE = '\n.ohc-svg{display:inline-flex;width:1em;height:1em}.ohc-svg>svg{width:100%;height:100%}\n';
+    var PLACEHOLDER_BASE = 'https://ohc-placeholder.invalid/';
+
+    // M3: Prototype-cached DOM getters/methods so DOM clobbering (e.g. <img name="body">,
+    // <form name="querySelectorAll">) cannot shadow Document/Element APIs in DOMParser docs.
+    function getGetter(proto, prop) {
+        if (!proto) return null;
+        var cur = proto;
+        while (cur) {
+            var desc = Object.getOwnPropertyDescriptor(cur, prop);
+            if (desc && typeof desc.get === 'function') return desc.get;
+            cur = Object.getPrototypeOf(cur);
+        }
+        return null;
+    }
+
+    var _docHead = typeof Document !== 'undefined' ? getGetter(Document.prototype, 'head') : null;
+    var _docBody = typeof Document !== 'undefined' ? getGetter(Document.prototype, 'body') : null;
+    var _docEl = typeof Document !== 'undefined' ? getGetter(Document.prototype, 'documentElement') : null;
+    var _docTitle = typeof Document !== 'undefined' ? getGetter(Document.prototype, 'title') : null;
+    var _docDoctype = typeof Document !== 'undefined' ? getGetter(Document.prototype, 'doctype') : null;
+    var _docCreateEl = typeof Document !== 'undefined' ? Document.prototype.createElement : null;
+    var _docQSA = typeof Document !== 'undefined' ? Document.prototype.querySelectorAll : null;
+    var _fragQSA = typeof DocumentFragment !== 'undefined' ? DocumentFragment.prototype.querySelectorAll : null;
+    var _elQSA = typeof Element !== 'undefined' ? Element.prototype.querySelectorAll : null;
+    var _elTagName = typeof Element !== 'undefined' ? getGetter(Element.prototype, 'tagName') : null;
+    var _elAttrs = typeof Element !== 'undefined' ? getGetter(Element.prototype, 'attributes') : null;
+    var _elOuterHtml = typeof Element !== 'undefined' ? getGetter(Element.prototype, 'outerHTML') : null;
+    var _elGetAttr = typeof Element !== 'undefined' ? Element.prototype.getAttribute : null;
+    var _elHasAttr = typeof Element !== 'undefined' ? Element.prototype.hasAttribute : null;
+    var _elSetAttr = typeof Element !== 'undefined' ? Element.prototype.setAttribute : null;
+    var _elRemoveAttr = typeof Element !== 'undefined' ? Element.prototype.removeAttribute : null;
+    var _elRemove = typeof Element !== 'undefined' ? Element.prototype.remove : null;
+    var _nodeFirstChild = typeof Node !== 'undefined' ? getGetter(Node.prototype, 'firstChild') : null;
+    var _nodeInsertBefore = typeof Node !== 'undefined' ? Node.prototype.insertBefore : null;
+    var _nodeAppendChild = typeof Node !== 'undefined' ? Node.prototype.appendChild : null;
+    var _nodeTextContent = typeof Node !== 'undefined' ? getGetter(Node.prototype, 'textContent') : null;
+    var _nodeSetTextContent = typeof Node !== 'undefined' && Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')
+        ? Object.getOwnPropertyDescriptor(Node.prototype, 'textContent').set
+        : null;
+    var _tplContent = typeof HTMLTemplateElement !== 'undefined' ? getGetter(HTMLTemplateElement.prototype, 'content') : null;
+
+    var SAFE_DOM = {
+        head: function (d) { return d ? (_docHead ? _docHead.call(d) : d.head) : null; },
+        body: function (d) { return d ? (_docBody ? _docBody.call(d) : d.body) : null; },
+        docEl: function (d) { return d ? (_docEl ? _docEl.call(d) : d.documentElement) : null; },
+        title: function (d) { return d ? String(_docTitle ? _docTitle.call(d) : (d.title || '')) : ''; },
+        doctype: function (d) { return d ? (_docDoctype ? _docDoctype.call(d) : d.doctype) : null; },
+        createEl: function (d, tag) { return _docCreateEl ? _docCreateEl.call(d, tag) : d.createElement(tag); },
+        qsa: function (root, sel) {
+            if (!root) return [];
+            if (typeof Document !== 'undefined' && root instanceof Document && _docQSA) return _docQSA.call(root, sel);
+            if (typeof DocumentFragment !== 'undefined' && root instanceof DocumentFragment && _fragQSA) return _fragQSA.call(root, sel);
+            if (typeof Element !== 'undefined' && root instanceof Element && _elQSA) return _elQSA.call(root, sel);
+            return typeof root.querySelectorAll === 'function' ? root.querySelectorAll(sel) : [];
+        },
+        tagName: function (el) { return el ? String(_elTagName ? _elTagName.call(el) : (el.tagName || '')) : ''; },
+        attrs: function (el) { return el ? (_elAttrs ? _elAttrs.call(el) : (el.attributes || [])) : []; },
+        outerHTML: function (el) { return el ? String(_elOuterHtml ? _elOuterHtml.call(el) : (el.outerHTML || '')) : ''; },
+        getAttr: function (el, n) { return el ? (_elGetAttr ? _elGetAttr.call(el, n) : el.getAttribute(n)) : null; },
+        hasAttr: function (el, n) { return el ? Boolean(_elHasAttr ? _elHasAttr.call(el, n) : el.hasAttribute(n)) : false; },
+        setAttr: function (el, n, v) { if (!el) return; if (_elSetAttr) _elSetAttr.call(el, n, v); else el.setAttribute(n, v); },
+        removeAttr: function (el, n) { if (!el) return; if (_elRemoveAttr) _elRemoveAttr.call(el, n); else el.removeAttribute(n); },
+        remove: function (el) { if (!el) return; if (_elRemove) _elRemove.call(el); else if (el.remove) el.remove(); },
+        firstChild: function (n) { return n ? (_nodeFirstChild ? _nodeFirstChild.call(n) : n.firstChild) : null; },
+        insertBefore: function (p, c, r) { return _nodeInsertBefore ? _nodeInsertBefore.call(p, c, r) : p.insertBefore(c, r); },
+        appendChild: function (p, c) { return _nodeAppendChild ? _nodeAppendChild.call(p, c) : p.appendChild(c); },
+        text: function (n) { return n ? String(_nodeTextContent ? _nodeTextContent.call(n) : (n.textContent || '')) : ''; },
+        setText: function (n, v) { if (!n) return; if (_nodeSetTextContent) _nodeSetTextContent.call(n, v); else n.textContent = v; },
+        templateContent: function (el) { return el ? (_tplContent ? _tplContent.call(el) : el.content) : null; }
+    };
+
+    function normalizeProtocolRelativeUrl(raw) {
+        if (!raw || typeof raw !== 'string') return '';
+        var trimmed = raw.trim();
+        if (trimmed.indexOf('//') === 0 && trimmed.length > 2 && trimmed[2] !== '/') {
+            return 'https:' + trimmed;
+        }
+        return trimmed;
+    }
 
     var IO_STUB_SOURCE = '(function(){if(typeof window==="undefined")return;var FakeIO=function(cb){this._cb=cb;};FakeIO.prototype.observe=function(el){var self=this;if(!el||typeof self._cb!=="function")return;Promise.resolve().then(function(){try{var r=el.getBoundingClientRect();self._cb([{target:el,isIntersecting:true,intersectionRatio:1,boundingClientRect:r,intersectionRect:r,rootBounds:null,time:performance.now()}],self);}catch(e){}});};FakeIO.prototype.unobserve=function(){};FakeIO.prototype.disconnect=function(){};FakeIO.prototype.takeRecords=function(){return[];};window.IntersectionObserver=FakeIO;})();';
 
@@ -153,7 +231,7 @@
         if (!src || typeof src !== 'string') {
             return null;
         }
-        var trimmed = src.trim();
+        var trimmed = normalizeProtocolRelativeUrl(src);
         if (!trimmed) {
             return null;
         }
@@ -508,88 +586,107 @@
     }
 
     function stripNavigationHazardsInRoot(root) {
-        if (!root || typeof root.querySelectorAll !== 'function') {
+        if (!root) {
             return;
         }
         // Strip <base> elements anywhere.
-        var bases = Array.prototype.slice.call(root.querySelectorAll('base'));
+        var bases = Array.prototype.slice.call(SAFE_DOM.qsa(root, 'base'));
         for (var b = 0; b < bases.length; b++) {
-            bases[b].remove();
+            SAFE_DOM.remove(bases[b]);
         }
         // Strip ALL <meta http-equiv> except Content-Type (catches refresh, CSP, set-cookie, etc. in any case/quoting).
-        var metas = Array.prototype.slice.call(root.querySelectorAll('meta[http-equiv]'));
+        var metas = Array.prototype.slice.call(SAFE_DOM.qsa(root, 'meta[http-equiv]'));
         for (var m = 0; m < metas.length; m++) {
-            var eq = String(metas[m].getAttribute('http-equiv') || '').trim().toLowerCase();
+            var eq = String(SAFE_DOM.getAttr(metas[m], 'http-equiv') || '').trim().toLowerCase();
             if (eq !== 'content-type') {
-                metas[m].remove();
+                SAFE_DOM.remove(metas[m]);
             }
         }
         // Also sanitize inside <template> fragments.
-        var templates = Array.prototype.slice.call(root.querySelectorAll('template'));
+        var templates = Array.prototype.slice.call(SAFE_DOM.qsa(root, 'template'));
         for (var t = 0; t < templates.length; t++) {
-            if (templates[t].content) {
-                stripNavigationHazardsInRoot(templates[t].content);
+            var tplContent = SAFE_DOM.templateContent(templates[t]);
+            if (tplContent) {
+                stripNavigationHazardsInRoot(tplContent);
             }
         }
     }
 
     function stripUnsafeAttributesInRoot(root) {
-        if (!root || typeof root.querySelectorAll !== 'function') {
+        if (!root) {
             return;
         }
-        var all = root.querySelectorAll('*');
+        var all = SAFE_DOM.qsa(root, '*');
         for (var i = 0; i < all.length; i++) {
             var el = all[i];
-            var attrs = Array.prototype.slice.call(el.attributes);
+            var attrs = Array.prototype.slice.call(SAFE_DOM.attrs(el));
             for (var j = 0; j < attrs.length; j++) {
                 var name = attrs[j].name.toLowerCase();
                 if (name.indexOf('on') === 0 || name === 'srcdoc') {
-                    el.removeAttribute(attrs[j].name);
+                    SAFE_DOM.removeAttr(el, attrs[j].name);
                 }
             }
-            if (el.tagName && el.tagName.toLowerCase() === 'template' && el.content) {
-                stripUnsafeAttributesInRoot(el.content);
+            if (SAFE_DOM.tagName(el).toLowerCase() === 'template') {
+                var tplContent = SAFE_DOM.templateContent(el);
+                if (tplContent) {
+                    stripUnsafeAttributesInRoot(tplContent);
+                }
             }
         }
     }
 
     function stripAllScriptsInRoot(root) {
-        if (!root || typeof root.querySelectorAll !== 'function') {
+        if (!root) {
             return;
         }
-        var scripts = Array.prototype.slice.call(root.querySelectorAll('script'));
+        var scripts = Array.prototype.slice.call(SAFE_DOM.qsa(root, 'script'));
         for (var i = 0; i < scripts.length; i++) {
-            scripts[i].remove();
+            SAFE_DOM.remove(scripts[i]);
         }
-        var templates = Array.prototype.slice.call(root.querySelectorAll('template'));
+        var templates = Array.prototype.slice.call(SAFE_DOM.qsa(root, 'template'));
         for (var t = 0; t < templates.length; t++) {
-            if (templates[t].content) {
-                stripAllScriptsInRoot(templates[t].content);
+            var tplContent = SAFE_DOM.templateContent(templates[t]);
+            if (tplContent) {
+                stripAllScriptsInRoot(tplContent);
             }
         }
     }
 
     function ensureHeadAndBody(doc) {
-        if (!doc.head) {
-            var head = doc.createElement('head');
-            doc.documentElement.insertBefore(head, doc.documentElement.firstChild);
+        var docEl = SAFE_DOM.docEl(doc);
+        if (!docEl) return;
+        if (!SAFE_DOM.head(doc)) {
+            var head = SAFE_DOM.createEl(doc, 'head');
+            SAFE_DOM.insertBefore(docEl, head, SAFE_DOM.firstChild(docEl));
         }
-        if (!doc.body) {
-            var bodyEl = doc.createElement('body');
-            doc.documentElement.appendChild(bodyEl);
+        if (!SAFE_DOM.body(doc)) {
+            var bodyEl = SAFE_DOM.createEl(doc, 'body');
+            SAFE_DOM.appendChild(docEl, bodyEl);
         }
+    }
+
+    function serializeDocument(doc) {
+        var docEl = SAFE_DOM.docEl(doc);
+        if (!docEl) return '';
+        var dt = SAFE_DOM.doctype(doc);
+        var prefix = dt && dt.name ? ('<!doctype ' + dt.name + '>\n') : '<!doctype html>\n';
+        return prefix + SAFE_DOM.outerHTML(docEl);
     }
 
     /**
      * Prepare source document for Stage 1 (optional hydration) OR inspect scripts/metadata.
+     * Shared DOM-based preprocessor used by both the Admin UI sandbox and the CLI.
      * NEVER attaches a compiler nonce to any page script.
      */
     function prepareSourceDocument(rawHtml, scriptPolicy) {
         var parser = new DOMParser();
         var doc = parser.parseFromString(String(rawHtml || ''), 'text/html');
 
-        var title = (doc.title || '').trim();
-        var lang = (doc.documentElement && doc.documentElement.getAttribute('lang')) || 'en';
+        var docEl = SAFE_DOM.docEl(doc);
+        var bodyEl = SAFE_DOM.body(doc);
+        var title = SAFE_DOM.title(doc).trim();
+        var lang = (docEl && SAFE_DOM.getAttr(docEl, 'lang')) || 'en';
+        var dir = String((bodyEl && SAFE_DOM.getAttr(bodyEl, 'dir')) || (docEl && SAFE_DOM.getAttr(docEl, 'dir')) || '').trim().toLowerCase();
 
         stripNavigationHazardsInRoot(doc);
 
@@ -600,17 +697,27 @@
         var inlineHashes = [];
         var needsWasm = false;
         var hasIconHydrator = false;
+        var tailwindExpected = false;
+        var tailwindScriptUrl = '';
 
-        var scripts = Array.prototype.slice.call(doc.querySelectorAll('script'));
+        var scripts = Array.prototype.slice.call(SAFE_DOM.qsa(doc, 'script'));
         if (scriptPolicy === 'all') {
             scriptsKept = scripts.length;
+            for (var a = 0; a < scripts.length; a++) {
+                var aSrc = normalizeProtocolRelativeUrl(SAFE_DOM.getAttr(scripts[a], 'src') || '');
+                if (aSrc && /cdn\.tailwindcss\.com|@tailwindcss\/browser|tailwindcss/i.test(aSrc)) {
+                    tailwindExpected = true;
+                    tailwindScriptUrl = aSrc;
+                }
+            }
         } else {
             stripUnsafeAttributesInRoot(doc);
             for (var i = 0; i < scripts.length; i++) {
                 var s = scripts[i];
-                var typeVal = String(s.getAttribute('type') || '').trim().toLowerCase();
-                var srcVal = String(s.getAttribute('src') || '').trim();
-                var body = s.textContent || '';
+                var typeVal = String(SAFE_DOM.getAttr(s, 'type') || '').trim().toLowerCase();
+                var rawSrcVal = String(SAFE_DOM.getAttr(s, 'src') || '').trim();
+                var srcVal = normalizeProtocolRelativeUrl(rawSrcVal);
+                var body = SAFE_DOM.text(s);
 
                 var isJsType = !typeVal || typeVal === 'text/javascript' || typeVal === 'application/javascript' || typeVal === 'module';
                 var keep = false;
@@ -620,17 +727,24 @@
                         var cls = classifyTailwindModeScriptSrc(srcVal);
                         if (cls) {
                             keep = true;
+                            if (srcVal !== rawSrcVal) {
+                                SAFE_DOM.setAttr(s, 'src', srcVal);
+                            }
                             cdnSources.push(cls.cspSource);
                             if (cls.needsWasm) needsWasm = true;
                             if (cls.kind === 'icon') hasIconHydrator = true;
+                            if (cls.kind === 'tailwind') {
+                                tailwindExpected = true;
+                                tailwindScriptUrl = srcVal;
+                            }
                         }
                     } else {
                         var cfgData = parseTailwindConfigData(body);
                         if (cfgData !== null) {
                             keep = true;
                             var safeScriptBody = buildSafeTailwindConfigScript(cfgData);
-                            s.textContent = safeScriptBody;
-                            s.removeAttribute('nonce');
+                            SAFE_DOM.setText(s, safeScriptBody);
+                            SAFE_DOM.removeAttr(s, 'nonce');
                             inlineHashes.push(sha256Base64(safeScriptBody));
                         }
                     }
@@ -646,7 +760,7 @@
                     ) {
                         dependsOnScripts = true;
                     }
-                    s.remove();
+                    SAFE_DOM.remove(s);
                 }
             }
         }
@@ -657,6 +771,7 @@
             doc: doc,
             title: title,
             lang: lang,
+            dir: dir,
             scriptsRemoved: scriptsRemoved,
             scriptsKept: scriptsKept,
             dependsOnScripts: dependsOnScripts,
@@ -664,6 +779,8 @@
             inlineHashes: inlineHashes,
             needsWasm: needsWasm,
             hasIconHydrator: hasIconHydrator,
+            tailwindExpected: tailwindExpected,
+            tailwindScriptUrl: tailwindScriptUrl,
             needsStage1: scriptPolicy === 'all' || (scriptPolicy === 'tailwind' && scriptsKept > 0)
         };
     }
@@ -673,6 +790,21 @@
             '(function(){',
             '  var R=' + JSON.stringify(runId) + ';',
             '  var sentNav=false;',
+            '  var failed=[];',
+            '  window.__ohcStage1Failed=failed;',
+            '  window.addEventListener("error",function(ev){',
+            '    try{',
+            '      var t=ev&&ev.target;',
+            '      if(!t||t===window||!t.tagName)return;',
+            '      var tag=String(t.tagName).toLowerCase();',
+            '      if(tag==="link"){',
+            '        var rel=String(t.getAttribute("rel")||"").toLowerCase();',
+            '        if(rel.indexOf("stylesheet")!==-1){failed.push({kind:"stylesheet",url:t.getAttribute("href")||t.href||"",reason:"Stylesheet failed to load"});}',
+            '      }else if(tag==="script"&&t.getAttribute("src")){',
+            '        failed.push({kind:"script",url:t.getAttribute("src")||t.src||"",reason:"Script failed to load"});',
+            '      }',
+            '    }catch(e){}',
+            '  },true);',
             '  function notifyNav(){if(sentNav)return;sentNav=true;try{window.parent.postMessage({ohcStage1:R,type:"navigated"},"*");}catch(e){}}',
             '  window.addEventListener("beforeunload",notifyNav);',
             '  window.addEventListener("pagehide",notifyNav);',
@@ -691,6 +823,11 @@
             '  var R=' + JSON.stringify(runId) + ';',
             '  var WAIT=' + JSON.stringify(Number(waitMs) || 180) + ';',
             '  var HYDRATE_ICONS=' + JSON.stringify(Boolean(hydrateIcons)) + ';',
+            '  var docQsa=Document.prototype.querySelectorAll;',
+            '  var docHead=Object.getOwnPropertyDescriptor(Document.prototype,"head").get;',
+            '  var docElG=Object.getOwnPropertyDescriptor(Document.prototype,"documentElement").get;',
+            '  var docCreate=Document.prototype.createElement;',
+            '  var docAdopted=Object.getOwnPropertyDescriptor(Document.prototype,"adoptedStyleSheets");',
             '  var sentNav=false;',
             '  function notifyNav(){if(sentNav)return;sentNav=true;try{window.parent.postMessage({ohcStage1:R,type:"navigated"},"*");}catch(e){}}',
             '  window.addEventListener("beforeunload",notifyNav);',
@@ -710,7 +847,13 @@
             '        try{if(window.feather&&typeof window.feather.replace==="function")window.feather.replace();}catch(e){}',
             '      }',
             '      await new Promise(function(res){nextFrame(function(){nextFrame(function(){setTimeout(res,WAIT);});});});',
-            '      var styles=document.querySelectorAll("style");',
+            '      var failed=Array.isArray(window.__ohcStage1Failed)?window.__ohcStage1Failed.slice():[];',
+            '      var links=docQsa.call(document,"link[rel~=\\"stylesheet\\"]");',
+            '      for(var l=0;l<links.length;l++){',
+            '        var lk=links[l];',
+            '        if(!lk.sheet){failed.push({kind:"stylesheet",url:lk.getAttribute("href")||lk.href||"",reason:"Stylesheet failed to load"});}',
+            '      }',
+            '      var styles=docQsa.call(document,"style");',
             '      for(var i=0;i<styles.length;i++){',
             '        var st=styles[i];',
             '        if(st.sheet){',
@@ -718,21 +861,43 @@
             '          if(cssText&&cssText.length>(st.textContent||"").trim().length){st.textContent=cssText;}',
             '        }',
             '      }',
-            '      if(Array.isArray(document.adoptedStyleSheets)&&document.adoptedStyleSheets.length>0&&document.head){',
-            '        for(var j=0;j<document.adoptedStyleSheets.length;j++){',
-            '          var aCss=serializeSheet(document.adoptedStyleSheets[j]);',
-            '          if(aCss){var aEl=document.createElement("style");aEl.setAttribute("data-ohc-adopted","1");aEl.textContent=aCss;document.head.appendChild(aEl);}',
+            '      var adopted=docAdopted&&docAdopted.get?docAdopted.get.call(document):null;',
+            '      var headEl=docHead.call(document);',
+            '      if(Array.isArray(adopted)&&adopted.length>0&&headEl){',
+            '        for(var j=0;j<adopted.length;j++){',
+            '          var aCss=serializeSheet(adopted[j]);',
+            '          if(aCss){var aEl=docCreate.call(document,"style");aEl.setAttribute("data-ohc-adopted","1");aEl.textContent=aCss;headEl.appendChild(aEl);}',
             '        }',
             '      }',
-            '      var internal=document.querySelectorAll("script[data-ohc-stage1],script[data-ohc-nav-guard],script[data-ohc-io-stub]");',
+            '      var internal=docQsa.call(document,"script[data-ohc-stage1],script[data-ohc-nav-guard],script[data-ohc-io-stub]");',
             '      for(var k=0;k<internal.length;k++){internal[k].remove();}',
-            '      var html="<!doctype html>\\n"+document.documentElement.outerHTML;',
-            '      window.parent.postMessage({ohcStage1:R,type:"hydrated",html:html},"*");',
+            '      var html="<!doctype html>\\n"+docElG.call(document).outerHTML;',
+            '      window.parent.postMessage({ohcStage1:R,type:"hydrated",html:html,failedResources:failed},"*");',
             '    }catch(err){',
             '      window.parent.postMessage({ohcStage1:R,type:"error",message:err&&err.message?err.message:String(err)},"*");',
             '    }',
             '  }',
             '  run();',
+            '})();'
+        ].join('\n');
+    }
+
+    function buildStage2HeadTrackerScript() {
+        return [
+            '(function(){',
+            '  var failed=[];',
+            '  window.__ohcStage2Failed=failed;',
+            '  window.addEventListener("error",function(ev){',
+            '    try{',
+            '      var t=ev&&ev.target;',
+            '      if(!t||t===window||!t.tagName)return;',
+            '      var tag=String(t.tagName).toLowerCase();',
+            '      if(tag==="link"){',
+            '        var rel=String(t.getAttribute("rel")||"").toLowerCase();',
+            '        if(rel.indexOf("stylesheet")!==-1){failed.push({kind:"stylesheet",url:t.getAttribute("href")||t.href||"",reason:"Stylesheet failed to load"});}',
+            '      }',
+            '    }catch(e){}',
+            '  },true);',
             '})();'
         ].join('\n');
     }
@@ -746,6 +911,7 @@
             '  var nextReqId = 1;',
             '  var pendingResize = {};',
             '  var sentNav = false;',
+            '  var fetchFailed = [];',
             '  function notifyNav(){',
             '    if (sentNav) return;',
             '    sentNav = true;',
@@ -767,15 +933,22 @@
             '    });',
             '  }',
             '  async function fetchStylesheet(href){',
-            '    if (!href || !/^https?:/i.test(href)) return null;',
+            '    if (!href) return null;',
+            '    var url = String(href).trim();',
+            '    if (url.indexOf("//") === 0 && url.length > 2 && url[2] !== "/") url = "https:" + url;',
+            '    if (!/^https?:/i.test(url)) return null;',
             '    try {',
             '      var ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;',
             '      var t = ctrl ? setTimeout(function(){ ctrl.abort(); }, 6000) : null;',
-            '      var resp = await fetch(href, { mode: "cors", credentials: "omit", signal: ctrl ? ctrl.signal : undefined });',
+            '      var resp = await fetch(url, { mode: "cors", credentials: "omit", signal: ctrl ? ctrl.signal : undefined });',
             '      if (t) clearTimeout(t);',
-            '      if (!resp.ok) return null;',
+            '      if (!resp.ok) {',
+            '        fetchFailed.push({ kind: "stylesheet", url: url, reason: "HTTP " + resp.status });',
+            '        return null;',
+            '      }',
             '      return await resp.text();',
             '    } catch (e) {',
+            '      fetchFailed.push({ kind: "stylesheet", url: url, reason: (e && e.message) ? e.message : "Network/CORS error" });',
             '      return null;',
             '    }',
             '  }',
@@ -788,19 +961,34 @@
             '      if (!window.OHCCompiler || typeof window.OHCCompiler.compile !== "function") {',
             '        throw new Error("OHCCompiler bundle did not initialize.");',
             '      }',
+            '      var initialFailed = [];',
+            '      if (Array.isArray(CFG.stage1FailedResources)) { for (var i = 0; i < CFG.stage1FailedResources.length; i++) initialFailed.push(CFG.stage1FailedResources[i]); }',
+            '      if (Array.isArray(window.__ohcStage2Failed)) { for (var j = 0; j < window.__ohcStage2Failed.length; j++) initialFailed.push(window.__ohcStage2Failed[j]); }',
             '      var res = await window.OHCCompiler.compile({',
             '        prefix: CFG.prefix,',
             '        breakpoints: CFG.breakpoints,',
             '        strictBreakpoints: CFG.strictBreakpoints,',
             '        keepAuthoredClasses: false,',
             '        scriptsRan: CFG.scriptsRan,',
+            '        scriptsPolicy: CFG.scriptsPolicy || "tailwind",',
             '        scriptsRemoved: CFG.scriptsRemoved,',
             '        scriptsKept: CFG.scriptsKept,',
             '        dependsOnScripts: CFG.dependsOnScripts,',
+            '        tailwindExpected: Boolean(CFG.tailwindExpected),',
+            '        tailwindScriptUrl: CFG.tailwindScriptUrl || "",',
+            '        failedResources: initialFailed,',
             '        hostResetCss: CFG.hostResetCss,',
             '        setViewportWidth: setViewportWidth,',
             '        fetchStylesheet: fetchStylesheet',
             '      });',
+            '      if (res && res.report && Array.isArray(res.report.failedResources) && fetchFailed.length > 0) {',
+            '        var seen = Object.create(null);',
+            '        for (var a = 0; a < res.report.failedResources.length; a++) { seen[res.report.failedResources[a].kind + "|" + res.report.failedResources[a].url] = true; }',
+            '        for (var b = 0; b < fetchFailed.length; b++) {',
+            '          var fk = fetchFailed[b].kind + "|" + fetchFailed[b].url;',
+            '          if (!seen[fk]) { seen[fk] = true; res.report.failedResources.push(fetchFailed[b]); }',
+            '        }',
+            '      }',
             '      port.postMessage({ type: "result", data: {',
             '        html: res && typeof res.html === "string" ? res.html : "",',
             '        css: res && typeof res.css === "string" ? res.css : "",',
@@ -834,29 +1022,34 @@
         return new Promise(function (resolve, reject) {
             var doc = prepared.doc;
             var runId = 's1-' + generateNonce();
+            var headGuardSource = escapeScriptTagClose(buildStage1HeadGuardScript(runId, scriptPolicy === 'all'));
             var collectorSource = escapeScriptTagClose(buildStage1CollectorScript(runId, 180, prepared.hasIconHydrator));
             var inlineHashes = prepared.inlineHashes.slice();
 
-            if (scriptPolicy === 'all') {
-                var headGuard = doc.createElement('script');
-                headGuard.setAttribute('data-ohc-nav-guard', '1');
-                headGuard.textContent = escapeScriptTagClose(buildStage1HeadGuardScript(runId, true));
-                doc.head.insertBefore(headGuard, doc.head.firstChild);
-            } else {
+            var docHead = SAFE_DOM.head(doc);
+            var docBody = SAFE_DOM.body(doc);
+
+            var headGuard = SAFE_DOM.createEl(doc, 'script');
+            SAFE_DOM.setAttr(headGuard, 'data-ohc-nav-guard', '1');
+            SAFE_DOM.setText(headGuard, headGuardSource);
+            SAFE_DOM.insertBefore(docHead, headGuard, SAFE_DOM.firstChild(docHead));
+
+            if (scriptPolicy !== 'all') {
+                inlineHashes.push(sha256Base64(headGuardSource));
                 inlineHashes.push(sha256Base64(collectorSource));
             }
 
-            var cspMeta = doc.createElement('meta');
-            cspMeta.setAttribute('http-equiv', 'Content-Security-Policy');
-            cspMeta.setAttribute('content', buildStage1Csp(scriptPolicy, prepared.cdnSources, inlineHashes, prepared.needsWasm));
-            doc.head.insertBefore(cspMeta, doc.head.firstChild);
+            var cspMeta = SAFE_DOM.createEl(doc, 'meta');
+            SAFE_DOM.setAttr(cspMeta, 'http-equiv', 'Content-Security-Policy');
+            SAFE_DOM.setAttr(cspMeta, 'content', buildStage1Csp(scriptPolicy, prepared.cdnSources, inlineHashes, prepared.needsWasm));
+            SAFE_DOM.insertBefore(docHead, cspMeta, SAFE_DOM.firstChild(docHead));
 
-            var collectorScript = doc.createElement('script');
-            collectorScript.setAttribute('data-ohc-stage1', '1');
-            collectorScript.textContent = collectorSource;
-            doc.body.appendChild(collectorScript);
+            var collectorScript = SAFE_DOM.createEl(doc, 'script');
+            SAFE_DOM.setAttr(collectorScript, 'data-ohc-stage1', '1');
+            SAFE_DOM.setText(collectorScript, collectorSource);
+            SAFE_DOM.appendChild(docBody, collectorScript);
 
-            var srcdoc = '<!doctype html>\n' + doc.documentElement.outerHTML;
+            var srcdoc = serializeDocument(doc);
 
             var iframe = document.createElement('iframe');
             iframe.setAttribute('sandbox', 'allow-scripts');
@@ -925,8 +1118,9 @@
                 }
                 if (msg.type === 'hydrated') {
                     var hydratedHtml = typeof msg.html === 'string' ? msg.html : '';
+                    var stage1Failed = Array.isArray(msg.failedResources) ? msg.failedResources : [];
                     cleanup();
-                    resolve(hydratedHtml);
+                    resolve({ html: hydratedHtml, failedResources: stage1Failed });
                     return;
                 }
                 if (msg.type === 'error') {
@@ -952,24 +1146,33 @@
             ensureHeadAndBody(doc);
 
             var stage2Nonce = generateNonce();
-            var cspMeta = doc.createElement('meta');
-            cspMeta.setAttribute('http-equiv', 'Content-Security-Policy');
-            cspMeta.setAttribute('content', buildStage2Csp(stage2Nonce));
-            doc.head.insertBefore(cspMeta, doc.head.firstChild);
+            var docHead = SAFE_DOM.head(doc);
+            var docBody = SAFE_DOM.body(doc);
 
-            var compilerScript = doc.createElement('script');
-            compilerScript.setAttribute('nonce', stage2Nonce);
-            compilerScript.setAttribute('data-ohc-compiler', '1');
-            compilerScript.textContent = escapeScriptTagClose(compilerSource);
-            doc.body.appendChild(compilerScript);
+            var headTracker = SAFE_DOM.createEl(doc, 'script');
+            SAFE_DOM.setAttr(headTracker, 'nonce', stage2Nonce);
+            SAFE_DOM.setAttr(headTracker, 'data-ohc-res-tracker', '1');
+            SAFE_DOM.setText(headTracker, escapeScriptTagClose(buildStage2HeadTrackerScript()));
+            SAFE_DOM.insertBefore(docHead, headTracker, SAFE_DOM.firstChild(docHead));
 
-            var bootScript = doc.createElement('script');
-            bootScript.setAttribute('nonce', stage2Nonce);
-            bootScript.setAttribute('data-ohc-bootstrap', '1');
-            bootScript.textContent = escapeScriptTagClose(buildStage2BootstrapScript(compileConfig));
-            doc.body.appendChild(bootScript);
+            var cspMeta = SAFE_DOM.createEl(doc, 'meta');
+            SAFE_DOM.setAttr(cspMeta, 'http-equiv', 'Content-Security-Policy');
+            SAFE_DOM.setAttr(cspMeta, 'content', buildStage2Csp(stage2Nonce));
+            SAFE_DOM.insertBefore(docHead, cspMeta, SAFE_DOM.firstChild(docHead));
 
-            var srcdoc = '<!doctype html>\n' + doc.documentElement.outerHTML;
+            var compilerScript = SAFE_DOM.createEl(doc, 'script');
+            SAFE_DOM.setAttr(compilerScript, 'nonce', stage2Nonce);
+            SAFE_DOM.setAttr(compilerScript, 'data-ohc-compiler', '1');
+            SAFE_DOM.setText(compilerScript, escapeScriptTagClose(compilerSource));
+            SAFE_DOM.appendChild(docBody, compilerScript);
+
+            var bootScript = SAFE_DOM.createEl(doc, 'script');
+            SAFE_DOM.setAttr(bootScript, 'nonce', stage2Nonce);
+            SAFE_DOM.setAttr(bootScript, 'data-ohc-bootstrap', '1');
+            SAFE_DOM.setText(bootScript, escapeScriptTagClose(buildStage2BootstrapScript(compileConfig)));
+            SAFE_DOM.appendChild(docBody, bootScript);
+
+            var srcdoc = serializeDocument(doc);
 
             var iframe = document.createElement('iframe');
             iframe.setAttribute('sandbox', 'allow-scripts');
@@ -1088,7 +1291,7 @@
         var p = payload && typeof payload === 'object' ? payload : {};
         var opts = options && typeof options === 'object' ? options : p;
         var lang = String(opts.lang || 'en').replace(/["<>]/g, '');
-        var hostBlock = escapeStyleTagClose((opts.hostResetCss || '') + SVG_HOST_RULE);
+        var hostBlock = escapeStyleTagClose(opts.hostResetCss || '');
         var dialectBlock = escapeStyleTagClose(p.css || '');
         var leftoverBlock = escapeStyleTagClose(p.leftoverCss || '');
         var bodyHtml = typeof p.html === 'string' ? p.html : '';
@@ -1109,28 +1312,85 @@
         return parts.join('\n');
     }
 
-    function extractHttpUrl(raw, urlsSet, hostsSet) {
+    function classifyUrlCandidate(raw, urlsSet, hostsSet, relativeSet) {
         if (!raw || typeof raw !== 'string') return;
         var trimmed = raw.trim();
-        if (!/^https?:\/\//i.test(trimmed)) return;
+        if (!trimmed || trimmed.charAt(0) === '#') return;
+        if (/^(?:data|mailto|tel|sms|javascript|vbscript|blob|about):/i.test(trimmed)) return;
+        var normalized = normalizeProtocolRelativeUrl(trimmed);
         try {
-            var u = new URL(trimmed);
-            if (u.protocol === 'http:' || u.protocol === 'https:') {
-                urlsSet[u.href] = true;
-                if (u.hostname) {
-                    hostsSet[u.hostname.toLowerCase()] = true;
-                }
+            var u = new URL(normalized, PLACEHOLDER_BASE);
+            if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
+            var host = (u.hostname || '').toLowerCase();
+            if (host === 'ohc-placeholder.invalid') {
+                if (relativeSet) relativeSet[trimmed] = true;
+                return;
+            }
+            urlsSet[u.href] = true;
+            if (host) {
+                hostsSet[host] = true;
             }
         } catch (e) {}
     }
 
-    function collectCssExternalUrls(cssText, urlsSet, hostsSet) {
+    function parseImageSetArgs(cssText, urlsSet, hostsSet, relativeSet) {
+        var re = /(?:^|[^a-zA-Z0-9_-])(?:-webkit-image-set|image-set|image)\s*\(/gi;
+        var m;
+        while ((m = re.exec(cssText)) !== null) {
+            var start = re.lastIndex;
+            var depth = 1;
+            var pos = start;
+            while (pos < cssText.length && depth > 0) {
+                var ch = cssText.charAt(pos);
+                if (ch === '"' || ch === "'") {
+                    var q = ch;
+                    pos++;
+                    while (pos < cssText.length && cssText.charAt(pos) !== q) {
+                        if (cssText.charAt(pos) === '\\') pos++;
+                        pos++;
+                    }
+                    if (pos < cssText.length) pos++;
+                    continue;
+                }
+                if (ch === '(') depth++;
+                else if (ch === ')') depth--;
+                pos++;
+            }
+            var body = cssText.slice(start, Math.max(start, pos - 1));
+            // Extract bare quoted strings (e.g. image-set("//cdn.example/a.png" 1x, "img/b.png" 2x))
+            // Skip type("...") arguments
+            var cleanBody = body.replace(/\btype\s*\(\s*(?:"[^"]*"|'[^']*')\s*\)/gi, ' ');
+            var strRe = /"((?:\\.|[^"\\])+)"|'((?:\\.|[^'\\])+)'/g;
+            var sm;
+            while ((sm = strRe.exec(cleanBody)) !== null) {
+                classifyUrlCandidate(sm[1] || sm[2] || '', urlsSet, hostsSet, relativeSet);
+            }
+        }
+    }
+
+    function collectCssExternalUrls(cssText, urlsSet, hostsSet, relativeSet) {
         var text = String(cssText || '');
-        var re = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s"']+))\s*\)|@import\s+(?:"([^"]+)"|'([^']+)')/gi;
+        var re = /(?:url|src)\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s"']+))\s*\)|@import\s+(?:"([^"]+)"|'([^']+)')/gi;
         var m;
         while ((m = re.exec(text)) !== null) {
             var candidate = m[1] || m[2] || m[3] || m[4] || m[5] || '';
-            extractHttpUrl(candidate, urlsSet, hostsSet);
+            classifyUrlCandidate(candidate, urlsSet, hostsSet, relativeSet);
+        }
+        parseImageSetArgs(text, urlsSet, hostsSet, relativeSet);
+    }
+
+    function collectSrcsetUrls(srcset, urlsSet, hostsSet, relativeSet) {
+        if (!srcset || typeof srcset !== 'string') return;
+        var parts = srcset.split(',');
+        for (var i = 0; i < parts.length; i++) {
+            var seg = parts[i].trim();
+            if (!seg) continue;
+            // Skip continuation of a data: URI containing a comma
+            if (/^base64,/i.test(seg) || (i > 0 && /^data:/i.test(parts[i - 1].trim()))) continue;
+            var first = seg.split(/\s+/)[0];
+            if (first) {
+                classifyUrlCandidate(first, urlsSet, hostsSet, relativeSet);
+            }
         }
     }
 
@@ -1173,8 +1433,9 @@
 
         var urlsSet = Object.create(null);
         var hostsSet = Object.create(null);
-        collectCssExternalUrls(css, urlsSet, hostsSet);
-        collectCssExternalUrls(leftoverCss, urlsSet, hostsSet);
+        var relativeSet = Object.create(null);
+        collectCssExternalUrls(css, urlsSet, hostsSet, relativeSet);
+        collectCssExternalUrls(leftoverCss, urlsSet, hostsSet, relativeSet);
 
         var hiddenCssClasses = collectHiddenCssClasses(css + '\n' + leftoverCss);
 
@@ -1186,17 +1447,18 @@
 
         if (typeof DOMParser !== 'undefined') {
             var doc = new DOMParser().parseFromString('<!doctype html><html><body>' + html + '</body></html>', 'text/html');
-            var all = doc.body ? doc.body.querySelectorAll('*') : [];
+            var docBody = SAFE_DOM.body(doc);
+            var all = docBody ? SAFE_DOM.qsa(docBody, '*') : [];
             elementCount = all.length;
 
             for (var i = 0; i < all.length; i++) {
                 var el = all[i];
-                var tag = el.tagName ? el.tagName.toLowerCase() : '';
-                if ((tag === 'a' || tag === 'area') && el.hasAttribute('href')) {
+                var tag = SAFE_DOM.tagName(el).toLowerCase();
+                if ((tag === 'a' || tag === 'area') && SAFE_DOM.hasAttr(el, 'href')) {
                     linkCount += 1;
                 }
 
-                var clsAttr = el.getAttribute('class') || '';
+                var clsAttr = SAFE_DOM.getAttr(el, 'class') || '';
                 var elHiddenByClass = false;
                 if (clsAttr) {
                     var tokens = clsAttr.trim().split(/\s+/);
@@ -1213,31 +1475,39 @@
                     }
                 }
 
-                var styleAttr = el.getAttribute('style') || '';
-                var isHidden = el.hasAttribute('hidden') ||
-                    String(el.getAttribute('aria-hidden') || '').toLowerCase() === 'true' ||
+                var styleAttr = SAFE_DOM.getAttr(el, 'style') || '';
+                if (styleAttr) {
+                    collectCssExternalUrls(styleAttr, urlsSet, hostsSet, relativeSet);
+                }
+                var isHidden = SAFE_DOM.hasAttr(el, 'hidden') ||
+                    String(SAFE_DOM.getAttr(el, 'aria-hidden') || '').toLowerCase() === 'true' ||
                     /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(styleAttr) ||
                     elHiddenByClass;
                 if (isHidden) {
                     hiddenElements += 1;
                 }
 
-                var urlAttrs = ['href', 'src', 'poster', 'action', 'formaction', 'data'];
+                var urlAttrs = ['href', 'src', 'poster', 'action', 'formaction', 'data', 'xlink:href'];
                 for (var u = 0; u < urlAttrs.length; u++) {
-                    var val = el.getAttribute(urlAttrs[u]);
+                    var val = SAFE_DOM.getAttr(el, urlAttrs[u]);
                     if (val) {
-                        extractHttpUrl(val, urlsSet, hostsSet);
+                        classifyUrlCandidate(val, urlsSet, hostsSet, relativeSet);
                     }
                 }
-                var srcset = el.getAttribute('srcset');
-                if (srcset) {
-                    var candidates = srcset.split(',');
-                    for (var s = 0; s < candidates.length; s++) {
-                        var first = candidates[s].trim().split(/\s+/)[0];
-                        if (first) {
-                            extractHttpUrl(first, urlsSet, hostsSet);
-                        }
+                var pingAttr = SAFE_DOM.getAttr(el, 'ping');
+                if (pingAttr) {
+                    var pingParts = pingAttr.trim().split(/\s+/);
+                    for (var pi = 0; pi < pingParts.length; pi++) {
+                        classifyUrlCandidate(pingParts[pi], urlsSet, hostsSet, relativeSet);
                     }
+                }
+                var srcset = SAFE_DOM.getAttr(el, 'srcset');
+                if (srcset) {
+                    collectSrcsetUrls(srcset, urlsSet, hostsSet, relativeSet);
+                }
+                var imgSrcset = SAFE_DOM.getAttr(el, 'imagesrcset');
+                if (imgSrcset) {
+                    collectSrcsetUrls(imgSrcset, urlsSet, hostsSet, relativeSet);
                 }
             }
         } else {
@@ -1261,15 +1531,26 @@
                     }
                 }
             }
-            var attrUrlRe = /\b(?:href|src|poster|action|formaction|data)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+            var attrUrlRe = /\b(?:xlink:href|href|src|poster|action|formaction|data)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
             var um;
             while ((um = attrUrlRe.exec(html)) !== null) {
-                extractHttpUrl(um[1] || um[2] || '', urlsSet, hostsSet);
+                classifyUrlCandidate(um[1] || um[2] || '', urlsSet, hostsSet, relativeSet);
+            }
+            var srcsetRe = /\b(?:image)?srcset\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+            var ssm;
+            while ((ssm = srcsetRe.exec(html)) !== null) {
+                collectSrcsetUrls(ssm[1] || ssm[2] || '', urlsSet, hostsSet, relativeSet);
+            }
+            var styleAttrRe = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+            var stm;
+            while ((stm = styleAttrRe.exec(html)) !== null) {
+                collectCssExternalUrls(stm[1] || stm[2] || '', urlsSet, hostsSet, relativeSet);
             }
         }
 
         var externalUrls = Object.keys(urlsSet).sort();
         var externalHosts = Object.keys(hostsSet).sort();
+        var relativeUrls = Object.keys(relativeSet).sort();
         var nonPrefixedClasses = Object.keys(nonPrefixedSet).sort();
 
         return Object.freeze({
@@ -1281,6 +1562,7 @@
             linkCount: linkCount,
             externalUrls: Object.freeze(externalUrls),
             externalHosts: Object.freeze(externalHosts),
+            relativeUrls: Object.freeze(relativeUrls),
             hiddenElements: hiddenElements,
             nonPrefixedClasses: Object.freeze(nonPrefixedClasses)
         });
@@ -1290,15 +1572,19 @@
         var rawHtml = String(options.rawHtml || '');
         var compilerSource = String(options.compilerSource || '');
         var hostResetCss = String(options.hostResetCss || '');
-        var scriptPolicy = options.scriptPolicy || 'tailwind';
+        // Scope cut for 1.0 beta: admin UI supports only "tailwind" and "none".
+        var scriptPolicy = options.scriptPolicy === 'none' ? 'none' : 'tailwind';
         var prefix = options.prefix || 'ohc-';
         var timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : 30000;
 
         var prepared = prepareSourceDocument(rawHtml, scriptPolicy);
         var stage2SourceHtml = rawHtml;
+        var stage1FailedResources = [];
 
         if (prepared.needsStage1) {
-            stage2SourceHtml = await runStage1Hydration(prepared, scriptPolicy, timeoutMs);
+            var stage1Res = await runStage1Hydration(prepared, scriptPolicy, timeoutMs);
+            stage2SourceHtml = stage1Res.html;
+            stage1FailedResources = stage1Res.failedResources || [];
         }
 
         var data = await runStage2Compile(stage2SourceHtml, compilerSource, {
@@ -1306,10 +1592,14 @@
             breakpoints: Array.isArray(options.breakpoints) ? options.breakpoints : [1119, 1023, 767, 479],
             strictBreakpoints: Boolean(options.strictBreakpoints),
             keepAuthoredClasses: false,
-            scriptsRan: scriptPolicy === 'all',
+            scriptsRan: false,
+            scriptsPolicy: scriptPolicy,
             scriptsRemoved: prepared.scriptsRemoved,
             scriptsKept: prepared.scriptsKept,
             dependsOnScripts: prepared.dependsOnScripts,
+            tailwindExpected: prepared.tailwindExpected,
+            tailwindScriptUrl: prepared.tailwindScriptUrl,
+            stage1FailedResources: stage1FailedResources,
             hostResetCss: hostResetCss
         }, timeoutMs);
 
@@ -1334,6 +1624,7 @@
             report: data.report && typeof data.report === 'object' ? data.report : {},
             sourceTitle: prepared.title,
             sourceLang: prepared.lang,
+            sourceDir: prepared.dir,
             previewDocument: previewDocument,
             idempotencyKey: generateRunKey()
         });
@@ -1342,6 +1633,7 @@
     var api = {
         sha256Base64: sha256Base64,
         generateRunKey: generateRunKey,
+        normalizeProtocolRelativeUrl: normalizeProtocolRelativeUrl,
         classifyTailwindModeScriptSrc: classifyTailwindModeScriptSrc,
         isTailwindLoaderSrc: isTailwindLoaderSrc,
         parseTailwindConfigData: parseTailwindConfigData,
@@ -1351,6 +1643,9 @@
         buildStage2Csp: buildStage2Csp,
         buildCompilerCsp: buildCompilerCsp,
         buildPreviewCsp: buildPreviewCsp,
+        stripNavigationHazardsInRoot: stripNavigationHazardsInRoot,
+        stripUnsafeAttributesInRoot: stripUnsafeAttributesInRoot,
+        serializeDocument: serializeDocument,
         prepareSourceDocument: prepareSourceDocument,
         buildPreviewDocument: buildPreviewDocument,
         computePayloadFacts: computePayloadFacts,

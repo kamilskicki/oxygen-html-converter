@@ -1,4 +1,284 @@
-// OHC Compiler - Utilities, Hashing, Property Metadata
+// OHC Compiler - Utilities, Safe DOM Accessors (M3), URL Helpers (H1/L4), Hashing, Property Metadata
+
+const SAFE_DOM = (function () {
+  const docProto = typeof Document !== 'undefined' ? Document.prototype : null;
+  const htmlDocProto = typeof HTMLDocument !== 'undefined' ? HTMLDocument.prototype : null;
+  const nodeProto = typeof Node !== 'undefined' ? Node.prototype : null;
+  const elProto = typeof Element !== 'undefined' ? Element.prototype : null;
+  const htmlElProto = typeof HTMLElement !== 'undefined' ? HTMLElement.prototype : null;
+  const svgElProto = typeof SVGElement !== 'undefined' ? SVGElement.prototype : null;
+
+  function findGetter(protos, prop) {
+    for (let i = 0; i < protos.length; i++) {
+      const p = protos[i];
+      if (!p) continue;
+      const desc = Object.getOwnPropertyDescriptor(p, prop);
+      if (desc && typeof desc.get === 'function') return desc.get;
+    }
+    return null;
+  }
+
+  const getBody = findGetter([docProto, htmlDocProto], 'body');
+  const getHead = findGetter([docProto, htmlDocProto], 'head');
+  const getDocEl = findGetter([docProto, htmlDocProto], 'documentElement');
+  const getStyleSheets = findGetter([docProto, htmlDocProto], 'styleSheets');
+  const getDefaultView = findGetter([docProto, htmlDocProto], 'defaultView');
+  const getBaseURI = findGetter([nodeProto, docProto], 'baseURI');
+  const getChildNodes = findGetter([nodeProto], 'childNodes');
+  const getParentNode = findGetter([nodeProto], 'parentNode');
+  const getParentElement = findGetter([nodeProto], 'parentElement');
+  const getNodeType = findGetter([nodeProto], 'nodeType');
+  const getNodeValue = findGetter([nodeProto], 'nodeValue');
+  const getTextContent = findGetter([nodeProto], 'textContent');
+  const getTagName = findGetter([elProto], 'tagName');
+  const getAttributes = findGetter([elProto], 'attributes');
+  const getChildren = findGetter([elProto], 'children');
+  const getOuterHTML = findGetter([elProto], 'outerHTML');
+  const getPrevElSib = findGetter([elProto], 'previousElementSibling');
+  const getShadowRoot = findGetter([elProto], 'shadowRoot');
+  const getHtmlStyle = findGetter([htmlElProto, svgElProto, elProto], 'style');
+  const getSvgStyle = findGetter([svgElProto, htmlElProto, elProto], 'style');
+
+  const docCreateElement = docProto && docProto.createElement;
+  const docCreateElementNS = docProto && docProto.createElementNS;
+  const docCreateTextNode = docProto && docProto.createTextNode;
+  const docCreateFragment = docProto && docProto.createDocumentFragment;
+  const docQSA = docProto && docProto.querySelectorAll;
+  const docQS = docProto && docProto.querySelector;
+  const docGetById = docProto && docProto.getElementById;
+  const elQSA = elProto && elProto.querySelectorAll;
+  const elQS = elProto && elProto.querySelector;
+  const elGetAttr = elProto && elProto.getAttribute;
+  const elHasAttr = elProto && elProto.hasAttribute;
+  const elSetAttr = elProto && elProto.setAttribute;
+  const elRemoveAttr = elProto && elProto.removeAttribute;
+  const elMatches = elProto && elProto.matches;
+  const elClosest = elProto && elProto.closest;
+  const elGetRect = elProto && elProto.getBoundingClientRect;
+  const nodeAppendChild = nodeProto && nodeProto.appendChild;
+  const nodeRemoveChild = nodeProto && nodeProto.removeChild;
+  const winGetComputedStyle = typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+    ? window.getComputedStyle.bind(window)
+    : null;
+
+  return {
+    body(doc) {
+      const d = doc || document;
+      return getBody ? getBody.call(d) : d.body;
+    },
+    head(doc) {
+      const d = doc || document;
+      return getHead ? getHead.call(d) : d.head;
+    },
+    docEl(doc) {
+      const d = doc || document;
+      return getDocEl ? getDocEl.call(d) : d.documentElement;
+    },
+    styleSheets(doc) {
+      const d = doc || document;
+      return getStyleSheets ? getStyleSheets.call(d) : d.styleSheets;
+    },
+    defaultView(doc) {
+      const d = doc || document;
+      return getDefaultView ? getDefaultView.call(d) : d.defaultView;
+    },
+    baseURI(doc) {
+      const d = doc || document;
+      return getBaseURI ? getBaseURI.call(d) : d.baseURI;
+    },
+    createElement(doc, tag) {
+      const d = doc || document;
+      return docCreateElement ? docCreateElement.call(d, tag) : d.createElement(tag);
+    },
+    createElementNS(doc, ns, tag) {
+      const d = doc || document;
+      return docCreateElementNS ? docCreateElementNS.call(d, ns, tag) : d.createElementNS(ns, tag);
+    },
+    createTextNode(doc, text) {
+      const d = doc || document;
+      return docCreateTextNode ? docCreateTextNode.call(d, text) : d.createTextNode(text);
+    },
+    createDocumentFragment(doc) {
+      const d = doc || document;
+      return docCreateFragment ? docCreateFragment.call(d) : d.createDocumentFragment();
+    },
+    docQSA(doc, sel) {
+      const d = doc || document;
+      return docQSA ? docQSA.call(d, sel) : d.querySelectorAll(sel);
+    },
+    docQS(doc, sel) {
+      const d = doc || document;
+      return docQS ? docQS.call(d, sel) : d.querySelector(sel);
+    },
+    docGetById(doc, id) {
+      const d = doc || document;
+      return docGetById ? docGetById.call(d, id) : d.getElementById(id);
+    },
+    elQSA(el, sel) {
+      return elQSA ? elQSA.call(el, sel) : el.querySelectorAll(sel);
+    },
+    elQS(el, sel) {
+      return elQS ? elQS.call(el, sel) : el.querySelector(sel);
+    },
+    getAttr(el, name) {
+      if (!el) return null;
+      return elGetAttr ? elGetAttr.call(el, name) : (el.getAttribute ? el.getAttribute(name) : null);
+    },
+    hasAttr(el, name) {
+      if (!el) return false;
+      return elHasAttr ? elHasAttr.call(el, name) : Boolean(el.hasAttribute && el.hasAttribute(name));
+    },
+    setAttr(el, name, val) {
+      if (!el) return;
+      if (elSetAttr) elSetAttr.call(el, name, val);
+      else if (el.setAttribute) el.setAttribute(name, val);
+    },
+    removeAttr(el, name) {
+      if (!el) return;
+      if (elRemoveAttr) elRemoveAttr.call(el, name);
+      else if (el.removeAttribute) el.removeAttribute(name);
+    },
+    matches(el, sel) {
+      if (!el) return false;
+      return elMatches ? elMatches.call(el, sel) : Boolean(el.matches && el.matches(sel));
+    },
+    closest(el, sel) {
+      if (!el) return null;
+      return elClosest ? elClosest.call(el, sel) : (el.closest ? el.closest(sel) : null);
+    },
+    rect(el) {
+      return elGetRect ? elGetRect.call(el) : el.getBoundingClientRect();
+    },
+    tagName(el) {
+      if (!el) return '';
+      try {
+        return getTagName ? getTagName.call(el) : (el.tagName || '');
+      } catch (e) {
+        return '';
+      }
+    },
+    attrs(el) {
+      if (!el) return [];
+      try {
+        return getAttributes ? getAttributes.call(el) : (el.attributes || []);
+      } catch (e) {
+        return [];
+      }
+    },
+    children(el) {
+      if (!el) return [];
+      try {
+        return getChildren ? getChildren.call(el) : (el.children || []);
+      } catch (e) {
+        return [];
+      }
+    },
+    childNodes(node) {
+      if (!node) return [];
+      try {
+        return getChildNodes ? getChildNodes.call(node) : (node.childNodes || []);
+      } catch (e) {
+        return [];
+      }
+    },
+    parentNode(node) {
+      if (!node) return null;
+      try {
+        return getParentNode ? getParentNode.call(node) : node.parentNode;
+      } catch (e) {
+        return null;
+      }
+    },
+    parentEl(node) {
+      if (!node) return null;
+      try {
+        return getParentElement ? getParentElement.call(node) : node.parentElement;
+      } catch (e) {
+        return null;
+      }
+    },
+    prevElSib(el) {
+      if (!el) return null;
+      try {
+        return getPrevElSib ? getPrevElSib.call(el) : el.previousElementSibling;
+      } catch (e) {
+        return null;
+      }
+    },
+    nodeType(node) {
+      if (!node) return 0;
+      try {
+        return getNodeType ? getNodeType.call(node) : node.nodeType;
+      } catch (e) {
+        return 0;
+      }
+    },
+    nodeValue(node) {
+      if (!node) return '';
+      try {
+        return getNodeValue ? getNodeValue.call(node) : node.nodeValue;
+      } catch (e) {
+        return '';
+      }
+    },
+    textContent(node) {
+      if (!node) return '';
+      try {
+        return getTextContent ? getTextContent.call(node) : node.textContent;
+      } catch (e) {
+        return '';
+      }
+    },
+    outerHTML(el) {
+      if (!el) return '';
+      try {
+        return getOuterHTML ? getOuterHTML.call(el) : (el.outerHTML || '');
+      } catch (e) {
+        return '';
+      }
+    },
+    shadowRoot(el) {
+      if (!el) return null;
+      try {
+        return getShadowRoot ? getShadowRoot.call(el) : el.shadowRoot;
+      } catch (e) {
+        return null;
+      }
+    },
+    style(el) {
+      if (!el) return null;
+      try {
+        if (typeof SVGElement !== 'undefined' && el instanceof SVGElement && getSvgStyle) {
+          return getSvgStyle.call(el);
+        }
+        return getHtmlStyle ? getHtmlStyle.call(el) : el.style;
+      } catch (e) {
+        return el.style || null;
+      }
+    },
+    appendChild(parent, child) {
+      return nodeAppendChild ? nodeAppendChild.call(parent, child) : parent.appendChild(child);
+    },
+    removeChild(parent, child) {
+      return nodeRemoveChild ? nodeRemoveChild.call(parent, child) : parent.removeChild(child);
+    },
+    getComputedStyle(win, el, pseudo) {
+      if (win && win !== window && typeof win.getComputedStyle === 'function') {
+        return win.getComputedStyle(el, pseudo || null);
+      }
+      if (winGetComputedStyle) return winGetComputedStyle(el, pseudo || null);
+      return window.getComputedStyle(el, pseudo || null);
+    }
+  };
+})();
+
+const PLACEHOLDER_BASE_URL = 'https://ohc-placeholder.invalid/';
+const ALLOWED_FONT_IMPORT_HOSTS = [
+  'fonts.googleapis.com',
+  'fonts.bunny.net',
+  'use.typekit.net',
+  'rsms.me/inter'
+];
 
 const INHERITED_PROPS = new Set([
   'accent-color', 'border-collapse', 'border-spacing', 'caption-side',
@@ -173,7 +453,15 @@ const INITIAL_PROP_VALUES = {
   'columns': 'auto',
   'column-count': 'auto',
   'column-width': 'auto',
-  'column-gap': 'normal'
+  'column-gap': 'normal',
+  'list-style-image': 'none',
+  'list-style-position': 'outside',
+  'list-style-type': 'disc',
+  'direction': 'ltr',
+  'unicode-bidi': 'normal',
+  'writing-mode': 'horizontal-tb',
+  'font-style': 'normal',
+  'font-stretch': '100%'
 };
 
 const SVG_PRESENTATION_ATTRS = new Set([
@@ -237,7 +525,8 @@ function isUtilityOrStateClass(cls) {
 
 function pickSemanticName(el) {
   if (!el) return 'box';
-  const classList = el.getAttribute ? (el.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean) : [];
+  const rawClass = SAFE_DOM.getAttr(el, 'class') || '';
+  const classList = rawClass.trim().split(/\s+/).filter(Boolean);
   let bestClass = '';
   for (let i = 0; i < classList.length; i++) {
     const c = classList[i];
@@ -249,12 +538,12 @@ function pickSemanticName(el) {
     const s = sanitizeSemantic(bestClass);
     if (s) return s;
   }
-  const id = el.getAttribute ? el.getAttribute('id') : '';
+  const id = SAFE_DOM.getAttr(el, 'id') || '';
   if (id) {
     const s = sanitizeSemantic(id);
     if (s) return s;
   }
-  const tag = (el.tagName || '').toLowerCase();
+  const tag = SAFE_DOM.tagName(el).toLowerCase();
   return ROLE_BY_TAG[tag] || 'box';
 }
 
@@ -306,7 +595,220 @@ function canonicalStringify(obj) {
   return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalStringify(obj[k])).join(',') + '}';
 }
 
-function isGoogleFontUrl(href) {
+function normalizeProtocolRelativeUrl(raw) {
+  const s = String(raw || '').trim();
+  if (s.startsWith('//') && !s.startsWith('///')) {
+    return 'https:' + s;
+  }
+  return s;
+}
+
+function isAllowedFontImportUrl(href) {
   if (!href) return false;
-  return /fonts\.googleapis\.com|fonts\.bunny\.net|use\.typekit\.net/i.test(href);
+  const norm = normalizeProtocolRelativeUrl(href);
+  if (!/^https:\/\//i.test(norm)) return false;
+  let u;
+  try {
+    u = new URL(norm);
+  } catch (e) {
+    return false;
+  }
+  if (u.protocol !== 'https:') return false;
+  if (u.username || u.password) return false;
+  if (u.port && u.port !== '443') return false;
+  const host = (u.hostname || '').toLowerCase();
+  const path = (u.pathname || '').toLowerCase();
+  if (!host || path.indexOf('\\') !== -1 || /(?:^|\/)\.\.(?:\/|$)/.test(path)) return false;
+  for (let i = 0; i < ALLOWED_FONT_IMPORT_HOSTS.length; i++) {
+    const entry = ALLOWED_FONT_IMPORT_HOSTS[i];
+    const slash = entry.indexOf('/');
+    if (slash === -1) {
+      if (host === entry) return true;
+    } else {
+      const eHost = entry.slice(0, slash);
+      const ePath = entry.slice(slash);
+      if (host === eHost && (path === ePath || path.startsWith(ePath + '/'))) return true;
+    }
+  }
+  return false;
+}
+
+function isGoogleFontUrl(href) {
+  return isAllowedFontImportUrl(href);
+}
+
+function classifyAndNormalizeUrl(rawUrl, baseUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return { url: '', host: null, isExternal: false, isRelative: false };
+  if (trimmed.startsWith('#')) return { url: trimmed, host: null, isExternal: false, isRelative: false };
+  const compactLower = trimmed.replace(/[\x00-\x20]+/g, '').toLowerCase();
+  if (
+    compactLower.startsWith('data:') ||
+    compactLower.startsWith('mailto:') ||
+    compactLower.startsWith('tel:') ||
+    compactLower.startsWith('javascript:') ||
+    compactLower.startsWith('vbscript:') ||
+    compactLower.startsWith('blob:') ||
+    compactLower.startsWith('about:')
+  ) {
+    return { url: trimmed, host: null, isExternal: false, isRelative: false };
+  }
+
+  // Protocol-relative -> normalize to https://
+  if (trimmed.startsWith('//')) {
+    const norm = 'https:' + trimmed;
+    try {
+      const u = new URL(norm);
+      return { url: u.href, host: u.host.toLowerCase(), isExternal: true, isRelative: false };
+    } catch (e) {
+      return { url: norm, host: null, isExternal: false, isRelative: false };
+    }
+  }
+
+  // Explicit http(s)://
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed);
+      return { url: trimmed, host: u.host.toLowerCase(), isExternal: true, isRelative: false };
+    } catch (e) {
+      return { url: trimmed, host: null, isExternal: false, isRelative: false };
+    }
+  }
+
+  // Any other non-scheme URL is relative
+  if (/^[a-z][a-z0-9+.-]*:/i.test(compactLower)) {
+    return { url: trimmed, host: null, isExternal: false, isRelative: false };
+  }
+
+  // Resolve against explicit --base-url if provided
+  if (baseUrl && /^https?:\/\//i.test(baseUrl)) {
+    try {
+      const resolved = new URL(trimmed, baseUrl);
+      return { url: resolved.href, host: resolved.host.toLowerCase(), isExternal: true, isRelative: false };
+    } catch (e) {
+      // fall through
+    }
+  }
+
+  // Otherwise resolve against placeholder base: stays relative (will not resolve on site)
+  try {
+    const resolved = new URL(trimmed, PLACEHOLDER_BASE_URL);
+    if (resolved.host === 'ohc-placeholder.invalid') {
+      return { url: trimmed, host: null, isExternal: false, isRelative: true };
+    }
+    return { url: resolved.href, host: resolved.host.toLowerCase(), isExternal: true, isRelative: false };
+  } catch (e) {
+    return { url: trimmed, host: null, isExternal: false, isRelative: true };
+  }
+}
+
+function createUrlTracker() {
+  return {
+    externalHosts: new Set(),
+    externalUrls: new Set(),
+    relativeUrls: new Set()
+  };
+}
+
+function trackClassifiedUrl(info, tracker) {
+  if (!tracker || !info) return;
+  if (info.isExternal && info.url) {
+    tracker.externalUrls.add(info.url);
+    if (info.host) tracker.externalHosts.add(info.host);
+  } else if (info.isRelative && info.url) {
+    tracker.relativeUrls.add(info.url);
+  }
+}
+
+function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
+  if (!val || typeof val !== 'string') return val;
+  if (
+    val.indexOf('url(') === -1 &&
+    val.indexOf('URL(') === -1 &&
+    val.indexOf('src(') === -1 &&
+    val.indexOf('image-set(') === -1 &&
+    val.indexOf('image(') === -1
+  ) {
+    return val;
+  }
+
+  let out = '';
+  let i = 0;
+  const len = val.length;
+  const fnStack = [];
+
+  while (i < len) {
+    const ch = val[i];
+
+    // String token
+    if (ch === '"' || ch === "'") {
+      const end = skipString(val, i);
+      const rawStr = val.slice(i, end);
+      const inner = rawStr.slice(1, -1);
+      const curFn = fnStack.length > 0 ? fnStack[fnStack.length - 1] : '';
+      if (curFn === 'url' || curFn === 'src' || curFn === 'image-set' || curFn === '-webkit-image-set' || curFn === 'image') {
+        const info = classifyAndNormalizeUrl(inner, baseUrl);
+        trackClassifiedUrl(info, tracker);
+        if (info.url && info.url !== inner) {
+          out += ch + info.url.replace(/\\/g, '\\\\').replace(new RegExp(ch, 'g'), '\\' + ch) + ch;
+        } else {
+          out += rawStr;
+        }
+      } else {
+        out += rawStr;
+      }
+      i = end;
+      continue;
+    }
+
+    // Function name
+    if (/[a-zA-Z_-]/.test(ch)) {
+      let j = i;
+      while (j < len && /[a-zA-Z0-9_-]/.test(val[j])) j++;
+      const ident = val.slice(i, j);
+      if (j < len && val[j] === '(') {
+        const low = ident.toLowerCase();
+        if (low === 'url') {
+          // Check for unquoted url(...)
+          let k = j + 1;
+          while (k < len && /\s/.test(val[k])) k++;
+          if (k < len && val[k] !== '"' && val[k] !== "'") {
+            let close = k;
+            while (close < len && val[close] !== ')') close++;
+            const rawInner = val.slice(k, close).trim();
+            const info = classifyAndNormalizeUrl(rawInner, baseUrl);
+            trackClassifiedUrl(info, tracker);
+            const emitted = info.url && info.url !== rawInner ? info.url : rawInner;
+            out += ident + '(' + (/[\s"'()\\]/.test(emitted) ? '"' + emitted.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"' : emitted) + ')';
+            i = close < len ? close + 1 : len;
+            continue;
+          }
+        }
+        fnStack.push(low);
+        out += ident + '(';
+        i = j + 1;
+        continue;
+      }
+      out += ident;
+      i = j;
+      continue;
+    }
+
+    if (ch === '(') {
+      fnStack.push('');
+      out += ch;
+      i++;
+      continue;
+    }
+    if (ch === ')') {
+      if (fnStack.length > 0) fnStack.pop();
+      out += ch;
+      i++;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+
+  return out;
 }

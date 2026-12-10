@@ -371,8 +371,10 @@ function simplifyCalcInValue(val) {
 
 function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, hostDefaults, keyframes, propertyRules, options, reportData) {
   const allWithRoot = [rootFin].concat(allFins);
-  const scratchEl = document.createElement('div');
-  const scratchStyle = scratchEl.style;
+  const scratchEl = SAFE_DOM.createElement(document, 'div');
+  const scratchStyle = SAFE_DOM.style(scratchEl);
+  const docBody = SAFE_DOM.body(document);
+  const docEl = SAFE_DOM.docEl(document);
 
   // 1. Collect animated / @property custom properties (never substitute these)
   const animatedVars = new Set();
@@ -458,11 +460,11 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
   // Build parent pointer lookup for fast ancestor chain walk
   function getParentFin(fin) {
     if (fin.isRoot) return null;
-    let cur = fin.el ? fin.el.parentElement : null;
-    while (cur && cur !== document.body && cur !== document.documentElement) {
+    let cur = fin.el ? SAFE_DOM.parentEl(fin.el) : null;
+    while (cur && cur !== docBody && cur !== docEl) {
       const pf = finByEl.get(cur);
       if (pf) return pf;
-      cur = cur.parentElement;
+      cur = SAFE_DOM.parentEl(cur);
     }
     return rootFin;
   }
@@ -747,10 +749,10 @@ function substituteConstantVarsAndPruneNoOps(rootFin, allFins, finByEl, bands, h
       }
     }
     if (isFixed) {
-      let cur = fin.el ? fin.el.parentElement : null;
-      while (cur && cur !== document.body && cur !== document.documentElement) {
+      let cur = fin.el ? SAFE_DOM.parentEl(fin.el) : null;
+      while (cur && cur !== docBody && cur !== docEl) {
         hasFixedDescendant.add(cur);
-        cur = cur.parentElement;
+        cur = SAFE_DOM.parentEl(cur);
       }
     }
   }
@@ -870,10 +872,12 @@ const RELATIVE_INH_VALUE_RE = /(?:var\(|calc\(|clamp\(|min\(|max\(|%|\b(?:em|ex|
 
 function createValueCanonicalizer() {
   const cache = new Map();
-  const el = document.createElement('span');
-  el.style.cssText = 'position:fixed;left:-9999px;visibility:hidden;pointer-events:none;';
-  document.documentElement.appendChild(el);
-  const cs = window.getComputedStyle(el);
+  const el = SAFE_DOM.createElement(document, 'span');
+  SAFE_DOM.style(el).cssText = 'position:fixed;left:-9999px;visibility:hidden;pointer-events:none;';
+  const docEl = SAFE_DOM.docEl(document);
+  SAFE_DOM.appendChild(docEl, el);
+  const cs = SAFE_DOM.getComputedStyle(window, el);
+  const elStyle = SAFE_DOM.style(el);
 
   function canonicalize(prop, val) {
     if (!val) return '';
@@ -893,9 +897,9 @@ function createValueCanonicalizer() {
     if (prop === 'color' || prop === 'text-emphasis-color' || prop === 'caret-color' || prop === '-webkit-text-fill-color') {
       const key = 'c:' + trimmed;
       if (cache.has(key)) return cache.get(key);
-      el.style.color = '';
-      el.style.color = trimmed;
-      const out = el.style.color ? cs.color : trimmed.toLowerCase();
+      elStyle.color = '';
+      elStyle.color = trimmed;
+      const out = elStyle.color ? cs.color : trimmed.toLowerCase();
       cache.set(key, out);
       return out;
     }
@@ -904,7 +908,8 @@ function createValueCanonicalizer() {
   }
 
   function destroy() {
-    if (el.parentNode) el.parentNode.removeChild(el);
+    const p = SAFE_DOM.parentNode(el);
+    if (p) SAFE_DOM.removeChild(p, el);
   }
 
   return { canonicalize, destroy };
@@ -962,13 +967,15 @@ function elideInheritedRedundancies(rootFin, allFins, finByEl, bands, hostDefaul
       }
     }
 
+    const docBody = SAFE_DOM.body(document);
+    const docEl = SAFE_DOM.docEl(document);
     function getParentFin(fin) {
       if (fin.isRoot) return null;
-      let cur = fin.el ? fin.el.parentElement : null;
-      while (cur && cur !== document.body && cur !== document.documentElement) {
+      let cur = fin.el ? SAFE_DOM.parentEl(fin.el) : null;
+      while (cur && cur !== docBody && cur !== docEl) {
         const pf = finByEl.get(cur);
         if (pf) return pf;
-        cur = cur.parentElement;
+        cur = SAFE_DOM.parentEl(cur);
       }
       return rootFin;
     }
@@ -985,7 +992,7 @@ function elideInheritedRedundancies(rootFin, allFins, finByEl, bands, hostDefaul
       if (sm) {
         for (const [p, e] of sm.entries()) {
           if (!p.startsWith('--') && isInheritedProp(p)) {
-            if (e.value === 'inherit' || e.value === 'initial' || e.value === 'unset' || RELATIVE_INH_VALUE_RE.test(e.value)) {
+            if (e.value === 'inherit' || e.value === 'initial' || e.value === 'unset' || e.value === 'revert' || RELATIVE_INH_VALUE_RE.test(e.value)) {
               m.set(p, '__UNKNOWN__');
             } else {
               m.set(p, e.value);
@@ -1062,7 +1069,7 @@ function elideInheritedRedundancies(rootFin, allFins, finByEl, bands, hostDefaul
           } else {
             if (entry.value === 'inherit') {
               finEff[b].set(prop, parentVal);
-            } else if (entry.value === 'initial' || entry.value === 'unset' || RELATIVE_INH_VALUE_RE.test(entry.value)) {
+            } else if (entry.value === 'initial' || entry.value === 'unset' || entry.value === 'revert' || RELATIVE_INH_VALUE_RE.test(entry.value)) {
               finEff[b].set(prop, '__UNKNOWN__');
             } else {
               finEff[b].set(prop, entry.value);

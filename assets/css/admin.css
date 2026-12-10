@@ -290,3 +290,28 @@
 .ohc-legacy-section {
     border-left: 4px solid #72aee6;
 }
+
+.ohc-browser-notice {
+    border-left: 4px solid #d63638;
+    background: #fcf0f1;
+    padding: 10px 14px;
+    margin: 12px 0;
+}
+
+.ohc-failed-resources-box,
+.ohc-failed-resources-gate {
+    border-left: 4px solid #d63638;
+    background: #fcf0f1;
+    border-top: 1px solid #f0b8ba;
+    border-right: 1px solid #f0b8ba;
+    border-bottom: 1px solid #f0b8ba;
+    padding: 10px 14px;
+    margin: 0 0 14px;
+    border-radius: 2px;
+}
+
+.ohc-failed-resources-title {
+    margin: 0 0 6px;
+    font-weight: 600;
+    color: #8a2424;
+}

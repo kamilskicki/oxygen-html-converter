@@ -24,7 +24,7 @@ const HOST_RESET_SENSITIVE_PROPS = [
   'border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style',
   'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
   'max-width', 'overflow-x', 'overflow-y', 'border-collapse', 'vertical-align',
-  'cursor', 'visibility', 'direction', 'word-spacing', 'tab-size'
+  'cursor', 'visibility', 'direction', 'unicode-bidi', 'writing-mode', 'word-spacing', 'tab-size'
 ];
 
 const INH_PROBE_STYLE = [
@@ -166,16 +166,17 @@ function rewriteRootTagsForShadow(cssText, outerRootFontSizePx) {
 }
 
 function createShadowProbe(cssText) {
-  const outerRootFs = document.documentElement
-    ? (parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16)
+  const docEl = SAFE_DOM.docEl(document);
+  const outerRootFs = docEl
+    ? (parseFloat(SAFE_DOM.getComputedStyle(window, docEl).fontSize) || 16)
     : 16;
 
-  const host = document.createElement('div');
-  host.setAttribute('aria-hidden', 'true');
-  host.style.cssText = 'all:initial!important;position:fixed!important;left:-99999px!important;top:-99999px!important;width:1024px!important;height:600px!important;opacity:0!important;z-index:-1!important;';
-  document.documentElement.appendChild(host);
+  const host = SAFE_DOM.createElement(document, 'div');
+  SAFE_DOM.setAttr(host, 'aria-hidden', 'true');
+  SAFE_DOM.style(host).cssText = 'all:initial!important;position:fixed!important;left:-99999px!important;top:-99999px!important;width:1024px!important;height:600px!important;opacity:0!important;z-index:-1!important;';
+  SAFE_DOM.appendChild(docEl, host);
   const shadow = host.attachShadow({ mode: 'open' });
-  const styleEl = document.createElement('style');
+  const styleEl = SAFE_DOM.createElement(document, 'style');
   styleEl.textContent =
     ':host{all:initial;display:block;font-size:16px;line-height:normal;letter-spacing:normal;color:#000;pointer-events:auto;}\n' +
     ':where(ohc-probe-html){display:block;}\n' +
@@ -183,15 +184,15 @@ function createShadowProbe(cssText) {
     rewriteRootTagsForShadow(cssText || '', outerRootFs);
   shadow.appendChild(styleEl);
 
-  const htmlEl = document.createElement('ohc-probe-html');
+  const htmlEl = SAFE_DOM.createElement(document, 'ohc-probe-html');
   htmlEl.className = 'ohc-probe-root';
-  const bodyEl = document.createElement('ohc-probe-body');
-  const mainEl = document.createElement('main');
+  const bodyEl = SAFE_DOM.createElement(document, 'ohc-probe-body');
+  const mainEl = SAFE_DOM.createElement(document, 'main');
   mainEl.id = 'oxy-main';
-  const fs32El = document.createElement('div');
+  const fs32El = SAFE_DOM.createElement(document, 'div');
   fs32El.id = 'oxy-fs32';
   fs32El.style.fontSize = '32px';
-  const inhEl = document.createElement('div');
+  const inhEl = SAFE_DOM.createElement(document, 'div');
   inhEl.id = 'oxy-inh';
   inhEl.style.cssText = INH_PROBE_STYLE;
   bodyEl.appendChild(mainEl);
@@ -213,15 +214,17 @@ function createShadowProbe(cssText) {
 }
 
 function createProbeIframe(cssText) {
-  const iframe = document.createElement('iframe');
-  iframe.setAttribute('aria-hidden', 'true');
-  iframe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1024px;height:600px;visibility:hidden;pointer-events:none;border:0;';
-  document.documentElement.appendChild(iframe);
+  const iframe = SAFE_DOM.createElement(document, 'iframe');
+  SAFE_DOM.setAttr(iframe, 'aria-hidden', 'true');
+  SAFE_DOM.style(iframe).cssText = 'position:fixed;left:-9999px;top:-9999px;width:1024px;height:600px;visibility:hidden;pointer-events:none;border:0;';
+  const docEl = SAFE_DOM.docEl(document);
+  SAFE_DOM.appendChild(docEl, iframe);
   try {
     const doc = iframe.contentDocument;
     const win = iframe.contentWindow;
     if (!doc || !win) {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      const p = SAFE_DOM.parentNode(iframe);
+      if (p) SAFE_DOM.removeChild(p, iframe);
       return createShadowProbe(cssText);
     }
     doc.open();
@@ -235,25 +238,28 @@ function createProbeIframe(cssText) {
       '</body></html>'
     );
     doc.close();
-    const root = doc.getElementById('oxy-main');
-    const fs32Root = doc.getElementById('oxy-fs32');
-    const inhRoot = doc.getElementById('oxy-inh');
-    if (!doc.body || !root || !fs32Root || !inhRoot) {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    const root = SAFE_DOM.docGetById(doc, 'oxy-main');
+    const fs32Root = SAFE_DOM.docGetById(doc, 'oxy-fs32');
+    const inhRoot = SAFE_DOM.docGetById(doc, 'oxy-inh');
+    const body = SAFE_DOM.body(doc);
+    if (!body || !root || !fs32Root || !inhRoot) {
+      const p = SAFE_DOM.parentNode(iframe);
+      if (p) SAFE_DOM.removeChild(p, iframe);
       return createShadowProbe(cssText);
     }
     return {
       node: iframe,
       doc,
-      docEl: doc.documentElement,
-      body: doc.body,
+      docEl: SAFE_DOM.docEl(doc),
+      body,
       win,
       root,
       fs32Root,
       inhRoot
     };
   } catch (e) {
-    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    const p = SAFE_DOM.parentNode(iframe);
+    if (p) SAFE_DOM.removeChild(p, iframe);
     return createShadowProbe(cssText);
   }
 }
@@ -275,16 +281,60 @@ function createHostDefaultInspector(hostResetCss) {
   const hostInhParentCs = hostFrame.win.getComputedStyle(hostFrame.inhRoot);
   const uaInhParentCs = uaFrame.win.getComputedStyle(uaFrame.inhRoot);
 
+  // M2: Map browser/OS-resolved UA font names back to deterministic generic keywords
+  const FORM_CONTROL_UA_TAGS = new Set(['button', 'input', 'select', 'textarea']);
+  const FORM_CONTROL_REVERT_PROPS = new Set([
+    'font-family', 'font-size', 'line-height',
+    'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
+    'margin-top', 'margin-right', 'margin-bottom', 'margin-left'
+  ]);
+  const GENERIC_FONT_KWS = ['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui'];
+  const uaGenericFontByComputed = new Map();
+  for (let i = 0; i < GENERIC_FONT_KWS.length; i++) {
+    const kw = GENERIC_FONT_KWS[i];
+    const sp = SAFE_DOM.createElement(uaFrame.doc, 'span');
+    sp.style.fontFamily = kw;
+    uaFrame.root.appendChild(sp);
+    const comp = uaFrame.win.getComputedStyle(sp).getPropertyValue('font-family');
+    sp.remove();
+    if (comp) {
+      const normKey = comp.replace(/["']/g, '').trim().toLowerCase();
+      if (!uaGenericFontByComputed.has(normKey)) {
+        uaGenericFontByComputed.set(normKey, kw);
+      }
+    }
+  }
+  const uaBodyFontNorm = (uaBodyCs.getPropertyValue('font-family') || '').replace(/["']/g, '').trim().toLowerCase();
+  if (uaBodyFontNorm && !uaGenericFontByComputed.has(uaBodyFontNorm)) {
+    uaGenericFontByComputed.set(uaBodyFontNorm, 'serif');
+  }
+
+  function normalizeUaFontFamily(rawFont, tag) {
+    if (!rawFont) return rawFont;
+    const norm = rawFont.replace(/["']/g, '').trim().toLowerCase();
+    if (GENERIC_FONT_KWS.indexOf(norm) !== -1) return norm;
+    if (uaGenericFontByComputed.has(norm)) {
+      return uaGenericFontByComputed.get(norm);
+    }
+    if (tag === 'code' || tag === 'kbd' || tag === 'samp' || tag === 'pre' || tag === 'tt' || tag === 'textarea') {
+      return 'monospace';
+    }
+    if (tag === 'button' || tag === 'input' || tag === 'select') {
+      return 'sans-serif';
+    }
+    return 'serif';
+  }
+
   function makeProbeEl(doc, tag, variant) {
     let el;
     if (tag === 'svg') {
-      el = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      el = SAFE_DOM.createElementNS(doc, 'http://www.w3.org/2000/svg', 'svg');
     } else {
-      el = doc.createElement(tag);
+      el = SAFE_DOM.createElement(doc, tag);
     }
-    if (tag === 'a' && variant !== 'nohref') el.setAttribute('href', '#');
-    if (tag === 'input' && variant) el.setAttribute('type', variant);
-    if (tag === 'img') el.setAttribute('alt', '');
+    if (tag === 'a' && variant !== 'nohref') SAFE_DOM.setAttr(el, 'href', '#');
+    if (tag === 'input' && variant) SAFE_DOM.setAttr(el, 'type', variant);
+    if (tag === 'img') SAFE_DOM.setAttr(el, 'alt', '');
     return el;
   }
 
@@ -294,13 +344,26 @@ function createHostDefaultInspector(hostResetCss) {
 
   function wrapInContainer(doc, parent, tag, el) {
     if (tag === 'li') {
-      const u = doc.createElement('ul');
+      const u = SAFE_DOM.createElement(doc, 'ul');
       u.appendChild(el);
       parent.appendChild(u);
       return { wrapper: u, parentEl: u };
     }
+    if (tag === 'summary') {
+      const d = SAFE_DOM.createElement(doc, 'details');
+      d.appendChild(el);
+      parent.appendChild(d);
+      return { wrapper: d, parentEl: d };
+    }
+    if (tag === 'option' || tag === 'optgroup') {
+      const s = SAFE_DOM.createElement(doc, 'select');
+      s.style.cssText = 'font: inherit; line-height: inherit; color: inherit; letter-spacing: inherit; text-align: inherit;';
+      s.appendChild(el);
+      parent.appendChild(s);
+      return { wrapper: s, parentEl: s };
+    }
     if (tag === 'tr' || tag === 'td' || tag === 'th' || tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
-      const t = doc.createElement('table');
+      const t = SAFE_DOM.createElement(doc, 'table');
       t.appendChild(el);
       parent.appendChild(t);
       return { wrapper: t, parentEl: t };
@@ -425,8 +488,8 @@ function createHostDefaultInspector(hostResetCss) {
           const hR2 = hostFs2 / 32;
           const sameRatios = Math.abs(uR1 - hR1) < 0.01 && Math.abs(uR2 - hR2) < 0.01;
           if (!sameRatios) {
-            let seedVal = uv;
-            if (Math.abs(uR1 - uR2) < 0.02 && uR1 > 0) {
+            let seedVal = FORM_CONTROL_UA_TAGS.has(tag) ? 'revert' : uv;
+            if (!FORM_CONTROL_UA_TAGS.has(tag) && Math.abs(uR1 - uR2) < 0.02 && uR1 > 0) {
               seedVal = formatNum(uR1) + 'em';
             }
             diffs.set(prop, { uaVal: seedVal, uaComputed: uv, hostComputed: hv });
@@ -441,13 +504,19 @@ function createHostDefaultInspector(hostResetCss) {
           const uNorm = uv === 'normal';
           if (hNorm && uNorm && !hInh && !uInh) continue;
           if (!hNorm && !uNorm && Math.abs((hLh / hostFs1) - (uLh / uaFs1)) < 0.01 && !hInh) continue;
-          const seedVal = uNorm ? 'normal' : (Number.isFinite(uLh) ? formatNum(uLh / uaFs1) : uv);
+          const seedVal = FORM_CONTROL_UA_TAGS.has(tag)
+            ? 'revert'
+            : (uNorm ? 'normal' : (Number.isFinite(uLh) ? formatNum(uLh / uaFs1) : uv));
           diffs.set(prop, { uaVal: seedVal, uaComputed: uv, hostComputed: hv });
           continue;
         }
         // Other inherited props where !uInh (e.g., button font-family/text-align, code font-family, b font-weight)
         if (!hInh && hv === uv) continue;
-        diffs.set(prop, { uaVal: uv, uaComputed: uv, hostComputed: hv });
+        let otherSeedVal = uv;
+        if (prop === 'font-family') {
+          otherSeedVal = FORM_CONTROL_UA_TAGS.has(tag) ? 'revert' : normalizeUaFontFamily(uv, tag);
+        }
+        diffs.set(prop, { uaVal: otherSeedVal, uaComputed: uv, hostComputed: hv });
         continue;
       }
 
@@ -465,7 +534,9 @@ function createHostDefaultInspector(hostResetCss) {
       }
       if (hv === uv) continue;
       let seedVal = uv;
-      if (EM_SCALABLE_LENGTH_PROPS.has(prop)) {
+      if (FORM_CONTROL_UA_TAGS.has(tag) && FORM_CONTROL_REVERT_PROPS.has(prop)) {
+        seedVal = 'revert';
+      } else if (EM_SCALABLE_LENGTH_PROPS.has(prop)) {
         const v1 = parseFloat(uv);
         const v2 = parseFloat(uFs32Cs.getPropertyValue(prop));
         if (Number.isFinite(v1) && Number.isFinite(v2) && v1 !== 0 && uaFs1 > 0 && uaFs2 > uaFs1 * 1.1) {
@@ -571,13 +642,18 @@ function createHostDefaultInspector(hostResetCss) {
 
   function getRootUaDiffs() {
     const diffs = new Map();
-    const rootProps = ['font-family', 'line-height', 'font-size', 'color', 'tab-size'];
+    const rootProps = ['font-family', 'line-height', 'font-size', 'color', 'tab-size', 'direction', 'writing-mode'];
     for (let i = 0; i < rootProps.length; i++) {
       const prop = rootProps[i];
       const hv = hostBodyCs.getPropertyValue(prop);
       const uv = uaBodyCs.getPropertyValue(prop);
       if (hv !== uv) {
-        const seedVal = prop === 'line-height' && uv === 'normal' ? 'normal' : uv;
+        let seedVal = uv;
+        if (prop === 'line-height' && uv === 'normal') {
+          seedVal = 'normal';
+        } else if (prop === 'font-family') {
+          seedVal = normalizeUaFontFamily(uv, 'body');
+        }
         diffs.set(prop, { uaVal: seedVal, uaComputed: uv, hostComputed: hv });
       }
     }
@@ -588,7 +664,7 @@ function createHostDefaultInspector(hostResetCss) {
     if (!rawVal || rawVal.indexOf('var(') !== -1 || rawVal.indexOf('calc(') !== -1 || rawVal.indexOf('env(') !== -1) {
       return null;
     }
-    if (rawVal === 'initial' || rawVal === 'unset' || rawVal === 'inherit') {
+    if (rawVal === 'initial' || rawVal === 'unset' || rawVal === 'inherit' || rawVal === 'revert') {
       return rawVal;
     }
     ensureTag(tag, variant);
@@ -650,8 +726,14 @@ function createHostDefaultInspector(hostResetCss) {
   }
 
   function destroy() {
-    if (hostFrame.node && hostFrame.node.parentNode) hostFrame.node.parentNode.removeChild(hostFrame.node);
-    if (uaFrame.node && uaFrame.node.parentNode) uaFrame.node.parentNode.removeChild(uaFrame.node);
+    if (hostFrame.node) {
+      const p = SAFE_DOM.parentNode(hostFrame.node);
+      if (p) SAFE_DOM.removeChild(p, hostFrame.node);
+    }
+    if (uaFrame.node) {
+      const p = SAFE_DOM.parentNode(uaFrame.node);
+      if (p) SAFE_DOM.removeChild(p, uaFrame.node);
+    }
   }
 
   return {

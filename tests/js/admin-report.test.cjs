@@ -33,4 +33,10 @@ module.exports = async function run() {
 
   const fallbackLine = reportUi.formatFindingLine({ type: 'custom_code', count: 1, sample: '' }, {});
   assert.equal(fallbackLine, 'custom code (1)');
+
+  const disallowedImportLine = reportUi.formatFindingLine(
+    { type: 'stripped_disallowed_import', count: 1, sample: '@import url("https://evil.example/a.css")' },
+    { findingLabels: { stripped_disallowed_import: 'Stripped CSS @import from non-allowlisted host' } }
+  );
+  assert.ok(disallowedImportLine.includes('Stripped CSS @import from non-allowlisted host (1)'));
 };

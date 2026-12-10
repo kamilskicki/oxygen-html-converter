@@ -114,4 +114,65 @@ module.exports = async function run() {
   assert.deepEqual(Array.from(facts.nonPrefixedClasses), ['bad-class']);
   assert.deepEqual(Array.from(facts.externalHosts), ['cdn.example', 'evil.example', 'img.example']);
   assert.equal(facts.externalUrls.length, 3);
+
+  // C6 H1 + L4: protocol-relative //host, image-set(), -webkit-image-set(), src(), @import, srcset, SVG xlink:href, and relativeUrls
+  const h1Facts = sandbox.computePayloadFacts({
+    html: '<div class="ohc-root">'
+      + '<a href="//proto-link.example/go">Link</a>'
+      + '<img src="//proto-img.example/a.png" srcset="//proto-srcset.example/b.png 2x, assets/local.png 1x">'
+      + '<video poster="//proto-poster.example/p.jpg"></video>'
+      + '<svg><use xlink:href="//proto-svg.example/icons.svg#a"></use></svg>'
+      + '<a href="docs/local.html">Local</a>'
+      + '<a href="#section">Anchor</a>'
+      + '<a href="mailto:test@example.com">Mail</a>'
+      + '</div>',
+    css: '.ohc-root{'
+      + 'background-image:image-set("//proto-imgset.example/1.png" 1x, "img/rel-bg.png" 2x);'
+      + 'mask-image:-webkit-image-set("//proto-wkset.example/2.png" 1x);'
+      + 'cursor:url("//proto-cur.example/c.cur"),auto;'
+      + 'content:src("//proto-srcfn.example/s.png");'
+      + '}',
+    leftoverCss: '@import "//proto-import.example/s.css";'
+      + '@font-face{font-family:F;src:url("//proto-font.example/f.woff2") format("woff2");}'
+  }, 'ohc-');
+
+  for (const h of [
+    'proto-link.example',
+    'proto-img.example',
+    'proto-srcset.example',
+    'proto-poster.example',
+    'proto-svg.example',
+    'proto-imgset.example',
+    'proto-wkset.example',
+    'proto-cur.example',
+    'proto-srcfn.example',
+    'proto-import.example',
+    'proto-font.example'
+  ]) {
+    assert.ok(h1Facts.externalHosts.includes(h), `C6 H1: missing external host ${h} in ${JSON.stringify(h1Facts.externalHosts)}`);
+  }
+  assert.deepEqual(
+    Array.from(h1Facts.relativeUrls),
+    ['assets/local.png', 'docs/local.html', 'img/rel-bg.png'],
+    'C6 L4: relativeUrls must list relative paths while ignoring #anchor and mailto:'
+  );
+
+  // C6 M2(a): Chromium-only beta browser detector
+  const adminApp = require('../../assets/js/admin-app.js');
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    userAgentData: { brands: [{ brand: 'Chromium', version: '131' }] }
+  }, { chrome: {} }), true);
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0.0.0 Safari/537.36'
+  }, {}), true);
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0'
+  }, { chrome: {} }), true);
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0'
+  }, {}), false, 'Firefox must be rejected');
+  assert.equal(adminApp.isSupportedChromiumBrowser({
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'
+  }, {}), false, 'Safari must be rejected');
 };

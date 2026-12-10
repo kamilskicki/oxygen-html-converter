@@ -96,6 +96,8 @@ final class ToolPageTest extends TestCase
         $this->assertIsArray($localized['l10n']['strings']['findingLabels'] ?? null);
         $this->assertArrayHasKey('removed_script', $localized['l10n']['strings']['findingLabels']);
         $this->assertArrayHasKey('escaped_css_style_close', $localized['l10n']['strings']['findingLabels']);
+        $this->assertArrayHasKey('stripped_disallowed_import', $localized['l10n']['strings']['findingLabels']);
+        $this->assertArrayHasKey('declared_font_face', $localized['l10n']['strings']['findingLabels']);
     }
 
     public function testRenderPageShowsRuntimeNoticeAndLegacyStylesSectionWhenApplicable(): void
@@ -116,6 +118,11 @@ final class ToolPageTest extends TestCase
         $this->assertStringContainsString('sandbox=""', $html);
         $this->assertStringContainsString('data-width="390"', $html);
         $this->assertStringNotContainsString('ohc-opt-keep-classes', $html);
+        // Scope cut: "all" script policy removed from Admin UI for 1.0 beta.
+        $this->assertStringNotContainsString('value="all"', $html);
+        $this->assertStringContainsString('id="ohc-browser-notice"', $html);
+        $this->assertStringContainsString('id="ohc-failed-resources-gate"', $html);
+        $this->assertStringContainsString('id="ohc-continue-failed-resources"', $html);
     }
 
     public function testRenderPageAndConfigWarnWhenUserLacksUnfilteredHtmlCapability(): void

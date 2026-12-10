@@ -229,7 +229,8 @@ async function renderPage(browser, target, width, options) {
     const page = await context.newPage();
     const pageUrl = isUrl ? target : pathToFileURL(target).href;
 
-    await page.goto(pageUrl, { waitUntil: 'load', timeout: 30000 });
+    await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    await page.waitForLoadState('load', { timeout: offline ? 1500 : 15000 }).catch(() => {});
 
     const effectiveHide = isCompiled
       ? hideSelectors !== null

@@ -7,9 +7,10 @@ const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '..');
 const COMPILER_BUNDLE = path.join(ROOT, 'compiler', 'ohc-compiler.js');
+const ADMIN_SANDBOX_PATH = path.join(ROOT, 'assets', 'js', 'admin-sandbox.js');
 const HOST_MODERN_PATH = path.join(ROOT, 'compiler', 'host', 'modern.css');
 const HOST_CLASSIC_PATH = path.join(ROOT, 'compiler', 'host', 'classic.css');
-const SVG_HOST_RULE = '\n.ohc-svg{display:inline-flex;width:1em;height:1em}.ohc-svg>svg{width:100%;height:100%}\n';
+const SVG_HOST_RULE = '';
 
 const IO_STUB_SCRIPT = `<script data-ohc-io-stub>(function(){if(typeof window==='undefined')return;var FakeIO=function(cb){this._cb=cb;};FakeIO.prototype.observe=function(el){var self=this;if(!el||typeof self._cb!=='function')return;Promise.resolve().then(function(){try{var r=el.getBoundingClientRect();self._cb([{target:el,isIntersecting:true,intersectionRatio:1,boundingClientRect:r,intersectionRect:r,rootBounds:null,time:performance.now()}],self);}catch(e){}});};FakeIO.prototype.unobserve=function(){};FakeIO.prototype.disconnect=function(){};FakeIO.prototype.takeRecords=function(){return[];};window.IntersectionObserver=FakeIO;})();</script>`;
 
@@ -394,9 +395,10 @@ function extractLangAttr(html) {
   return m ? (m[1] || m[2] || m[3] || 'en') : 'en';
 }
 
-function buildPreviewDocument({ lang, hostResetCss, css, leftoverCss, previewHtml }) {
-  const safeLang = String(lang || 'en').replace(/"/g, '');
-  const hostBlock = (hostResetCss || '') + SVG_HOST_RULE;
+function buildPreviewDocument({ lang, hostResetCss, css, leftoverCss, html, previewHtml }) {
+  const safeLang = String(lang || 'en').replace(/["<>]/g, '');
+  const hostBlock = hostResetCss || '';
+  const bodyHtml = typeof html === 'string' ? html : (previewHtml || '');
   const parts = [
     `<!doctype html><html lang="${safeLang}"><head><meta charset="utf-8">`,
     '<meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -406,7 +408,7 @@ function buildPreviewDocument({ lang, hostResetCss, css, leftoverCss, previewHtm
   if (leftoverCss && leftoverCss.trim()) {
     parts.push(`<style data-ohc-leftover>${leftoverCss}</style>`);
   }
-  parts.push(`</head><body><main id="oxy-main">${previewHtml || ''}</main></body></html>`);
+  parts.push(`</head><body><main id="oxy-main">${bodyHtml}</main></body></html>`);
   return parts.join('\n');
 }
 
@@ -414,36 +416,52 @@ function buildDialectDocument({ css, html }) {
   return `<style>${css || ''}</style>\n${html || ''}`;
 }
 
-async function fetchCssText(url, offline) {
-  if (!url) return null;
-  if (fetchCache.has(url)) return fetchCache.get(url);
-  if (offline && /^https?:/i.test(url)) return null;
-  if (url.startsWith('file://')) {
+function normalizeCliUrl(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const t = raw.trim();
+  if (t.startsWith('//') && t.length > 2 && t[2] !== '/') return 'https:' + t;
+  return t;
+}
+
+async function fetchCssText(url, offline, failedOut) {
+  const normUrl = normalizeCliUrl(url);
+  if (!normUrl) return null;
+  if (fetchCache.has(normUrl)) return fetchCache.get(normUrl);
+  if (offline && /^https?:/i.test(normUrl)) {
+    if (failedOut) failedOut.push({ kind: 'stylesheet', url: normUrl, reason: 'Blocked by --offline mode' });
+    return null;
+  }
+  if (normUrl.startsWith('file://')) {
     try {
-      const p = new URL(url).pathname;
+      const p = new URL(normUrl).pathname;
       const txt = fs.readFileSync(decodeURIComponent(p), 'utf8');
-      fetchCache.set(url, txt);
+      fetchCache.set(normUrl, txt);
       return txt;
     } catch (e) {
+      if (failedOut) failedOut.push({ kind: 'stylesheet', url: normUrl, reason: e && e.message ? e.message : 'File read error' });
       return null;
     }
   }
-  if (!/^https?:/i.test(url)) return null;
+  if (!/^https?:/i.test(normUrl)) return null;
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 8000);
-    const resp = await fetch(url, {
+    const resp = await fetch(normUrl, {
       signal: ctrl.signal,
       headers: {
         'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
       }
     });
     clearTimeout(timer);
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      if (failedOut) failedOut.push({ kind: 'stylesheet', url: normUrl, reason: 'HTTP ' + resp.status });
+      return null;
+    }
     const txt = await resp.text();
-    fetchCache.set(url, txt);
+    fetchCache.set(normUrl, txt);
     return txt;
   } catch (e) {
+    if (failedOut) failedOut.push({ kind: 'stylesheet', url: normUrl, reason: e && e.message ? e.message : 'Network error' });
     return null;
   }
 }
@@ -456,13 +474,13 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
   const offline = Boolean(opts.offline);
   const keepAuthoredClasses = Boolean(opts.keepAuthoredClasses);
   const breakpoints = opts.breakpoints || [1119, 1023, 767, 479];
+  const baseUrl = typeof opts.baseUrl === 'string' && opts.baseUrl.trim() ? opts.baseUrl.trim() : null;
 
   const hostResetCss = typeof opts.hostResetCss === 'string'
     ? opts.hostResetCss
     : loadHostResetCss(hostResetMode);
   const compilerSource = fs.readFileSync(COMPILER_BUNDLE, 'utf8');
-  const lang = extractLangAttr(rawHtml);
-  const pre = preprocessHtmlScripts(rawHtml, scriptMode);
+  const adminSandboxSource = fs.readFileSync(ADMIN_SANDBOX_PATH, 'utf8');
 
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
@@ -482,33 +500,152 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
     }
 
     const page = await context.newPage();
+
+    // M6: Preprocess source HTML using the shared DOM-based preprocessor (assets/js/admin-sandbox.js)
+    // inside the inert about:blank page BEFORE loading into the page DOM. Strips <base>,
+    // <meta http-equiv=refresh>, on* attributes, srcdoc, and disallowed scripts safely via DOM APIs.
+    const pre = await page.evaluate(({ sandboxSrc, html, mode }) => {
+      const fn = new Function(sandboxSrc);
+      fn();
+      const api = window.OHCAdminSandbox;
+      const prepared = api.prepareSourceDocument(html, mode);
+      const serialized = api.serializeDocument(prepared.doc);
+      try { delete window.OHCAdminSandbox; } catch (e) {}
+      return {
+        html: serialized,
+        lang: prepared.lang || 'en',
+        dir: prepared.dir || '',
+        scriptsRemoved: prepared.scriptsRemoved || 0,
+        scriptsKept: prepared.scriptsKept || 0,
+        dependsOnScripts: Boolean(prepared.dependsOnScripts),
+        tailwindExpected: Boolean(prepared.tailwindExpected),
+        tailwindScriptUrl: prepared.tailwindScriptUrl || ''
+      };
+    }, { sandboxSrc: adminSandboxSource, html: String(rawHtml || ''), mode: scriptMode });
+
+    const lang = pre.lang || extractLangAttr(rawHtml);
+    const loadHtml = scriptMode === 'all'
+      ? injectHeadScript(pre.html, FINAL_STATE_STUB_SCRIPT)
+      : pre.html;
+
+    const failedResources = [];
+    const seenFailed = new Set();
+    function recordFailed(kind, url, reason) {
+      const norm = normalizeCliUrl(url);
+      if (!norm || /^(?:about|data|blob):/i.test(norm)) return;
+      const key = kind + '|' + norm;
+      if (seenFailed.has(key)) return;
+      seenFailed.add(key);
+      failedResources.push({ kind, url: norm, reason: reason || 'Failed to load' });
+    }
+
+    let navigatedAwayUrl = null;
+    let rejectNav = null;
+    const navAbortPromise = new Promise((_, reject) => {
+      rejectNav = reject;
+    });
+    navAbortPromise.catch(() => {});
+
+    const triggerNavAbort = (u) => {
+      if (!u || u === 'about:blank' || u === 'about:srcdoc') return;
+      if (!navigatedAwayUrl) {
+        navigatedAwayUrl = u;
+        if (rejectNav) {
+          rejectNav(new Error(`Source page navigated away or loaded an error page (${u}); compilation aborted.`));
+        }
+      }
+    };
+
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame()) {
+        triggerNavAbort(frame.url());
+      }
+    });
+    page.on('request', (req) => {
+      if (req.isNavigationRequest() && req.frame() === page.mainFrame()) {
+        triggerNavAbort(req.url());
+      }
+    });
+    page.on('requestfailed', (req) => {
+      const rType = req.resourceType();
+      if (rType === 'stylesheet' || rType === 'script' || rType === 'font') {
+        const failure = req.failure();
+        recordFailed(rType, req.url(), (failure && failure.errorText) || 'Request failed');
+      }
+    });
+    page.on('response', (resp) => {
+      const status = resp.status();
+      if (status >= 400) {
+        const rType = resp.request().resourceType();
+        if (rType === 'stylesheet' || rType === 'script' || rType === 'font') {
+          recordFailed(rType, resp.url(), 'HTTP ' + status);
+        }
+      }
+    });
+
     await page.exposeFunction('__ohcSetViewportWidth', async (w) => {
       await page.setViewportSize({ width: w, height: 900 });
     });
     await page.exposeFunction('__ohcFetchStylesheet', async (href) => {
-      return await fetchCssText(href, offline);
+      const localFails = [];
+      const txt = await fetchCssText(href, offline, localFails);
+      for (const f of localFails) recordFailed(f.kind, f.url, f.reason);
+      return txt;
     });
 
-    await page.setContent(pre.html, { waitUntil: 'load', timeout: 25000 });
+    await Promise.race([
+      page.setContent(loadHtml, { waitUntil: 'domcontentloaded', timeout: 25000 }),
+      navAbortPromise
+    ]);
+    await Promise.race([
+      page.waitForLoadState('load', { timeout: offline ? 1500 : 12000 }).catch(() => {}),
+      navAbortPromise
+    ]);
+
+    const assertNotNavigated = async () => {
+      const curUrl = page.url();
+      if (navigatedAwayUrl || (curUrl && curUrl !== 'about:blank' && curUrl !== 'about:srcdoc')) {
+        throw new Error(`Source page navigated away or loaded an error page (${navigatedAwayUrl || curUrl}); compilation aborted.`);
+      }
+      const isNetError = await page.evaluate(() => {
+        try {
+          const b = Object.getOwnPropertyDescriptor(Document.prototype, 'body').get.call(document);
+          if (b && b.classList && b.classList.contains('neterror')) return true;
+          if (Document.prototype.getElementById.call(document, 'main-frame-error')) return true;
+        } catch (e) {}
+        return false;
+      }).catch(() => false);
+      if (isNetError) {
+        throw new Error('Source page rendered a browser network error page; compilation aborted.');
+      }
+    };
+
+    await assertNotNavigated();
+
     let finalStateCapture = null;
     if (scriptMode === 'all') {
       await page.waitForLoadState('networkidle', { timeout: offline ? 1000 : 10000 }).catch(() => {});
+      await assertNotNavigated();
       // Allow initial IO microtasks and boot timers to fire, then fast-forward virtual clock & freeze
       await page.evaluate(() => new Promise((r) => (window.__ohcRealSetTimeout || setTimeout)(r, 50))).catch(() => {});
+      await assertNotNavigated();
       finalStateCapture = await page.evaluate(() => {
         if (typeof window.__ohcFastForwardAndFreeze === 'function') {
           return window.__ohcFastForwardAndFreeze(8000, 300);
         }
         return null;
       }).catch(() => null);
+      await assertNotNavigated();
       // Let Tailwind CDN / layout settle after final-state DOM mutations using real rAF/timer
       await page.evaluate(() => new Promise((r) => {
         const raf = window.__ohcRealRAF || requestAnimationFrame;
         const st = window.__ohcRealSetTimeout || setTimeout;
         raf(() => raf(() => st(r, 80)));
       })).catch(() => {});
+      await assertNotNavigated();
     } else if (scriptMode === 'tailwind') {
       await page.waitForLoadState('networkidle', { timeout: offline ? 1000 : 10000 }).catch(() => {});
+      await assertNotNavigated();
       // Safely hydrate allowlisted icon libraries (lucide / feather) if loaded
       await page.evaluate(() => {
         if (window.lucide && typeof window.lucide.createIcons === 'function') {
@@ -521,6 +658,7 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
       // Give Tailwind CDN JIT a couple frames to inject CSS for any hydrated SVG icons
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
       await new Promise((r) => setTimeout(r, 120));
+      await assertNotNavigated();
     }
 
     // Inject compiler bundle via evaluate (works even when javaScriptEnabled: false)
@@ -536,9 +674,14 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
         strictBreakpoints: compileOpts.strictBreakpoints,
         keepAuthoredClasses: compileOpts.keepAuthoredClasses,
         scriptsRan: compileOpts.scriptsRan,
+        scriptsPolicy: compileOpts.scriptsPolicy,
         scriptsRemoved: compileOpts.scriptsRemoved,
         scriptsKept: compileOpts.scriptsKept,
         dependsOnScripts: compileOpts.dependsOnScripts,
+        tailwindExpected: compileOpts.tailwindExpected,
+        tailwindScriptUrl: compileOpts.tailwindScriptUrl,
+        failedResources: compileOpts.failedResources,
+        baseUrl: compileOpts.baseUrl,
         hostResetCss: compileOpts.hostResetCss,
         setViewportWidth: (w) => window.__ohcSetViewportWidth(w),
         fetchStylesheet: (href) => window.__ohcFetchStylesheet(href)
@@ -549,22 +692,40 @@ async function compileHtmlWithBrowser(browser, rawHtml, opts = {}) {
       strictBreakpoints,
       keepAuthoredClasses,
       scriptsRan: scriptMode === 'all',
+      scriptsPolicy: scriptMode,
       scriptsRemoved: pre.scriptsRemoved,
       scriptsKept: pre.scriptsKept,
       dependsOnScripts: pre.dependsOnScripts,
+      tailwindExpected: pre.tailwindExpected,
+      tailwindScriptUrl: pre.tailwindScriptUrl,
+      failedResources,
+      baseUrl,
       hostResetCss
     });
+
+    // Merge any fetchStylesheet failures recorded during compile()
+    if (result && result.report && Array.isArray(result.report.failedResources)) {
+      const reportSeen = new Set(result.report.failedResources.map((f) => `${f.kind}|${f.url}`));
+      for (const f of failedResources) {
+        const k = `${f.kind}|${f.url}`;
+        if (!reportSeen.has(k)) {
+          reportSeen.add(k);
+          result.report.failedResources.push(f);
+        }
+      }
+    }
 
     if (finalStateCapture && result && result.report && result.report.scripts) {
       result.report.scripts.finalStateCapture = finalStateCapture;
     }
 
+    // L1: ONE unified HTML output — preview derives directly from the real dialect HTML.
     const compiledHtml = buildPreviewDocument({
       lang,
       hostResetCss,
       css: result.css,
       leftoverCss: result.leftoverCss,
-      previewHtml: result.previewHtml
+      html: result.html
     });
     const dialectHtml = buildDialectDocument({
       css: result.css,
@@ -658,7 +819,7 @@ function pxListsApproximatelyEqual(a, b, tolPx) {
   return true;
 }
 
-function isComputedPropEqual(prop, sv, cv, srcStyles, cmpStyles, isSvgWrapper) {
+function isComputedPropEqual(prop, sv, cv, srcStyles, cmpStyles, isSvgWrapper, uaDefaultFont) {
   if (sv === cv) return true;
   if (isSvgWrapper) {
     if (prop === 'display' && sv === 'inline' && cv === 'inline-flex') return true;
@@ -678,7 +839,16 @@ function isComputedPropEqual(prop, sv, cv, srcStyles, cmpStyles, isSvgWrapper) {
     if (normalizeBoxShadowForCompare(sv) === normalizeBoxShadowForCompare(cv)) return true;
   }
   if (prop === 'font-family') {
-    if (normalizeFontFamilyForCompare(sv) === normalizeFontFamilyForCompare(cv)) return true;
+    const ns = normalizeFontFamilyForCompare(sv);
+    const nc = normalizeFontFamilyForCompare(cv);
+    if (ns === nc) return true;
+    const uaNorm = uaDefaultFont ? normalizeFontFamilyForCompare(uaDefaultFont) : '';
+    const isUaDefaultSerif = (v) => {
+      if (uaNorm && v === uaNorm) return true;
+      const unq = String(v || '').replace(/^["']|["']$/g, '').trim();
+      return /^(?:Times New Roman|Times|DejaVu Serif|Liberation Serif|Noto Serif)$/i.test(unq);
+    };
+    if ((isUaDefaultSerif(ns) && nc === 'serif') || (ns === 'serif' && isUaDefaultSerif(nc))) return true;
   }
   if (prop === 'transform') {
     const normT = (t) => (t === 'matrix(1, 0, 0, 1, 0, 0)' ? 'none' : t);
@@ -692,7 +862,7 @@ function isComputedPropEqual(prop, sv, cv, srcStyles, cmpStyles, isSvgWrapper) {
 }
 
 function swapCompiledHostReset(compiledHtml, hostResetCss) {
-  const hostBlock = (hostResetCss || '') + SVG_HOST_RULE;
+  const hostBlock = hostResetCss || '';
   return compiledHtml.replace(
     /(<style\s+data-ohc-host\b[^>]*>)([\s\S]*?)(<\/style>)/i,
     (_, open, _inner, close) => open + hostBlock + close
@@ -719,13 +889,15 @@ async function captureDocumentStylesAtWidths(browser, htmlOrPath, widths, opts =
     const page = await ctx.newPage();
     if (isFilePath && !hostResetOverrideCss) {
       const { pathToFileURL } = require('url');
-      await page.goto(pathToFileURL(htmlOrPath).href, { waitUntil: 'load', timeout: 25000 });
+      await page.goto(pathToFileURL(htmlOrPath).href, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      await page.waitForLoadState('load', { timeout: offline ? 1500 : 12000 }).catch(() => {});
     } else {
       let html = isFilePath ? fs.readFileSync(htmlOrPath, 'utf8') : htmlOrPath;
       if (isCompiled && typeof hostResetOverrideCss === 'string') {
         html = swapCompiledHostReset(html, hostResetOverrideCss);
       }
-      await page.setContent(html, { waitUntil: 'load', timeout: 25000 });
+      await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      await page.waitForLoadState('load', { timeout: offline ? 1500 : 12000 }).catch(() => {});
     }
 
     await page.evaluate((css) => {
@@ -742,67 +914,62 @@ async function captureDocumentStylesAtWidths(browser, htmlOrPath, widths, opts =
       await new Promise(r => setTimeout(r, 80));
     }
 
+    const uaDefaultFont = await page.evaluate(() => {
+      try {
+        const probe = document.createElement('span');
+        probe.style.cssText = 'all:initial;position:fixed;visibility:hidden;pointer-events:none;';
+        (document.body || document.documentElement).appendChild(probe);
+        const ff = window.getComputedStyle(probe).fontFamily || '';
+        probe.remove();
+        return ff;
+      } catch (e) {
+        return '';
+      }
+    }).catch(() => '');
+
     const byWidth = {};
+    Object.defineProperty(byWidth, '__uaDefaultFont', { value: uaDefaultFont, enumerable: false });
     for (const w of widths) {
       await page.setViewportSize({ width: w, height: 900 });
       await page.evaluate(() => { void document.documentElement.offsetHeight; }).catch(() => {});
       const snap = await page.evaluate(({ props, skipTags, compiledMode }) => {
         const skip = new Set(skipTags);
         const out = [];
-        if (compiledMode) {
-          const nodes = document.querySelectorAll('[data-ohc-src]');
-          for (let i = 0; i < nodes.length; i++) {
-            const el = nodes[i];
-            const idx = parseInt(el.getAttribute('data-ohc-src'), 10);
-            if (!Number.isInteger(idx)) continue;
-            const cs = window.getComputedStyle(el);
-            const styles = {};
-            for (let p = 0; p < props.length; p++) {
-              styles[props[p]] = cs.getPropertyValue(props[p]);
-            }
-            out.push({
-              idx,
-              tag: (el.tagName || '').toLowerCase(),
-              id: el.id || '',
-              kids: el.children ? el.children.length : 0,
-              txt: (el.textContent || '').trim().slice(0, 16),
-              cls: el.getAttribute('class') || '',
-              isSvgWrap: el.classList && el.classList.contains('ohc-svg'),
-              styles
-            });
-          }
-        } else {
-          let docOrder = 0;
-          function walk(node, insideSvg) {
-            const kids = node.children;
-            if (!kids) return;
-            for (let i = 0; i < kids.length; i++) {
-              const el = kids[i];
-              const tag = (el.tagName || '').toLowerCase();
-              if (skip.has(tag)) continue;
-              if (el.hasAttribute && (el.hasAttribute('data-ohc-host') || el.hasAttribute('data-ohc-harness'))) continue;
-              const idx = docOrder++;
-              if (!insideSvg) {
-                const cs = window.getComputedStyle(el);
-                const styles = {};
-                for (let p = 0; p < props.length; p++) {
-                  styles[props[p]] = cs.getPropertyValue(props[p]);
-                }
-                out.push({
-                  idx,
-                  tag,
-                  id: el.id || '',
-                  kids: el.children ? el.children.length : 0,
-                  txt: (el.textContent || '').trim().slice(0, 16),
-                  cls: el.getAttribute('class') || '',
-                  styles
-                });
+        let docOrder = 0;
+        function walk(node, insideSvg) {
+          const kids = node.children;
+          if (!kids) return;
+          for (let i = 0; i < kids.length; i++) {
+            const el = kids[i];
+            const tag = (el.tagName || '').toLowerCase();
+            if (skip.has(tag)) continue;
+            if (el.hasAttribute && (el.hasAttribute('data-ohc-host') || el.hasAttribute('data-ohc-harness'))) continue;
+            const idx = docOrder++;
+            if (!insideSvg) {
+              const cs = window.getComputedStyle(el);
+              const styles = {};
+              for (let p = 0; p < props.length; p++) {
+                styles[props[p]] = cs.getPropertyValue(props[p]);
               }
-              walk(el, insideSvg || tag === 'svg');
+              out.push({
+                idx,
+                tag,
+                id: el.id || '',
+                kids: el.children ? el.children.length : 0,
+                txt: (el.textContent || '').trim().slice(0, 16),
+                cls: el.getAttribute('class') || '',
+                hasNoAttrs: el.attributes ? el.attributes.length === 0 : false,
+                parentTag: (el.parentElement && el.parentElement.tagName || '').toLowerCase(),
+                styles
+              });
             }
+            walk(el, insideSvg || tag === 'svg');
           }
-          if (document.body) walk(document.body, false);
         }
+        const root = compiledMode
+          ? (document.querySelector('main#oxy-main > div') || document.querySelector('main#oxy-main') || document.body)
+          : document.body;
+        if (root) walk(root, false);
         return out;
       }, { props: COMPUTED_GATE_PROPS, skipTags: VERIFY_SKIP_TAGS, compiledMode: Boolean(isCompiled) });
       byWidth[w] = snap;
@@ -813,36 +980,72 @@ async function captureDocumentStylesAtWidths(browser, htmlOrPath, widths, opts =
   }
 }
 
+function isCompilerBareSpanWrapper(el) {
+  return Boolean(el && el.tag === 'span' && el.hasNoAttrs);
+}
+
 function alignVerifyElements(srcList, cmpList) {
-  // Primary path: exact data-ohc-src index alignment when element counts & tags match
+  // Fast path 1: exact length and tag sequence match
   if (srcList.length === cmpList.length) {
-    const srcByIdx = new Map();
-    for (let i = 0; i < srcList.length; i++) srcByIdx.set(srcList[i].idx, srcList[i]);
     const pairs = [];
     let allExact = true;
-    for (let i = 0; i < cmpList.length; i++) {
-      const cEl = cmpList[i];
-      const sEl = srcByIdx.get(cEl.idx);
-      const ok = sEl && (cEl.tag === sEl.tag || (sEl.tag === 'svg' && cEl.isSvgWrap));
-      if (!ok) { allExact = false; break; }
-      pairs.push([sEl, cEl]);
+    for (let i = 0; i < srcList.length; i++) {
+      if (cmpList[i].tag !== srcList[i].tag) { allExact = false; break; }
+      pairs.push([srcList[i], cmpList[i]]);
     }
     if (allExact) {
       return { pairs, unmatchedSrc: [], unmatchedCmp: [] };
     }
   }
 
+  // Fast path 2: document-order alignment skipping only compiler-inserted bare <span> wrappers
+  // (emitted in real dialect HTML around bare text inside <li> or flex/grid containers).
+  if (cmpList.length > srcList.length) {
+    const pairs = [];
+    let i = 0;
+    let j = 0;
+    let ok = true;
+    while (i < srcList.length && j < cmpList.length) {
+      const sEl = srcList[i];
+      const cEl = cmpList[j];
+      if (sEl.tag === cEl.tag) {
+        if (
+          isCompilerBareSpanWrapper(cEl) &&
+          j + 1 < cmpList.length &&
+          cmpList[j + 1].tag === 'span' &&
+          ((sEl.cls || sEl.id) || (cEl.txt !== sEl.txt && cmpList[j + 1].txt === sEl.txt))
+        ) {
+          j++;
+          continue;
+        }
+        pairs.push([sEl, cEl]);
+        i++;
+        j++;
+      } else if (isCompilerBareSpanWrapper(cEl)) {
+        j++;
+      } else {
+        ok = false;
+        break;
+      }
+    }
+    if (ok && i === srcList.length) {
+      while (j < cmpList.length && isCompilerBareSpanWrapper(cmpList[j])) j++;
+      if (j === cmpList.length) {
+        return { pairs, unmatchedSrc: [], unmatchedCmp: [] };
+      }
+    }
+  }
+
   // Fallback when runtime JS inserted/removed elements in source.html (e.g. particle generators):
-  // align matching elements by (tag, id) LCS while still reporting every missing/extra element as unmatched!
+  // align matching elements by (tag, id, txt) LCS while ignoring compiler bare <span> wrappers.
   const m = srcList.length;
   const n = cmpList.length;
-  const keyOf = (el, isCmp) => {
-    const t = (isCmp && el.isSvgWrap) ? 'svg' : el.tag;
-    if (el.id) return t + '#' + el.id;
-    return t + '|' + (el.txt || '') + '|' + (el.kids > 0 ? 'c' : '0');
+  const keyOf = (el) => {
+    if (el.id) return el.tag + '#' + el.id;
+    return el.tag + '|' + (el.txt || '') + '|' + (el.kids > 0 ? 'c' : '0');
   };
-  const sKeys = srcList.map(e => keyOf(e, false));
-  const cKeys = cmpList.map(e => keyOf(e, true));
+  const sKeys = srcList.map(keyOf);
+  const cKeys = cmpList.map(keyOf);
   const cols = n + 1;
   const dp = new Int32Array((m + 1) * cols);
   for (let i = m - 1; i >= 0; i--) {
@@ -869,11 +1072,15 @@ function alignVerifyElements(srcList, cmpList) {
     } else if (dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
       unmatchedSrc.push(srcList[i++]);
     } else {
-      unmatchedCmp.push(cmpList[j++]);
+      const c = cmpList[j++];
+      if (!isCompilerBareSpanWrapper(c)) unmatchedCmp.push(c);
     }
   }
   while (i < m) unmatchedSrc.push(srcList[i++]);
-  while (j < n) unmatchedCmp.push(cmpList[j++]);
+  while (j < n) {
+    const c = cmpList[j++];
+    if (!isCompilerBareSpanWrapper(c)) unmatchedCmp.push(c);
+  }
   return { pairs, unmatchedSrc, unmatchedCmp };
 }
 
@@ -907,6 +1114,7 @@ async function verifyPairWithBrowser(browser, sourceHtmlOrPath, compiledHtmlOrPa
   const diffCountsByProp = {};
   const perWidth = {};
 
+  const uaDefaultFont = srcByWidth.__uaDefaultFont || cmpByWidth.__uaDefaultFont || '';
   for (const w of widths) {
     const srcList = srcByWidth[w] || [];
     const cmpList = cmpByWidth[w] || [];
@@ -943,13 +1151,13 @@ async function verifyPairWithBrowser(browser, sourceHtmlOrPath, compiledHtmlOrPa
     for (let k = 0; k < pairs.length; k++) {
       const sEl = pairs[k][0];
       const cEl = pairs[k][1];
-      const isSvgWrapper = sEl.tag === 'svg' && cEl.isSvgWrap;
+      const isSvgWrapper = sEl.tag === 'svg';
       for (let p = 0; p < COMPUTED_GATE_PROPS.length; p++) {
         const prop = COMPUTED_GATE_PROPS[p];
         totalElPropsChecked++;
         const sv = sEl.styles[prop];
         const cv = cEl.styles[prop];
-        if (!isComputedPropEqual(prop, sv, cv, sEl.styles, cEl.styles, isSvgWrapper)) {
+        if (!isComputedPropEqual(prop, sv, cv, sEl.styles, cEl.styles, isSvgWrapper, uaDefaultFont)) {
           wDiffs++;
           diffElementSet.add(w + ':' + sEl.idx);
           diffCountsByProp[prop] = (diffCountsByProp[prop] || 0) + 1;
@@ -1078,6 +1286,8 @@ function parseCliArgs(argv) {
     scripts: 'tailwind',
     strictBreakpoints: false,
     offline: false,
+    allowFailedResources: false,
+    baseUrl: null,
     hostReset: 'modern',
     hostResetExplicit: false,
     keepAuthoredClasses: false,
@@ -1091,6 +1301,7 @@ function parseCliArgs(argv) {
     if (arg === '--no-scripts') { opts.scripts = 'none'; continue; }
     if (arg === '--strict-breakpoints') { opts.strictBreakpoints = true; continue; }
     if (arg === '--offline') { opts.offline = true; continue; }
+    if (arg === '--allow-failed-resources') { opts.allowFailedResources = true; continue; }
     if (arg === '--keep-authored-classes') { opts.keepAuthoredClasses = true; continue; }
 
     let key = arg;
@@ -1120,12 +1331,18 @@ function parseCliArgs(argv) {
       }
       case '--prefix': opts.prefix = val; break;
       case '--scripts': opts.scripts = val; break;
+      case '--base-url': opts.baseUrl = val; break;
       case '--host-reset': opts.hostReset = val; opts.hostResetExplicit = true; break;
       case '--only': opts.only = val; break;
       default: throw new Error('Unknown option: ' + key);
     }
   }
   return opts;
+}
+
+function getBlockingFailedResources(report) {
+  const list = report && Array.isArray(report.failedResources) ? report.failedResources : [];
+  return list.filter((f) => f && (f.kind === 'stylesheet' || f.kind === 'script'));
 }
 
 function printUsage() {
@@ -1137,11 +1354,13 @@ function printUsage() {
     '',
     'Options:',
     '  --prefix <str>               Generated class prefix (default: ohc-)',
-    '  --scripts=tailwind|all       Script policy (default: tailwind)',
-    '  --no-scripts                 Disable all scripts during load',
+    '  --scripts=tailwind|none|all  Script policy (default: tailwind; "all" is experimental)',
+    '  --no-scripts                 Disable all scripts during load (alias for --scripts=none)',
+    '  --base-url <url>             Resolve relative asset/link URLs against this https:// base URL',
     '  --host-reset=modern|classic|none  Preview host reset (default: modern)',
     '  --strict-breakpoints         Use exact band edges (no 1px snapping)',
     '  --offline                    Block external network requests',
+    '  --allow-failed-resources     Do not fail with non-zero exit when stylesheets/scripts fail to load',
     '  --keep-authored-classes      Preserve non-utility authored classes',
     '  --widths <list>              Viewport widths for --verify (default: 1440,1100,900,600,390)',
     '  --only <substr>              Filter fixtures in --batch/--verify mode'
@@ -1199,6 +1418,11 @@ async function runCli() {
           fs.writeFileSync(path.join(caseDir, 'dialect.html'), res.dialectHtml, 'utf8');
           fs.writeFileSync(path.join(caseDir, 'leftover.css'), res.leftoverCss, 'utf8');
           fs.writeFileSync(path.join(caseDir, 'report.json'), JSON.stringify(res.report, null, 2), 'utf8');
+          const blockingFails = getBlockingFailedResources(res.report);
+          if (!opts.allowFailedResources && blockingFails.length > 0) {
+            const detail = blockingFails.map((f) => `${f.kind} ${f.url} (${f.reason})`).join('; ');
+            throw new Error(`Failed to load ${blockingFails.length} required resource(s): ${detail}`);
+          }
           batchSummary.push({
             fixture: item.fixture,
             caseName,
@@ -1209,6 +1433,7 @@ async function runCli() {
             cssBytes: res.report.output.cssBytes,
             leftoverBytes: res.report.output.leftoverBytes,
             revealFixups: res.report.scripts.revealFixups,
+            failedResources: (res.report.failedResources || []).length,
             warnings: res.report.warnings.length
           });
           console.log(`[${batchSummary.length}/${fixtures.length}] OK   ${caseName} (${elapsedMs}ms, ${res.report.input.elements} els, ${res.report.output.classes} cls, ${res.report.output.cssBytes}B css, ${res.report.output.leftoverBytes}B leftover)`);
@@ -1237,6 +1462,13 @@ async function runCli() {
       fs.writeFileSync(path.join(opts.outDir, 'dialect.html'), res.dialectHtml, 'utf8');
       fs.writeFileSync(path.join(opts.outDir, 'leftover.css'), res.leftoverCss, 'utf8');
       fs.writeFileSync(path.join(opts.outDir, 'report.json'), JSON.stringify(res.report, null, 2), 'utf8');
+      const blockingFails = getBlockingFailedResources(res.report);
+      if (!opts.allowFailedResources && blockingFails.length > 0) {
+        const detail = blockingFails.map((f) => `  - [${f.kind}] ${f.url}: ${f.reason}`).join('\n');
+        console.error(`Compilation failed: ${blockingFails.length} stylesheet/script resource(s) failed to load (pass --allow-failed-resources to override):\n${detail}`);
+        process.exitCode = 1;
+        return;
+      }
       console.log(`Compiled ${opts.input} -> ${opts.outDir} (${res.report.output.classes} classes, ${res.report.output.cssBytes}B css, ${res.report.output.leftoverBytes}B leftover, ${res.report.timings.totalMs}ms)`);
     }
   } finally {

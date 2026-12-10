@@ -13,12 +13,14 @@ use RuntimeException;
  * Persisted storage keys (for uninstaller cleanup):
  * - Post meta: `_ohc_import_journal` (one-level diff journal per post, never autoloaded)
  * - Option: `ohc_import_pending` (non-autoloaded map of in-flight imports for crash recovery)
+ * - Option: `ohc_selector_registry` (non-autoloaded map of plugin-created selector creation signatures)
  * - Legacy option prefix: `ohc_import_snapshot_<postId>` (cleaned on save/delete/uninstall)
  */
 final class ImportJournal
 {
     public const META_KEY = '_ohc_import_journal';
     public const PENDING_OPTION_KEY = 'ohc_import_pending';
+    public const SELECTOR_REGISTRY_OPTION_KEY = 'ohc_selector_registry';
     public const LEGACY_SNAPSHOT_OPTION_PREFIX = 'ohc_import_snapshot_';
     public const DEFAULT_MAX_JOURNAL_BYTES = 262144; // 256 KiB
     public const SCHEMA_VERSION = 2;
@@ -255,6 +257,112 @@ final class ImportJournal
         }
         unset($entries[$postId]);
         $this->writePendingMap($entries);
+    }
+
+    /**
+     * Read the site-wide registry of plugin-created selector creation signatures.
+     * Keyed by selector name (`ohc-...`), storing creation `id`, `hash` (design-store
+     * record hash at creation), and `cssHash` (server-computed payload CSS signature).
+     *
+     * @return array<string, array{id: string, hash: string, cssHash: string}>
+     */
+    public function readSelectorRegistry(): array
+    {
+        if (!function_exists('get_option')) {
+            return [];
+        }
+        $decoded = $this->decodeStoredRecord(get_option(self::SELECTOR_REGISTRY_OPTION_KEY, null));
+        if ($decoded === null) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($decoded as $name => $entry) {
+            $nameStr = (string) $name;
+            if (
+                $nameStr !== ''
+                && is_array($entry)
+                && is_string($entry['id'] ?? null) && $entry['id'] !== ''
+                && is_string($entry['hash'] ?? null) && $entry['hash'] !== ''
+                && is_string($entry['cssHash'] ?? null) && $entry['cssHash'] !== ''
+            ) {
+                $out[$nameStr] = [
+                    'id' => $entry['id'],
+                    'hash' => $entry['hash'],
+                    'cssHash' => $entry['cssHash'],
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Record or update creation signatures for selectors created/updated by this plugin.
+     *
+     * @param array<string, array{id: string, hash: string, cssHash: string}> $entries
+     */
+    public function recordSelectorsInRegistry(array $entries): void
+    {
+        if ($entries === []) {
+            return;
+        }
+        $registry = $this->readSelectorRegistry();
+        $changed = false;
+        foreach ($entries as $name => $entry) {
+            if ($name === '' || $entry['id'] === '' || $entry['hash'] === '' || $entry['cssHash'] === '') {
+                continue;
+            }
+            if (($registry[$name] ?? null) !== $entry) {
+                $registry[$name] = $entry;
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $this->writeSelectorRegistry($registry);
+        }
+    }
+
+    /**
+     * Remove selector names from the site-wide creation registry when they are actually
+     * removed from the Oxygen design store.
+     *
+     * @param list<string> $names
+     */
+    public function removeSelectorsFromRegistry(array $names): void
+    {
+        if ($names === []) {
+            return;
+        }
+        $registry = $this->readSelectorRegistry();
+        $changed = false;
+        foreach ($names as $name) {
+            if ($name !== '' && array_key_exists($name, $registry)) {
+                unset($registry[$name]);
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $this->writeSelectorRegistry($registry);
+        }
+    }
+
+    /**
+     * Replace the entire selector registry option (used for rollback).
+     *
+     * @param array<string, array{id: string, hash: string, cssHash: string}> $registry
+     */
+    public function writeSelectorRegistry(array $registry): void
+    {
+        if ($registry === []) {
+            if (function_exists('delete_option')) {
+                delete_option(self::SELECTOR_REGISTRY_OPTION_KEY);
+            }
+            return;
+        }
+        $encoded = wp_json_encode($registry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (is_string($encoded) && function_exists('update_option')) {
+            update_option(self::SELECTOR_REGISTRY_OPTION_KEY, $encoded, false);
+        }
     }
 
     public function delete(int $postId): void

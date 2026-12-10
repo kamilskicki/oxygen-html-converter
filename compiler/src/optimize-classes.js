@@ -12,27 +12,29 @@ const LANDMARK_TAG_NAME = {
 };
 
 function findLandmarkContext(el) {
-  let cur = el ? el.parentElement : null;
+  const docBody = SAFE_DOM.body(document);
+  const docEl = SAFE_DOM.docEl(document);
+  let cur = el ? SAFE_DOM.parentEl(el) : null;
   let depth = 0;
-  while (cur && cur !== document.body && cur !== document.documentElement && depth < 12) {
-    const tag = (cur.tagName || '').toLowerCase();
-    const role = (cur.getAttribute && cur.getAttribute('role')) ? cur.getAttribute('role').toLowerCase() : '';
+  while (cur && cur !== docBody && cur !== docEl && depth < 12) {
+    const tag = SAFE_DOM.tagName(cur).toLowerCase();
+    const role = (SAFE_DOM.getAttr(cur, 'role') || '').toLowerCase();
     if (role === 'navigation') return 'nav';
     if (role === 'banner') return 'header';
     if (role === 'contentinfo') return 'footer';
     if (role === 'dialog') return 'modal';
     if (LANDMARK_TAG_NAME[tag]) return LANDMARK_TAG_NAME[tag];
     if (tag === 'section' || tag === 'main') {
-      const id = cur.getAttribute ? cur.getAttribute('id') : '';
+      const id = SAFE_DOM.getAttr(cur, 'id') || '';
       if (id) {
         const cleanId = sanitizeSemantic(id);
         if (cleanId && cleanId.length <= 14) return cleanId;
       }
-      if (tag === 'section' && cur.querySelector && cur.querySelector('h1')) {
+      if (tag === 'section' && SAFE_DOM.elQS(cur, 'h1')) {
         return 'hero';
       }
       // Check if ancestor has an authored non-utility semantic class (like `card` or `hero`)
-      const cls = cur.getAttribute ? (cur.getAttribute('class') || '').trim().split(/\s+/) : [];
+      const cls = (SAFE_DOM.getAttr(cur, 'class') || '').trim().split(/\s+/);
       for (let i = 0; i < cls.length; i++) {
         if (!isUtilityOrStateClass(cls[i]) && !ANIM_HOOK_CLASS_RE.test(cls[i])) {
           const s = sanitizeSemantic(cls[i]);
@@ -41,14 +43,14 @@ function findLandmarkContext(el) {
       }
       if (tag === 'section') return 'section';
     }
-    cur = cur.parentElement;
+    cur = SAFE_DOM.parentEl(cur);
     depth++;
   }
   return '';
 }
 
 function deriveRoleFromElementAndStyle(el, fin) {
-  const tag = (el && el.tagName) ? el.tagName.toLowerCase() : 'div';
+  const tag = SAFE_DOM.tagName(el).toLowerCase() || 'div';
   const b0Self = (fin && fin.compressedBands && fin.compressedBands[0])
     ? fin.compressedBands[0].get('self')
     : null;
@@ -97,8 +99,8 @@ function deriveRoleFromElementAndStyle(el, fin) {
   }
   if (tag === 'button') return 'btn';
   if (tag === 'img') {
-    const alt = (el.getAttribute && (el.getAttribute('alt') || '')).toLowerCase();
-    const src = (el.getAttribute && (el.getAttribute('src') || '')).toLowerCase();
+    const alt = (SAFE_DOM.getAttr(el, 'alt') || '').toLowerCase();
+    const src = (SAFE_DOM.getAttr(el, 'src') || '').toLowerCase();
     if (alt.includes('logo') || src.includes('logo')) return 'logo';
     const r = valOf('border-top-left-radius');
     if (r === '9999px' || r === '50%') return 'avatar';
@@ -141,7 +143,8 @@ function deriveRoleFromElementAndStyle(el, fin) {
       return 'row';
     }
     // Check if child of a grid/flex parent
-    const parentTag = el.parentElement ? (el.parentElement.tagName || '').toLowerCase() : '';
+    const parentEl = SAFE_DOM.parentEl(el);
+    const parentTag = parentEl ? SAFE_DOM.tagName(parentEl).toLowerCase() : '';
     if (parentTag === 'section' || parentTag === 'main') return 'inner';
     return 'group';
   }
@@ -153,7 +156,7 @@ function deriveContextSemanticName(el, fin) {
   if (!el) return 'panel';
 
   // 1. Prefer authored semantic (non-utility, non-state, non-animation-hook) class
-  const classList = el.getAttribute ? (el.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean) : [];
+  const classList = (SAFE_DOM.getAttr(el, 'class') || '').trim().split(/\s+/).filter(Boolean);
   let bestSemantic = '';
   let fallbackHook = '';
   for (let i = 0; i < classList.length; i++) {
@@ -171,7 +174,7 @@ function deriveContextSemanticName(el, fin) {
   }
 
   // 2. Else element id
-  const id = el.getAttribute ? el.getAttribute('id') : '';
+  const id = SAFE_DOM.getAttr(el, 'id') || '';
   if (id) {
     const s = sanitizeSemantic(id);
     if (s) return s;
@@ -179,9 +182,9 @@ function deriveContextSemanticName(el, fin) {
 
   // 3. Else role + landmark context (eliminates generic `box-*` on Tailwind pages)
   const role = deriveRoleFromElementAndStyle(el, fin);
-  const tag = (el.tagName || '').toLowerCase();
+  const tag = SAFE_DOM.tagName(el).toLowerCase();
   if (tag === 'header' || tag === 'footer' || tag === 'nav' || tag === 'main' || tag === 'section' || tag === 'aside' || tag === 'form') {
-    if (tag === 'section' && el.querySelector && el.querySelector('h1')) return 'hero';
+    if (tag === 'section' && SAFE_DOM.elQS(el, 'h1')) return 'hero';
     return sanitizeSemantic(tag) || role;
   }
 

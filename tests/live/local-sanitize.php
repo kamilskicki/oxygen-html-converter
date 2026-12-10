@@ -45,6 +45,7 @@ if ($pairsDir === null || !is_dir($pairsDir)) {
 // Findings that are purely informational and never strip/modify rendered output.
 const BENIGN_NON_RENDERING_FINDINGS = [
     'external_form_action' => true,
+    'declared_font_face' => true,
 ];
 
 /**

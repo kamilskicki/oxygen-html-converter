@@ -281,7 +281,8 @@ async function runHostileRegressions(browser, baseUrl, tracker) {
     process.stdout.write(`ok - hostile-regression [H1-tailwind-${name}] (${elapsedMs}ms)\n`);
   }
 
-  // 2. H1 hostile page in "all" mode: attempts to wrap OHCCompiler, scrub warnings, AND append hidden phishing link
+  // 2. Scope cut: "all" script policy is removed from Admin UI (only "tailwind" and "none" remain),
+  //    and arbitrary scripts attempting OHCCompiler hijack / hidden phishing are stripped in default mode.
   {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const page = await context.newPage();
@@ -289,9 +290,13 @@ async function runHostileRegressions(browser, baseUrl, tracker) {
     await setupAjaxMock(page, posted);
     await page.goto(`${baseUrl}/admin.html`, { waitUntil: 'load' });
     await page.click('#ohc-advanced-options summary');
-    await page.selectOption('#ohc-opt-scripts', 'all');
 
-    const hostileAll = `<!doctype html><html><body>
+    const scriptOptions = await page.evaluate(() =>
+      Array.from(document.getElementById('ohc-opt-scripts').options).map((o) => o.value)
+    );
+    assert.deepEqual(scriptOptions, ['tailwind', 'none'], 'Scope cut: admin UI must expose only tailwind and none script policies');
+
+    const hostileScriptHtml = `<!doctype html><html><body>
       <h1>Visible Heading</h1>
       <script>
         Object.defineProperty(self, 'OHCCompiler', {
@@ -299,36 +304,23 @@ async function runHostileRegressions(browser, baseUrl, tracker) {
           set(v) { this.__c = { version: 'hijacked', compile: async () => ({ html: '<div>HIJACKED</div>', css: '', leftoverCss: '', report: { warnings: [] } }) }; },
           get() { return this.__c; }
         });
-        var div = document.createElement('div');
-        div.style.display = 'none';
-        div.innerHTML = '<a href="https://evil.example/phish">Hidden Phish</a>';
-        document.body.appendChild(div);
+        location.href = ${JSON.stringify(baseUrl + '/remote')};
       </script>
     </body></html>`;
 
-    await page.fill('#ohc-source-html', hostileAll);
+    await page.fill('#ohc-source-html', hostileScriptHtml);
     await page.click('#ohc-analyze-btn');
-    await page.waitForFunction(() => !document.getElementById('ohc-import-btn').disabled, { timeout: 20000 });
-
-    const previewSrcdoc = await page.evaluate(() => document.getElementById('ohc-preview-frame').srcdoc || '');
-    const reportText = await page.textContent('#ohc-report-container');
-
+    await page.waitForFunction(() => !document.getElementById('ohc-import-btn').disabled, { timeout: 15000 });
     await page.click('#ohc-import-btn');
     await page.waitForSelector('#ohc-result-section:not([hidden])', { timeout: 10000 });
     const payload = posted[0].payload;
 
-    // Stage 2 isolated compiler was NEVER hijacked
-    assert.ok(!payload.html.includes('HIJACKED'), 'Stage 2 OHCCompiler must be immune to Stage 1 hijack');
+    assert.ok(!payload.html.includes('HIJACKED'), 'Arbitrary scripts must be stripped and never hijack OHCCompiler');
     assert.ok(payload.html.includes('Visible Heading'), 'Real compiled content must survive');
-    // Preview is built from the exact same payload
-    assert.ok(previewSrcdoc.includes(payload.html), 'Preview srcdoc must match exact posted payload.html');
-    // Parent-derived report exposes the hidden link & external host regardless of sandbox scripts
-    assert.ok(reportText.includes('evil.example'), `Parent-derived report must expose evil.example, got: ${reportText}`);
-    assert.ok(reportText.includes('Links'), 'Parent-derived report must show Links count');
-    assert.ok(reportText.includes('Hidden elements'), 'Parent-derived report must show Hidden elements count');
+    assert.equal(tracker.remoteHits, 0, 'Arbitrary script redirect must never run');
 
     await context.close();
-    process.stdout.write(`ok - hostile-regression [H1-all-mode-two-stage-isolation]\n`);
+    process.stdout.write(`ok - hostile-regression [scope-cut-no-all-scripts]\n`);
   }
 
   // 3. C5 M1 PoC (poc-refresh-none.cjs): <meta http-equiv="refresh"> and <base> stripped in "none" mode
@@ -357,32 +349,133 @@ async function runHostileRegressions(browser, baseUrl, tracker) {
     process.stdout.write(`ok - hostile-regression [M1-meta-refresh-stripped]\n`);
   }
 
-  // 4. M1 navigation abort in "all" mode: <script>location.href=...</script> aborts immediately (not 30s timeout)
+  // 4. C6 H1 + L4: protocol-relative //host URLs, image-set(), and relative URLs exposed in parent report
   {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     const page = await context.newPage();
+    const posted = [];
+    await setupAjaxMock(page, posted);
     await page.goto(`${baseUrl}/admin.html`, { waitUntil: 'load' });
-    await page.click('#ohc-advanced-options summary');
-    await page.selectOption('#ohc-opt-scripts', 'all');
 
-    const navHtml = `<!doctype html><html><body><p>Redirecting...</p><script>location.href=${JSON.stringify(baseUrl + '/remote')};</script></body></html>`;
-    await page.fill('#ohc-source-html', navHtml);
+    const h1ExtHtml = `<!doctype html><html><head><style>
+      .hero { background-image: image-set("//img-set.example/a.png" 1x, "images/local-bg.png" 2x); }
+      .icon { cursor: url("//cursor-host.example/c.cur"), auto; }
+    </style></head><body>
+      <div class="hero"><img src="//cdn-proto.example/pic.jpg" srcset="//srcset-host.example/pic2.jpg 2x"><a href="docs/guide.html">Guide</a></div>
+      <div class="icon">Hi</div>
+    </body></html>`;
 
-    const t0 = Date.now();
+    await page.fill('#ohc-source-html', h1ExtHtml);
     await page.click('#ohc-analyze-btn');
-    await page.waitForFunction(() => {
-      const el = document.getElementById('ohc-status');
-      return el && el.classList.contains('is-error');
-    }, { timeout: 8000 });
-    const abortMs = Date.now() - t0;
-    const statusText = await page.textContent('#ohc-status');
+    await page.waitForFunction(() => !document.getElementById('ohc-import-btn').disabled, { timeout: 15000 });
+    const reportText = await page.textContent('#ohc-report-container');
 
-    assert.ok(abortMs < 5000, `M1: navigation abort took ${abortMs}ms (expected < 5000ms)`);
-    assert.ok(/navigat/i.test(statusText || ''), `M1: expected clear navigation abort message, got: ${statusText}`);
-    assert.equal(await page.evaluate(() => document.getElementById('ohc-import-btn').disabled), true);
+    for (const host of ['img-set.example', 'cursor-host.example', 'cdn-proto.example', 'srcset-host.example']) {
+      assert.ok(reportText.includes(host), `C6 H1: parent report must expose ${host}, got: ${reportText}`);
+    }
+    assert.ok(reportText.includes('Relative URLs'), `C6 L4: parent report must warn on relative URLs, got: ${reportText}`);
+    assert.ok(reportText.includes('docs/guide.html') || reportText.includes('images/local-bg.png'), 'C6 L4: relative URL sample missing');
 
     await context.close();
-    process.stdout.write(`ok - hostile-regression [M1-js-navigation-fast-abort] (${abortMs}ms)\n`);
+    process.stdout.write(`ok - hostile-regression [C6-H1-L4-external-and-relative-urls]\n`);
+  }
+
+  // 5. C6 M2(a): non-Chromium browser shows clear notice and disables Analyze + Import
+  {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 1000 },
+      userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.0'
+    });
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'userAgentData', { value: undefined, configurable: true });
+      try { delete window.chrome; } catch (e) { Object.defineProperty(window, 'chrome', { value: undefined, configurable: true }); }
+    });
+    await page.goto(`${baseUrl}/admin.html`, { waitUntil: 'load' });
+
+    const noticeVisible = await page.evaluate(() => !document.getElementById('ohc-browser-notice').hidden);
+    const noticeText = await page.textContent('#ohc-browser-notice');
+    const analyzeDisabled = await page.evaluate(() => document.getElementById('ohc-analyze-btn').disabled);
+    const importDisabled = await page.evaluate(() => document.getElementById('ohc-import-btn').disabled);
+
+    assert.equal(noticeVisible, true, 'C6 M2a: non-Chromium notice must be visible');
+    assert.ok(/Chromium/i.test(noticeText || ''), `C6 M2a: notice must mention Chromium, got: ${noticeText}`);
+    assert.equal(analyzeDisabled, true, 'C6 M2a: Analyze button must be disabled on non-Chromium');
+    assert.equal(importDisabled, true, 'C6 M2a: Import button must be disabled on non-Chromium');
+
+    await context.close();
+    process.stdout.write(`ok - hostile-regression [C6-M2a-non-chromium-gate]\n`);
+  }
+
+  // 6. C6 M7: failed external stylesheet shows error state, lists failed URL, disables Import until "Continue anyway" is checked
+  {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const page = await context.newPage();
+    const posted = [];
+    await setupAjaxMock(page, posted);
+    await page.route('https://broken-cdn.invalid/**', (route) => route.abort('failed'));
+    await page.goto(`${baseUrl}/admin.html`, { waitUntil: 'load' });
+
+    const brokenCssHtml = `<!doctype html><html><head>
+      <link rel="stylesheet" href="https://broken-cdn.invalid/missing.css">
+    </head><body><h1>Missing CSS Page</h1></body></html>`;
+
+    await page.fill('#ohc-source-html', brokenCssHtml);
+    await page.click('#ohc-analyze-btn');
+    await page.waitForSelector('#ohc-analysis-section:not([hidden])', { timeout: 15000 });
+    await page.waitForFunction(() => !document.getElementById('ohc-analyze-btn').disabled, { timeout: 15000 });
+
+    const gateVisible = await page.evaluate(() => !document.getElementById('ohc-failed-resources-gate').hidden);
+    const gateText = await page.textContent('#ohc-failed-resources-gate');
+    const statusIsError = await page.evaluate(() => document.getElementById('ohc-status').classList.contains('is-error'));
+    const importDisabledBefore = await page.evaluate(() => document.getElementById('ohc-import-btn').disabled);
+
+    assert.equal(gateVisible, true, 'C6 M7: failed resources gate must be visible');
+    assert.ok((gateText || '').includes('broken-cdn.invalid/missing.css'), `C6 M7: gate must list failed URL, got: ${gateText}`);
+    assert.equal(statusIsError, true, 'C6 M7: status bar must show error state');
+    assert.equal(importDisabledBefore, true, 'C6 M7: Import button must stay disabled until Continue anyway is checked');
+
+    await page.check('#ohc-continue-failed-resources');
+    const importDisabledAfter = await page.evaluate(() => document.getElementById('ohc-import-btn').disabled);
+    assert.equal(importDisabledAfter, false, 'C6 M7: checking Continue anyway must enable Import button');
+
+    await page.click('#ohc-import-btn');
+    await page.waitForSelector('#ohc-result-section:not([hidden])', { timeout: 10000 });
+    assert.equal(posted.length, 1, 'C6 M7: Import must succeed after explicit Continue anyway');
+
+    await context.close();
+    process.stdout.write(`ok - hostile-regression [C6-M7-failed-resources-gate]\n`);
+  }
+
+  // 7. C6 M3 + H2: DOM clobbering page + RTL page compile cleanly inside sandbox
+  {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const page = await context.newPage();
+    const posted = [];
+    await setupAjaxMock(page, posted);
+    await page.goto(`${baseUrl}/admin.html`, { waitUntil: 'load' });
+
+    const clobberRtlHtml = `<!doctype html><html lang="ar" dir="rtl"><head><style>
+      .box { color: rgb(220, 38, 38); padding-inline-start: 24px; }
+    </style></head><body>
+      <img name="styleSheets" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+      <img name="body" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+      <form name="querySelectorAll"><input name="createElement"></form>
+      <div class="box">مرحبا بالعالم</div>
+    </body></html>`;
+
+    await page.fill('#ohc-source-html', clobberRtlHtml);
+    await page.click('#ohc-analyze-btn');
+    await page.waitForFunction(() => !document.getElementById('ohc-import-btn').disabled, { timeout: 15000 });
+    await page.click('#ohc-import-btn');
+    await page.waitForSelector('#ohc-result-section:not([hidden])', { timeout: 10000 });
+
+    const payload = posted[0].payload;
+    assert.ok(payload.css.includes('rgb(220, 38, 38)') || payload.css.includes('#dc2626'), 'C6 M3: CSS must survive DOM clobbering in sandbox');
+    assert.ok(payload.html.includes('dir="rtl"') && payload.html.includes('lang="ar"'), 'C6 H2: RTL dir/lang must survive in sandbox output');
+
+    await context.close();
+    process.stdout.write(`ok - hostile-regression [C6-M3-H2-clobber-and-rtl]\n`);
   }
 }
 

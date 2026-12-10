@@ -27,6 +27,7 @@
     <h1>HTML to Oxygen</h1>
     <p class="description">Paste or upload an HTML page. Your browser compiles it into Oxygen dialect HTML and CSS, and WordPress sanitises and imports it through Oxygen's own importer. Imported pages do not depend on this plugin at runtime.</p>
 
+    <div id="ohc-browser-notice" class="notice notice-error ohc-browser-notice" role="alert" hidden></div>
     <div id="ohc-status" class="ohc-status" role="status" aria-live="polite" tabindex="-1"></div>
 
     <section class="ohc-card" aria-labelledby="ohc-step-source-heading">
@@ -49,8 +50,7 @@
           <div class="ohc-field">
             <label for="ohc-opt-scripts" class="ohc-label">Scripts policy during analysis</label>
             <select id="ohc-opt-scripts">
-              <option value="tailwind" selected>Tailwind only (recommended)</option>
-              <option value="all">Run page scripts to capture final state</option>
+              <option value="tailwind" selected>Tailwind + icon libraries (recommended)</option>
               <option value="none">None (block all scripts)</option>
             </select>
           </div>
@@ -111,6 +111,13 @@
         </div>
         <div id="ohc-replace-wrapper" class="ohc-field ohc-checkbox-field" hidden>
           <label for="ohc-opt-replace"><input type="checkbox" id="ohc-opt-replace" /> Replace my previous import on this page</label>
+        </div>
+      </div>
+      <div id="ohc-failed-resources-gate" class="ohc-failed-resources-gate" role="alert" hidden>
+        <p id="ohc-failed-resources-summary" class="ohc-failed-resources-title"></p>
+        <ul id="ohc-failed-resources-list" class="ohc-report-list"></ul>
+        <div class="ohc-field ohc-checkbox-field">
+          <label for="ohc-continue-failed-resources"><input type="checkbox" id="ohc-continue-failed-resources" /> Continue anyway — import despite failed external resources</label>
         </div>
       </div>
       <div class="ohc-actions">

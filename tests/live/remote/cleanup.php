@@ -72,6 +72,27 @@ if ($forceRemovedVariables > 0) {
     $runtime->saveVariables($keptVariables, $store['variableCollections']);
 }
 
+// Also remove matching selector-registry entries created by test imports.
+if (class_exists(\OxyHtmlConverter\Import\ImportJournal::class)) {
+    $journal = new \OxyHtmlConverter\Import\ImportJournal();
+    $reg = $journal->readSelectorRegistry();
+    $removedReg = [];
+    foreach (array_keys($reg) as $selName) {
+        $nameStr = (string) $selName;
+        if (
+            $selectorPrefix !== '' && (
+                strpos($nameStr, $selectorPrefix) === 0 ||
+                strpos($nameStr, '@keyframes ' . $selectorPrefix) === 0
+            )
+        ) {
+            $removedReg[] = $nameStr;
+        }
+    }
+    if ($removedReg !== []) {
+        $journal->removeSelectorsFromRegistry($removedReg);
+    }
+}
+
 if ($forceRemovedSelectors > 0 || $forceRemovedVariables > 0 || count($cleaned) > 0) {
     $runtime->regenerateCss(0);
 }

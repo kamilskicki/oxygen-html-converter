@@ -8,6 +8,15 @@ const SAFE_BOILERPLATE_INHERITED = new Set([
   'font-language-override'
 ]);
 
+const ROOT_BOILERPLATE_INITIAL_PROPS = new Set([
+  'font-style', 'font-stretch', 'font-weight', 'font-variant-ligatures',
+  'font-variant-caps', 'font-variant-numeric', 'font-variant-east-asian',
+  'font-variant-alternates', 'font-variant-position', 'font-variant-emoji',
+  'font-optical-sizing', 'font-size-adjust', 'font-kerning',
+  'font-feature-settings', 'font-variation-settings', 'font-language-override',
+  'font-palette', 'font-synthesis-weight', 'font-synthesis-style', 'font-synthesis-small-caps'
+]);
+
 const BORDER_SIDES = ['top', 'right', 'bottom', 'left'];
 
 const ROOT_DROP_PROPS = new Set([
@@ -44,12 +53,12 @@ function finalizeRecord(rec, bands) {
       if (outT.size > 0) byMedia.set(mKey, outT);
     }
   }
-  const tag = rec.el && rec.el.tagName ? rec.el.tagName.toLowerCase() : 'div';
+  const tag = rec.el ? (SAFE_DOM.tagName(rec.el).toLowerCase() || 'div') : 'div';
   let hostVariant = null;
-  if (tag === 'input' && rec.el && rec.el.getAttribute) {
-    hostVariant = (rec.el.getAttribute('type') || 'text').toLowerCase();
-  } else if (tag === 'a' && rec.el && rec.el.hasAttribute) {
-    hostVariant = rec.el.hasAttribute('href') ? 'href' : 'nohref';
+  if (tag === 'input' && rec.el) {
+    hostVariant = (SAFE_DOM.getAttr(rec.el, 'type') || 'text').toLowerCase();
+  } else if (tag === 'a' && rec.el) {
+    hostVariant = SAFE_DOM.hasAttr(rec.el, 'href') ? 'href' : 'nohref';
   }
   return {
     el: rec.el,
@@ -57,6 +66,7 @@ function finalizeRecord(rec, bands) {
     isSvgDescendant: rec.isSvgDescendant,
     owningSvg: rec.owningSvg,
     isRoot: false,
+    isRtl: false,
     tag,
     inputType: hostVariant,
     bandMaps,
@@ -108,30 +118,55 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
 
   const bodyMarginDelta = hostDefaults && hostDefaults.getBodyMarginDelta ? hostDefaults.getBodyMarginDelta() : null;
   let preservedBodyMarginAsPadding = false;
+  let preservedBodyMarginAsMargin = false;
+  const addedTopBottomMarginByBand = bands.map(() => ({ top: null, bottom: null }));
 
-  // Check if html or body defines a visible non-white background (if so, always keep top padding so bg fills edge-to-edge)
-  function rootHasVisibleBgInB0() {
-    const h0 = htmlFin.bandMaps[0] ? htmlFin.bandMaps[0].get('self') : null;
-    const b0 = bodyFin.bandMaps[0] ? bodyFin.bandMaps[0].get('self') : null;
-    for (const m of [h0, b0]) {
-      if (!m) continue;
-      if (m.has('background')) return true;
-      const bgi = m.get('background-image');
-      if (bgi && bgi.value !== 'none' && bgi.value !== 'initial') return true;
-      const bgc = m.get('background-color');
-      if (bgc) {
-        const bgv = bgc.value.replace(/\s+/g, '').toLowerCase();
-        if (bgv && bgv !== 'transparent' && bgv !== 'rgba(0,0,0,0)' && bgv !== 'initial' &&
-            bgv !== '#fff' && bgv !== '#ffffff' && bgv !== 'white' && bgv !== 'rgb(255,255,255)') {
-          return true;
-        }
+  // Check if html or body defines a visible non-white background in any band
+  function mapHasVisibleBg(m) {
+    if (!m) return false;
+    if (m.has('background')) return true;
+    const bgi = m.get('background-image');
+    if (bgi && bgi.value !== 'none' && bgi.value !== 'initial') return true;
+    const bgc = m.get('background-color');
+    if (bgc) {
+      const bgv = bgc.value.replace(/\s+/g, '').toLowerCase();
+      if (bgv && bgv !== 'transparent' && bgv !== 'rgba(0,0,0,0)' && bgv !== 'initial' &&
+          bgv !== '#fff' && bgv !== '#ffffff' && bgv !== 'white' && bgv !== 'rgb(255,255,255)') {
+        return true;
       }
     }
     return false;
   }
-  const skipCollapsedTopMargin = Boolean(options && options.sourceBodyTopCollapsed && !rootHasVisibleBgInB0());
 
-  function applyBodyMarginsToRootPadding(bProps, out, includeUaDelta) {
+  function mapHasNonZeroPadOrBorder(m) {
+    if (!m) return false;
+    if (m.has('padding') || m.has('border')) return true;
+    for (let s = 0; s < BORDER_SIDES.length; s++) {
+      const side = BORDER_SIDES[s];
+      const pe = m.get('padding-' + side);
+      if (pe && !isZeroCssLength(pe.value)) return true;
+      const bw = m.get('border-' + side + '-width');
+      if (bw && !isZeroCssLength(bw.value)) return true;
+      if (m.has('border-' + side)) return true;
+    }
+    return false;
+  }
+
+  function rootNeedsPaddingForBodyMargin() {
+    for (let b = 0; b < bands.length; b++) {
+      const hSelf = htmlFin.bandMaps[b] ? htmlFin.bandMaps[b].get('self') : null;
+      const bSelf = bodyFin.bandMaps[b] ? bodyFin.bandMaps[b].get('self') : null;
+      if (mapHasVisibleBg(hSelf) || mapHasVisibleBg(bSelf) || mapHasNonZeroPadOrBorder(bSelf)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const usePaddingForBodyMargin = rootNeedsPaddingForBodyMargin();
+  const skipCollapsedTopMargin = Boolean(usePaddingForBodyMargin && options && options.sourceBodyTopCollapsed && !mapHasVisibleBg(htmlFin.bandMaps[0] && htmlFin.bandMaps[0].get('self')) && !mapHasVisibleBg(bodyFin.bandMaps[0] && bodyFin.bandMaps[0].get('self')));
+
+  function applyBodyMarginsToRoot(bProps, out, includeUaDelta, bandIdx) {
     const hasMarginSh = bProps && isCoveredByVarShorthand(bProps, 'margin-top');
     for (let s = 0; s < BORDER_SIDES.length; s++) {
       const side = BORDER_SIDES[s];
@@ -161,23 +196,40 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
         }
       }
 
+      if (!marginToAdd) continue;
+
+      if (!usePaddingForBodyMargin) {
+        // M5: Keep as real margin on root wrapper when root has no visible bg/border/padding so
+        // child margin collapse works naturally across all breakpoints (incl. media queries) AND
+        // min-height: 100vh is never shrunk by border-box!
+        out.set(mProp, {
+          value: marginToAdd,
+          important,
+          prio,
+          fromHtml: false
+        });
+        preservedBodyMarginAsMargin = true;
+        continue;
+      }
+
       if (side === 'top' && skipCollapsedTopMargin) {
         // First in-flow child's larger margin-top already collapsed with body's margin-top in source
         continue;
       }
 
-      if (marginToAdd) {
-        const existingPad = out.get(pProp);
-        const combined = existingPad && existingPad.value
-          ? addCssLengths(existingPad.value, marginToAdd)
-          : marginToAdd;
-        out.set(pProp, {
-          value: combined,
-          important: important || Boolean(existingPad && existingPad.important),
-          prio: existingPad && existingPad.prio ? existingPad.prio : prio,
-          fromHtml: false
-        });
-        preservedBodyMarginAsPadding = true;
+      const existingPad = out.get(pProp);
+      const combined = existingPad && existingPad.value
+        ? addCssLengths(existingPad.value, marginToAdd)
+        : marginToAdd;
+      out.set(pProp, {
+        value: combined,
+        important: important || Boolean(existingPad && existingPad.important),
+        prio: existingPad && existingPad.prio ? existingPad.prio : prio,
+        fromHtml: false
+      });
+      preservedBodyMarginAsPadding = true;
+      if (bandIdx !== null && bandIdx !== undefined && (side === 'top' || side === 'bottom')) {
+        addedTopBottomMarginByBand[bandIdx][side] = marginToAdd;
       }
     }
   }
@@ -213,7 +265,7 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
         }
       }
       if (tKey === 'self') {
-        applyBodyMarginsToRootPadding(bProps, out, true);
+        applyBodyMarginsToRoot(bProps, out, true, b);
       }
       if (out.size > 0) mergedT.set(tKey, out);
     }
@@ -252,7 +304,7 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
             out.set(p, { ...e, fromHtml: false });
           }
           if (tKey === 'self') {
-            applyBodyMarginsToRootPadding(bProps, out, false);
+            applyBodyMarginsToRoot(bProps, out, false, null);
           }
         }
         if (out.size > 0) outT.set(tKey, out);
@@ -266,6 +318,9 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
 
   if (preservedBodyMarginAsPadding && reportData) {
     reportData.bodyMarginPreservedAsPadding = true;
+  }
+  if (preservedBodyMarginAsMargin && reportData) {
+    reportData.bodyMarginPreservedAsMargin = true;
   }
 
   // If root has a visible non-white background in B0 and no min-height, add min-height: 100vh so viewport canvas matches body
@@ -295,6 +350,40 @@ function mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, rootSentinel, hostDefau
     }
   }
 
+  // M5: When body margin was converted into root padding and the host reset uses border-box,
+  // padding would shrink `min-height: 100vh` / `height` layouts. Emit `box-sizing: content-box`
+  // on root (when safe: no explicit width and no authored body padding+border-box), or compensate min-height via calc().
+  if (preservedBodyMarginAsPadding && hostDefaults && hostDefaults.getHostComputed('div', null, 'box-sizing') === 'border-box') {
+    for (let b = 0; b < bands.length; b++) {
+      const sMap = rootFin.bandMaps[b].get('self');
+      if (!sMap) continue;
+      const added = addedTopBottomMarginByBand[b];
+      if (!added || (!added.top && !added.bottom)) continue;
+      const hasVerticalSizing = sMap.has('min-height') || sMap.has('height');
+      if (!hasVerticalSizing) continue;
+      const bOrigSelf = bodyFin.bandMaps[b] ? bodyFin.bandMaps[b].get('self') : null;
+      const bodyHadExplicitPad = mapHasNonZeroPadOrBorder(bOrigSelf);
+      const bodyAuthoredBorderBox = Boolean(
+        (bOrigSelf && bOrigSelf.get('box-sizing') && bOrigSelf.get('box-sizing').value === 'border-box') ||
+        (htmlFin.bandMaps[b] && htmlFin.bandMaps[b].get('self') && htmlFin.bandMaps[b].get('self').get('box-sizing') && htmlFin.bandMaps[b].get('self').get('box-sizing').value === 'border-box')
+      );
+      const rootHasExplicitWidth = sMap.has('width') && sMap.get('width').value !== 'auto';
+      if (!rootHasExplicitWidth && !(bodyHadExplicitPad && bodyAuthoredBorderBox)) {
+        sMap.set('box-sizing', { value: 'content-box', important: false, prio: [-1, 0, 0, 0, 0, 0, 0], isUaSeed: true });
+      } else {
+        const extraV = added.top && added.bottom
+          ? addCssLengths(added.top, added.bottom)
+          : (added.top || added.bottom);
+        for (const hProp of ['min-height', 'height']) {
+          const he = sMap.get(hProp);
+          if (he && he.value && he.value !== 'auto' && he.value !== 'none' && he.value !== 'initial') {
+            sMap.set(hProp, { ...he, value: addCssLengths(he.value, extraV) });
+          }
+        }
+      }
+    }
+  }
+
   return rootFin;
 }
 
@@ -309,7 +398,42 @@ function isCoveredByVarShorthand(sMap, prop) {
 }
 
 function seedUaVsHostDeltas(fin, bands, hostDefaults) {
-  if (fin.isRoot || fin.isSvgDescendant || fin.tag === 'svg') return;
+  if (fin.isRoot || fin.isSvgDescendant) return;
+  if (fin.tag === 'svg') {
+    // L5: When an inline <svg> has border or padding and host reset applies border-box,
+    // preserve UA content-box sizing so width/height attributes are not shrunk by borders.
+    const hostBs = hostDefaults.getHostComputed('svg', null, 'box-sizing');
+    const uaBs = hostDefaults.getUaComputed('svg', null, 'box-sizing');
+    if (hostBs && uaBs && hostBs !== uaBs) {
+      let hasSvgPadOrBorder = false;
+      for (let b = 0; b < bands.length && !hasSvgPadOrBorder; b++) {
+        const sm = fin.bandMaps[b].get('self');
+        if (!sm) continue;
+        if (
+          sm.has('padding-top') || sm.has('padding-right') || sm.has('padding-bottom') || sm.has('padding-left') || sm.has('padding') ||
+          sm.has('padding-inline') || sm.has('padding-inline-start') || sm.has('padding-inline-end') ||
+          sm.has('padding-block') || sm.has('padding-block-start') || sm.has('padding-block-end') ||
+          sm.has('border-top-width') || sm.has('border-right-width') || sm.has('border-bottom-width') || sm.has('border-left-width') ||
+          sm.has('border') || sm.has('border-top') || sm.has('border-right') || sm.has('border-bottom') || sm.has('border-left') ||
+          sm.has('border-inline') || sm.has('border-inline-start') || sm.has('border-inline-end') ||
+          sm.has('border-inline-width') || sm.has('border-inline-start-width') || sm.has('border-inline-end-width') ||
+          sm.has('border-block') || sm.has('border-block-start') || sm.has('border-block-end') ||
+          sm.has('border-block-width') || sm.has('border-block-start-width') || sm.has('border-block-end-width')
+        ) {
+          hasSvgPadOrBorder = true;
+        }
+      }
+      if (hasSvgPadOrBorder) {
+        for (let b = 0; b < bands.length; b++) {
+          let sm = fin.bandMaps[b].get('self');
+          if (sm && sm.has('box-sizing')) continue;
+          if (!sm) { sm = new Map(); fin.bandMaps[b].set('self', sm); }
+          sm.set('box-sizing', { value: uaBs, important: false, prio: [-1, 0, 0, 0, 0, 0, 0], isUaSeed: true });
+        }
+      }
+    }
+    return;
+  }
   const diffs = hostDefaults.getHostVsUaDiffs(fin.tag, fin.inputType);
   if (!diffs || diffs.size === 0) return;
 
@@ -326,11 +450,17 @@ function seedUaVsHostDeltas(fin, bands, hostDefaults) {
     return (
       pMap.has('padding-top') || pMap.has('padding-right') ||
       pMap.has('padding-bottom') || pMap.has('padding-left') ||
+      pMap.has('padding-inline') || pMap.has('padding-inline-start') || pMap.has('padding-inline-end') ||
+      pMap.has('padding-block') || pMap.has('padding-block-start') || pMap.has('padding-block-end') ||
       pMap.has('border-top-width') || pMap.has('border-right-width') ||
       pMap.has('border-bottom-width') || pMap.has('border-left-width') ||
       pMap.has('padding') || pMap.has('border') ||
       pMap.has('border-top') || pMap.has('border-right') ||
-      pMap.has('border-bottom') || pMap.has('border-left')
+      pMap.has('border-bottom') || pMap.has('border-left') ||
+      pMap.has('border-inline') || pMap.has('border-inline-start') || pMap.has('border-inline-end') ||
+      pMap.has('border-inline-width') || pMap.has('border-inline-start-width') || pMap.has('border-inline-end-width') ||
+      pMap.has('border-block') || pMap.has('border-block-start') || pMap.has('border-block-end') ||
+      pMap.has('border-block-width') || pMap.has('border-block-start-width') || pMap.has('border-block-end-width')
     );
   }
 
@@ -346,19 +476,36 @@ function seedUaVsHostDeltas(fin, bands, hostDefaults) {
     }
   }
 
+  const isRtlList = fin.isRtl && (fin.tag === 'ul' || fin.tag === 'ol' || fin.tag === 'menu' || fin.tag === 'dir');
+  const isRtlDd = fin.isRtl && fin.tag === 'dd';
+
   for (const [prop, diff] of diffs.entries()) {
     if (prop === 'box-sizing' && !hasPadOrBorder) continue;
     // Skip cursor seeding on elements when host differs only on cursor
     if (prop === 'cursor') continue;
 
+    // H2: Browser UA stylesheets define ul/ol/menu/dir indentation as `padding-inline-start: 40px`
+    // and dd indentation as `margin-inline-start: 40px`. Our LTR probe observes them on `-left`;
+    // under RTL flip the seeded physical side to `-right` unless the author set logical/physical already.
+    let emitProp = prop;
+    let logicalCoveringProps = null;
+    if (isRtlList && prop === 'padding-left') {
+      emitProp = 'padding-right';
+      logicalCoveringProps = ['padding-inline-start', 'padding-inline', 'padding'];
+    } else if (isRtlDd && prop === 'margin-left') {
+      emitProp = 'margin-right';
+      logicalCoveringProps = ['margin-inline-start', 'margin-inline', 'margin'];
+    }
+
     for (let b = 0; b < bands.length; b++) {
       let sMap = fin.bandMaps[b].get('self');
-      if (sMap && (sMap.has(prop) || isCoveredByVarShorthand(sMap, prop))) continue;
+      if (sMap && (sMap.has(emitProp) || isCoveredByVarShorthand(sMap, emitProp))) continue;
+      if (sMap && logicalCoveringProps && logicalCoveringProps.some(lp => sMap.has(lp))) continue;
       if (!sMap) {
         sMap = new Map();
         fin.bandMaps[b].set('self', sMap);
       }
-      sMap.set(prop, {
+      sMap.set(emitProp, {
         value: diff.uaVal,
         important: false,
         prio: [-1, 0, 0, 0, 0, 0, 0],
@@ -487,8 +634,48 @@ function pruneZeroWidthBorders(fin, bands, hostDefaults) {
   }
 }
 
+function normalizeChromiumInitialNoise(fin, bands) {
+  // M2 + L7: Normalize Chromium shorthand expansion `list-style-image: initial` / `list-style-position: initial`
+  // to standard keywords (`none` / `outside`) so Firefox/Chromium match and Pass (b) elides redundant inherited values.
+  for (let b = 0; b < bands.length; b++) {
+    for (const pMap of fin.bandMaps[b].values()) {
+      const lsi = pMap.get('list-style-image');
+      if (lsi && lsi.value === 'initial') lsi.value = 'none';
+      const lsp = pMap.get('list-style-position');
+      if (lsp && lsp.value === 'initial') lsp.value = 'outside';
+    }
+  }
+}
+
 function elideHostDefaults(fin, bands, hostDefaults) {
-  if (fin.isRoot || fin.isSvgDescendant) return;
+  if (fin.isSvgDescendant) return;
+  normalizeChromiumInitialNoise(fin, bands);
+
+  if (fin.isRoot) {
+    // L7: Elide boilerplate `font-*` initial longhands expanded from `font:` shorthand on root
+    for (const prop of ROOT_BOILERPLATE_INITIAL_PROPS) {
+      let allDefault = true;
+      for (let b = 0; b < bands.length; b++) {
+        const sm = fin.bandMaps[b].get('self');
+        const e = sm ? sm.get(prop) : null;
+        if (!e) continue;
+        if (prop === 'font-style' || prop === 'font-stretch' || prop === 'font-weight') {
+          if (e.value !== 'initial') { allDefault = false; break; }
+        } else if (e.value !== 'initial' && e.value !== 'normal' && e.value !== 'auto' && e.value !== 'none') {
+          allDefault = false;
+          break;
+        }
+      }
+      if (allDefault) {
+        for (let b = 0; b < bands.length; b++) {
+          const sm = fin.bandMaps[b].get('self');
+          if (sm) sm.delete(prop);
+        }
+      }
+    }
+    return;
+  }
+
   const allSelfProps = new Set();
   for (let b = 0; b < bands.length; b++) {
     const sm = fin.bandMaps[b].get('self');
@@ -582,8 +769,8 @@ function normalizeSvgAttrLength(raw) {
 function finalizeSvgBoxSizing(fin, bands, svgBoxes) {
   if (fin.tag !== 'svg' || fin.isSvgDescendant) return;
   const box = svgBoxes.get(fin.el);
-  const attrW = normalizeSvgAttrLength(fin.el.getAttribute('width'));
-  const attrH = normalizeSvgAttrLength(fin.el.getAttribute('height'));
+  const attrW = normalizeSvgAttrLength(SAFE_DOM.getAttr(fin.el, 'width'));
+  const attrH = normalizeSvgAttrLength(SAFE_DOM.getAttr(fin.el, 'height'));
   const fallbackW = attrW || (box && box.width > 0 ? (Math.round(box.width * 100) / 100) + 'px' : null);
   const fallbackH = attrH || (box && box.height > 0 ? (Math.round(box.height * 100) / 100) + 'px' : null);
 
@@ -681,10 +868,100 @@ function pruneAndHoistCustomProps(rootFin, allFins, bands, keyframes, propertyRu
     }
   }
 
-  // 3. Identify root custom-prop defaults (in B0..B4) and prune redundant universal resets on descendants
-  // Build fast lookup: element -> fin
+  // 2b. L7: Subtree-scoped dead custom property pruning (e.g. `.theme-b` vars already substituted into its descendants)
+  const docBody = SAFE_DOM.body(document);
+  const docEl = SAFE_DOM.docEl(document);
   const finByEl = new Map();
   for (let i = 0; i < allFins.length; i++) finByEl.set(allFins[i].el, allFins[i]);
+
+  const childrenByFin = new Map();
+  for (let i = 0; i < allFins.length; i++) {
+    const fin = allFins[i];
+    let pFin = rootFin;
+    let cur = fin.el ? SAFE_DOM.parentEl(fin.el) : null;
+    while (cur && cur !== docBody && cur !== docEl) {
+      const f = finByEl.get(cur);
+      if (f) { pFin = f; break; }
+      cur = SAFE_DOM.parentEl(cur);
+    }
+    let ch = childrenByFin.get(pFin);
+    if (!ch) { ch = []; childrenByFin.set(pFin, ch); }
+    ch.push(fin);
+  }
+
+  const protectedGlobalVars = new Set();
+  for (const kf of keyframes.values()) extractVarRefs(kf.cssText, protectedGlobalVars);
+  for (let i = 0; i < propertyRules.length; i++) {
+    if (propertyRules[i].name) protectedGlobalVars.add(propertyRules[i].name);
+    extractVarRefs(propertyRules[i].cssText, protectedGlobalVars);
+  }
+
+  const subtreeUsedByFin = new Map();
+  for (let i = allFins.length - 1; i >= 0; i--) {
+    const fin = allFins[i];
+    const used = new Set();
+    const localDeps = new Map();
+    function collectFinRefs(pMap) {
+      if (!pMap) return;
+      for (const [p, e] of pMap.entries()) {
+        if (p.startsWith('--')) {
+          if (e.value && e.value.indexOf('var(') !== -1) {
+            let d = localDeps.get(p);
+            if (!d) { d = new Set(); localDeps.set(p, d); }
+            extractVarRefs(e.value, d);
+          }
+        } else {
+          extractVarRefs(e.value, used);
+        }
+      }
+    }
+    for (let b = 0; b < bands.length; b++) {
+      for (const pMap of fin.bandMaps[b].values()) collectFinRefs(pMap);
+    }
+    for (let k = 0; k < fin.leftoverOrdered.length; k++) {
+      const it = fin.leftoverOrdered[k];
+      if (it.prop.startsWith('--')) {
+        if (it.value && it.value.indexOf('var(') !== -1) {
+          let d = localDeps.get(it.prop);
+          if (!d) { d = new Set(); localDeps.set(it.prop, d); }
+          extractVarRefs(it.value, d);
+        }
+      } else {
+        extractVarRefs(it.value, used);
+      }
+    }
+    const kids = childrenByFin.get(fin) || [];
+    for (let k = 0; k < kids.length; k++) {
+      const kidUsed = subtreeUsedByFin.get(kids[k]);
+      if (kidUsed) for (const v of kidUsed) used.add(v);
+    }
+    // Transitive closure over local/global varDefDeps
+    const q = Array.from(used);
+    while (q.length > 0) {
+      const v = q.pop();
+      const ld = localDeps.get(v);
+      if (ld) for (const d of ld) { if (!used.has(d)) { used.add(d); q.push(d); } }
+      const gd = varDefDeps.get(v);
+      if (gd) for (const d of gd) { if (!used.has(d)) { used.add(d); q.push(d); } }
+    }
+    subtreeUsedByFin.set(fin, used);
+
+    // Drop custom properties defined on this non-root element that nothing in its subtree references
+    for (let b = 0; b < bands.length; b++) {
+      for (const pMap of fin.bandMaps[b].values()) {
+        for (const prop of Array.from(pMap.keys())) {
+          if (prop.startsWith('--') && !used.has(prop) && !protectedGlobalVars.has(prop)) {
+            pMap.delete(prop);
+          }
+        }
+      }
+    }
+    if (fin.leftoverOrdered.length > 0) {
+      fin.leftoverOrdered = fin.leftoverOrdered.filter(it => !(it.prop.startsWith('--') && !used.has(it.prop) && !protectedGlobalVars.has(it.prop)));
+    }
+  }
+
+  // 3. Identify root custom-prop defaults (in B0..B4) and prune redundant universal resets on descendants
 
   // Precompute which elements have non-root values for each referenced custom prop (in ANY band/target/verbatim)
   const rootBaseSelf = rootFin.bandMaps[0].get('self') || new Map();
@@ -743,11 +1020,11 @@ function pruneAndHoistCustomProps(rootFin, allFins, bands, keyframes, propertyRu
 
     // Collect custom props overridden by any ancestor
     const ancOverrides = new Set();
-    let cur = fin.el ? fin.el.parentElement : null;
-    while (cur && cur !== document.body && cur !== document.documentElement) {
+    let cur = fin.el ? SAFE_DOM.parentEl(fin.el) : null;
+    while (cur && cur !== docBody && cur !== docEl) {
       const ov = overriddenByEl.get(cur);
       if (ov) for (const p of ov) ancOverrides.add(p);
-      cur = cur.parentElement;
+      cur = SAFE_DOM.parentEl(cur);
     }
 
     for (const [p, e] of Array.from(baseSelf.entries())) {
@@ -860,6 +1137,8 @@ function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframe
   const htmlFin = finalizeRecord(cascadeData.htmlRec, bands);
   const bodyFin = finalizeRecord(cascadeData.bodyRec, bands);
   const rootFin = mergeHtmlAndBodyToRoot(htmlFin, bodyFin, bands, cascadeData.rootSentinel, hostDefaults, options, reportData);
+  const rtlEls = cascadeData.rtlEls || new Set();
+  rootFin.isRtl = Boolean(rtlEls.has(cascadeData.htmlRec.el) || rtlEls.has(cascadeData.bodyRec.el));
 
   // Seed document-level root UA deltas (e.g. font-family, line-height, tab-size) when host reset overrides UA defaults
   const rootUaDiffs = hostDefaults.getRootUaDiffs ? hostDefaults.getRootUaDiffs() : null;
@@ -880,6 +1159,7 @@ function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframe
 
   for (let i = 0; i < cascadeData.orderedRecords.length; i++) {
     const fin = finalizeRecord(cascadeData.orderedRecords[i], bands);
+    fin.isRtl = rtlEls.has(fin.el);
     allFins.push(fin);
     finByEl.set(fin.el, fin);
   }
@@ -893,6 +1173,7 @@ function resolveAllElements(cascadeData, bands, hostDefaults, svgBoxes, keyframe
   routeInexactPropertiesToLeftover(rootFin, bands, mediaEvalMap);
   resolveStateAndCtxConflicts(rootFin, bands);
   pruneZeroWidthBorders(rootFin, bands, hostDefaults);
+  elideHostDefaults(rootFin, bands, hostDefaults);
 
   for (let i = 0; i < allFins.length; i++) {
     const fin = allFins[i];

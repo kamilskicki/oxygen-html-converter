@@ -20,6 +20,7 @@ Imported pages are stored in Oxygen's native document tree, global selectors, va
 * WordPress 6.9 or newer.
 * PHP 8.2 or newer with the `dom` and `libxml` extensions.
 * Oxygen Builder 6.2 or newer running in Oxygen mode with **Oxygen > Settings > Agents & MCP** enabled.
+* A Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) when using the **Tools > HTML to Oxygen** beta admin screen.
 
 = What it does =
 
@@ -32,8 +33,9 @@ Imported pages are stored in Oxygen's native document tree, global selectors, va
 
 = Known limits =
 
-* JavaScript is stripped before import; interactive behaviors do not carry over.
-* External images and web fonts remain remote URLs.
+* Chromium-based browsers only are supported in the admin UI during the 1.0 beta.
+* JavaScript is stripped before import; interactive behaviors do not carry over. Admin analysis supports Tailwind + icon libraries (default) and None.
+* External images and web fonts remain remote URLs (protocol-relative URLs normalize to `https://`; `@import` is restricted to web-font hosts, filterable via `oxy_html_converter_allowed_import_hosts`). Relative URLs are listed in the report; failed stylesheets/scripts require explicit confirmation before import.
 * Breakpoints within 1px of Oxygen's registered widths snap to Oxygen bands unless Strict breakpoints is enabled.
 * Oxygen 6.1 and Breakdance mode are not supported.
 
@@ -60,7 +62,7 @@ Oxygen 6.2 only loads its `html-to-page` importer and design-store lock API when
 
 = Are scripts from pasted HTML executed in WordPress admin? =
 
-No. Analysis uses a two-stage opaque-origin `sandbox="allow-scripts"` iframe architecture with Content-Security-Policy headers and `DOMParser` pre-filtering. The default policy only permits exact pattern-validated Tailwind and icon CDN URLs plus pure-data `tailwind.config` literals (never granting any nonce to page scripts), compiles in a separate scriptless iframe, and strips all scripts before server import. Note that an opaque-origin iframe cannot read WordPress cookies or admin DOM, but can still issue uncredentialed network requests; Chromium is recommended if you explicitly enable running untrusted page scripts.
+No. Analysis uses a two-stage opaque-origin `sandbox="allow-scripts"` iframe architecture with Content-Security-Policy headers and `DOMParser` pre-filtering. The admin UI supports only **Tailwind + icon libraries** (exact pattern-validated HTTPS CDN URLs plus pure-data `tailwind.config` literals, never granting any nonce to page scripts) and **None**, compiles in a separate scriptless iframe, and strips all scripts before server import. Note that an opaque-origin iframe cannot read WordPress cookies or admin DOM, but loaded remote subresources can still issue uncredentialed network requests from the administrator's browser.
 
 == Screenshots ==
 

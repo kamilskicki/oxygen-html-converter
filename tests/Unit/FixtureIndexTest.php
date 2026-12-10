@@ -24,7 +24,7 @@ final class FixtureIndexTest extends TestCase
 
         $stableFixtures = $index['stableHtmlFixtures'] ?? null;
         $this->assertIsArray($stableFixtures);
-        $this->assertCount(40, $stableFixtures);
+        $this->assertCount(41, $stableFixtures);
 
         $indexedHtml = [];
         foreach ($stableFixtures as $entry) {

@@ -24,6 +24,43 @@
         return out;
     }
 
+    /**
+     * M2(a): Detect Chromium-based browsers via feature check + UA check.
+     * For 1.0 beta, the admin compiler requires a Chromium-based browser for deterministic CSS output.
+     */
+    function isSupportedChromiumBrowser(nav, win) {
+        nav = nav || (typeof navigator !== 'undefined' ? navigator : null);
+        win = win || (typeof window !== 'undefined' ? window : null);
+        if (!nav) {
+            return true;
+        }
+        var ua = String(nav.userAgent || '');
+        // Explicit Firefox exclusion (Gecko / Firefox / FxiOS)
+        if (/\b(?:Firefox|FxiOS)\/\d+/i.test(ua) || (win && typeof win.InstallTrigger !== 'undefined')) {
+            return false;
+        }
+        // Feature-based Client Hints brands check (Chromium-based browsers expose navigator.userAgentData)
+        if (nav.userAgentData && Array.isArray(nav.userAgentData.brands) && nav.userAgentData.brands.length > 0) {
+            for (var i = 0; i < nav.userAgentData.brands.length; i++) {
+                var brand = String((nav.userAgentData.brands[i] && nav.userAgentData.brands[i].brand) || '');
+                if (/(?:Chromium|Google Chrome|HeadlessChrome|Microsoft Edge|Opera|Brave|Vivaldi)/i.test(brand)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        // UA + Chromium engine feature check (excludes Safari / WebKit)
+        var hasChromiumUa = /(?:^|[\s(])(?:HeadlessChrome|Chrome|Chromium|Edg|EdgA|EdgiOS|OPR|Brave|Vivaldi)\/\d+/i.test(ua);
+        if (!hasChromiumUa) {
+            return false;
+        }
+        // Distinguish Safari-only UAs that don't include Chrome/Chromium tokens
+        if (win && typeof win.chrome !== 'undefined') {
+            return true;
+        }
+        return hasChromiumUa;
+    }
+
     function initApp() {
         var config = global.ohcAdminConfig || {};
         var sandbox = global.OHCAdminSandbox;
@@ -43,6 +80,7 @@
             hostResetUrl: null
         };
 
+        var browserNoticeEl = document.getElementById('ohc-browser-notice');
         var statusEl = document.getElementById('ohc-status');
         var fileInput = document.getElementById('ohc-source-file');
         var htmlInput = document.getElementById('ohc-source-html');
@@ -67,6 +105,10 @@
         var targetSelect = document.getElementById('ohc-target-select');
         var replaceWrapper = document.getElementById('ohc-replace-wrapper');
         var replaceCheck = document.getElementById('ohc-opt-replace');
+        var failedResourcesGate = document.getElementById('ohc-failed-resources-gate');
+        var failedResourcesSummary = document.getElementById('ohc-failed-resources-summary');
+        var failedResourcesList = document.getElementById('ohc-failed-resources-list');
+        var continueFailedCheck = document.getElementById('ohc-continue-failed-resources');
         var importBtn = document.getElementById('ohc-import-btn');
         var importInlineStatus = document.getElementById('ohc-import-inline-status');
 
@@ -77,17 +119,37 @@
             return;
         }
 
+        var browserSupported = isSupportedChromiumBrowser(global.navigator, global);
+
         var state = {
             compiled: null,
             imported: false,
             idempotencyKey: null,
             busy: false,
+            browserSupported: browserSupported,
+            hasFailedResources: false,
+            allowFailedResources: false,
             previewWidth: 1440,
             compilerSource: config.compilerSource || null,
             hostResetCssCache: {},
             targetsById: {},
             searchTimer: null
         };
+
+        if (!state.browserSupported) {
+            var browserMsg = strings.unsupportedBrowser || 'Unsupported browser: HTML to Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages.';
+            if (browserNoticeEl) {
+                while (browserNoticeEl.firstChild) {
+                    browserNoticeEl.removeChild(browserNoticeEl.firstChild);
+                }
+                var bp = document.createElement('p');
+                bp.textContent = browserMsg;
+                browserNoticeEl.appendChild(bp);
+                browserNoticeEl.hidden = false;
+            }
+            analyzeBtn.disabled = true;
+            importBtn.disabled = true;
+        }
 
         function setInlineImportStatus(message, isError) {
             if (!importInlineStatus) return;
@@ -104,15 +166,67 @@
             }
         }
 
+        function resetFailedResourcesGate() {
+            state.hasFailedResources = false;
+            state.allowFailedResources = false;
+            if (continueFailedCheck) {
+                continueFailedCheck.checked = false;
+            }
+            if (failedResourcesList) {
+                while (failedResourcesList.firstChild) {
+                    failedResourcesList.removeChild(failedResourcesList.firstChild);
+                }
+            }
+            if (failedResourcesGate) {
+                failedResourcesGate.hidden = true;
+            }
+        }
+
+        function renderFailedResourcesGate(failedList) {
+            var list = Array.isArray(failedList) ? failedList : [];
+            state.hasFailedResources = list.length > 0;
+            state.allowFailedResources = false;
+            if (continueFailedCheck) {
+                continueFailedCheck.checked = false;
+            }
+            if (!failedResourcesGate) return;
+            if (list.length === 0) {
+                failedResourcesGate.hidden = true;
+                return;
+            }
+            if (failedResourcesSummary) {
+                failedResourcesSummary.textContent = fmt(
+                    strings.failedResourcesGateTitle || '{count} external resource(s) failed to load during analysis:',
+                    { count: list.length }
+                );
+            }
+            if (failedResourcesList) {
+                while (failedResourcesList.firstChild) {
+                    failedResourcesList.removeChild(failedResourcesList.firstChild);
+                }
+                for (var i = 0; i < list.length; i++) {
+                    var fr = list[i] || {};
+                    var li = document.createElement('li');
+                    var prefixText = fr.kind ? '[' + String(fr.kind) + '] ' : '';
+                    var urlText = fr.url ? String(fr.url) : '(unknown URL)';
+                    var reasonText = fr.reason ? ' — ' + String(fr.reason) : '';
+                    li.textContent = prefixText + urlText + reasonText;
+                    failedResourcesList.appendChild(li);
+                }
+            }
+            failedResourcesGate.hidden = false;
+        }
+
         function updateImportButtonState() {
             var supported = Boolean(siteInfo.supported);
             var canImport = siteInfo.canImport !== false;
-            importBtn.disabled = state.busy || !state.compiled || state.imported || !supported || !canImport;
+            var blockedByFailedRes = state.hasFailedResources && !state.allowFailedResources;
+            importBtn.disabled = state.busy || !state.browserSupported || !state.compiled || state.imported || !supported || !canImport || blockedByFailedRes;
         }
 
         function setBusy(busy) {
             state.busy = busy;
-            analyzeBtn.disabled = busy;
+            analyzeBtn.disabled = busy || !state.browserSupported;
             if (clearBtn) clearBtn.disabled = busy;
             var undoBtn = document.getElementById('ohc-undo-btn');
             if (undoBtn) undoBtn.disabled = busy;
@@ -321,6 +435,10 @@
         }
 
         async function handleAnalyze() {
+            if (!state.browserSupported) {
+                setStatus(strings.unsupportedBrowser || 'A Chromium-based browser is required.', 'error', true);
+                return;
+            }
             var rawHtml = (htmlInput.value || '').trim();
             if (!rawHtml) {
                 setStatus(strings.emptyHtml || 'Paste or upload HTML before analyzing.', 'error', false);
@@ -329,6 +447,7 @@
             }
 
             setBusy(true);
+            resetFailedResourcesGate();
             setInlineImportStatus('', false);
             if (resultSection) resultSection.hidden = true;
             setStatus(strings.loadingCompiler || 'Loading compiler assets…', '', false);
@@ -338,7 +457,8 @@
                 setStatus(strings.analyzing || 'Compiling HTML in sandboxed preview…', '', false);
 
                 var prefix = (prefixInput && prefixInput.value.trim()) || siteInfo.cssPrefix || 'ohc-';
-                var scriptPolicy = (scriptsSelect && scriptsSelect.value) || 'tailwind';
+                // Scope cut: admin UI supports only "tailwind" and "none".
+                var scriptPolicy = (scriptsSelect && scriptsSelect.value === 'none') ? 'none' : 'tailwind';
                 var compiled = await sandbox.compileInSandbox({
                     rawHtml: rawHtml,
                     compilerSource: assets.compilerSource,
@@ -361,15 +481,31 @@
                     previewFrame.srcdoc = compiled.previewDocument;
                 }
                 reportUi.renderAnalysisReport(reportContainer, compiled.report, strings, compiled.facts);
+                var failedRes = (compiled.report && Array.isArray(compiled.report.failedResources))
+                    ? compiled.report.failedResources
+                    : [];
+                renderFailedResourcesGate(failedRes);
                 if (analysisSection) {
                     analysisSection.hidden = false;
                 }
                 updatePreviewScale();
-                setStatus(strings.analyzeDone || 'Analysis complete.', 'success', false);
+                if (failedRes.length > 0) {
+                    setStatus(
+                        fmt(
+                            strings.analyzeFailedResources || 'Analysis completed with {count} failed external resource(s). Output may be unstyled; review the failed URLs and check "Continue anyway" to import.',
+                            { count: failedRes.length }
+                        ),
+                        'error',
+                        true
+                    );
+                } else {
+                    setStatus(strings.analyzeDone || 'Analysis complete.', 'success', false);
+                }
             } catch (err) {
                 state.compiled = null;
                 state.imported = false;
                 state.idempotencyKey = null;
+                resetFailedResourcesGate();
                 setStatus((strings.analyzeFailed || 'Analysis failed:') + ' ' + (err && err.message ? err.message : String(err)), 'error', true);
             } finally {
                 setBusy(false);
@@ -407,6 +543,12 @@
                 var capMsg = strings.unfilteredHtmlRequired || 'Your WordPress account lacks the unfiltered_html capability required to import HTML.';
                 setStatus(capMsg, 'error', true);
                 setInlineImportStatus(capMsg, true);
+                return;
+            }
+            if (state.hasFailedResources && !state.allowFailedResources) {
+                var failGateMsg = strings.failedResourcesContinueRequired || 'Confirm "Continue anyway" to import despite failed external resources.';
+                setStatus(failGateMsg, 'error', true);
+                setInlineImportStatus(failGateMsg, true);
                 return;
             }
 
@@ -565,6 +707,7 @@
                     state.compiled = null;
                     state.imported = false;
                     state.idempotencyKey = null;
+                    resetFailedResourcesGate();
                     setInlineImportStatus('', false);
                     updateImportButtonState();
                     setStatus(fmt(strings.fileLoaded || 'Loaded file: {name}', { name: file.name }), '', false);
@@ -580,6 +723,7 @@
             state.compiled = null;
             state.imported = false;
             state.idempotencyKey = null;
+            resetFailedResourcesGate();
             if (resultSection) resultSection.hidden = true;
             setInlineImportStatus('', false);
             updateImportButtonState();
@@ -602,6 +746,7 @@
                 state.compiled = null;
                 state.imported = false;
                 state.idempotencyKey = null;
+                resetFailedResourcesGate();
                 if (analysisSection) analysisSection.hidden = true;
                 if (resultSection) resultSection.hidden = true;
                 if (previewFrame) previewFrame.srcdoc = '';
@@ -680,12 +825,30 @@
             replaceCheck.addEventListener('change', onTargetChanged);
         }
 
+        if (continueFailedCheck) {
+            continueFailedCheck.addEventListener('change', function () {
+                state.allowFailedResources = Boolean(continueFailedCheck.checked);
+                setInlineImportStatus('', false);
+                updateImportButtonState();
+            });
+        }
+
         importBtn.addEventListener('click', function () {
             handleImport(false);
         });
 
         updateImportButtonState();
     }
+
+    var appApi = {
+        isSupportedChromiumBrowser: isSupportedChromiumBrowser,
+        initApp: initApp
+    };
+
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = appApi;
+    }
+    global.OHCAdminApp = appApi;
 
     if (typeof document !== 'undefined') {
         if (document.readyState === 'loading') {

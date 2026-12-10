@@ -73,14 +73,23 @@ function isAllowedHtmlAttr(nameLower) {
   return ALLOWED_HTML_ATTRS.has(nameLower);
 }
 
+const PRE_HTML_TAGS = new Set(['pre', 'textarea', 'code']);
+const PRESERVE_WS_RE = /^(?:pre|pre-wrap|pre-line|break-spaces)$/i;
+const PURE_INLINE_TEXT_TAGS = new Set([
+  'span', 'strong', 'b', 'em', 'i', 'u', 's', 'small', 'mark', 'sub', 'sup', 'code', 'kbd', 'abbr', 'cite', 'q', 'time'
+]);
+const BLOCK_INLINE_JOIN_CONTAINERS = new Set([
+  'div', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'dt', 'dd', 'figcaption', 'blockquote'
+]);
+
 function isUnsafeSvgAnimationEl(el) {
-  const attrName = (el.getAttribute('attributeName') || el.getAttribute('attributename') || '').trim();
+  const attrName = (SAFE_DOM.getAttr(el, 'attributeName') || SAFE_DOM.getAttr(el, 'attributename') || '').trim();
   if (attrName && SVG_ANIM_FORBIDDEN_ATTR_TARGET_RE.test(attrName)) {
     return true;
   }
   const valueAttrs = ['values', 'to', 'from', 'by'];
   for (let i = 0; i < valueAttrs.length; i++) {
-    const raw = el.getAttribute(valueAttrs[i]);
+    const raw = SAFE_DOM.getAttr(el, valueAttrs[i]);
     if (!raw) continue;
     if (isUnsafeUrl(raw)) return true;
     const parts = raw.split(';');
@@ -92,11 +101,95 @@ function isUnsafeSvgAnimationEl(el) {
 }
 
 function isExternalSvgUseEl(el) {
-  const href = el.getAttribute('href') || el.getAttribute('xlink:href') || '';
+  const href = SAFE_DOM.getAttr(el, 'href') || SAFE_DOM.getAttr(el, 'xlink:href') || '';
   const trimmed = href.trim();
   if (!trimmed) return false;
   if (!trimmed.startsWith('#')) return true;
   if (isUnsafeUrl(trimmed)) return true;
+  return false;
+}
+
+function nodePreservesWhitespace(node, fin) {
+  const docBody = SAFE_DOM.body(document);
+  let cur = node;
+  while (cur && cur !== docBody) {
+    if (PRE_HTML_TAGS.has(SAFE_DOM.tagName(cur).toLowerCase())) return true;
+    cur = SAFE_DOM.parentEl(cur);
+  }
+  if (fin && fin.bandMaps) {
+    for (let b = 0; b < fin.bandMaps.length; b++) {
+      const sm = fin.bandMaps[b].get('self');
+      const ws = sm ? sm.get('white-space') : null;
+      if (ws && PRESERVE_WS_RE.test(String(ws.value || '').trim())) return true;
+    }
+  }
+  if (fin && fin.compressedLeftover) {
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.targetKey === 'self' && it.prop === 'white-space' && PRESERVE_WS_RE.test(String(it.value || '').trim())) {
+        return true;
+      }
+    }
+  }
+  try {
+    const cs = SAFE_DOM.getComputedStyle(window, node);
+    if (cs && PRESERVE_WS_RE.test(String(cs.whiteSpace || '').trim())) return true;
+  } catch (e) {}
+  return false;
+}
+
+function normalizeSrcsetAttr(rawSrcset, baseUrl, urlTracker) {
+  const s = String(rawSrcset || '');
+  if (!s.trim()) return s;
+  const parts = [];
+  let i = 0;
+  const len = s.length;
+  while (i < len) {
+    while (i < len && /[\s,]/.test(s[i])) i++;
+    if (i >= len) break;
+    const start = i;
+    while (i < len && !/\s/.test(s[i])) i++;
+    let urlToken = s.slice(start, i);
+    let desc = '';
+    if (urlToken.endsWith(',')) {
+      urlToken = urlToken.replace(/,+$/, '');
+    } else {
+      const descStart = i;
+      let paren = 0;
+      while (i < len) {
+        if (s[i] === '(') paren++;
+        else if (s[i] === ')' && paren > 0) paren--;
+        else if (s[i] === ',' && paren === 0) break;
+        i++;
+      }
+      desc = s.slice(descStart, i).trim();
+      if (i < len && s[i] === ',') i++;
+    }
+    if (!urlToken) continue;
+    if (isUnsafeUrl(urlToken)) continue;
+    const info = classifyAndNormalizeUrl(urlToken, baseUrl);
+    trackClassifiedUrl(info, urlTracker);
+    const outUrl = info.url || urlToken;
+    parts.push(desc ? (outUrl + ' ' + desc) : outUrl);
+  }
+  return parts.join(', ');
+}
+
+function childHasNonInlineDisplay(el, finByEl) {
+  const fin = finByEl ? finByEl.get(el) : null;
+  if (fin && fin.bandMaps) {
+    for (let b = 0; b < fin.bandMaps.length; b++) {
+      const sm = fin.bandMaps[b].get('self');
+      const d = sm ? sm.get('display') : null;
+      if (d && d.value && d.value !== 'inline') return true;
+    }
+  }
+  if (fin && fin.compressedLeftover) {
+    for (let k = 0; k < fin.compressedLeftover.length; k++) {
+      const it = fin.compressedLeftover[k];
+      if (it.targetKey === 'self' && it.prop === 'display' && it.value && it.value !== 'inline') return true;
+    }
+  }
   return false;
 }
 
@@ -170,9 +263,9 @@ function finNeedsListInlineWrap(fin) {
   return false;
 }
 
-function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxes) {
-  const tagName = el.tagName; // preserve SVG case (linearGradient, clipPath, etc.)
-  const tagLower = (tagName || '').toLowerCase();
+function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, svgBoxes, explicitBaseUrl, urlTracker) {
+  const tagName = SAFE_DOM.tagName(el); // preserve SVG case (linearGradient, clipPath, etc.)
+  const tagLower = tagName.toLowerCase();
   if (UNSAFE_REMOVE_TAGS.has(tagLower) || SKIP_TAGS.has(tagLower)) return '';
   if (SVG_ANIM_TAGS.has(tagLower) && isUnsafeSvgAnimationEl(el)) return '';
   if (tagLower === 'use' && isExternalSvgUseEl(el)) return '';
@@ -181,7 +274,7 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxe
   const fin = finByEl.get(el);
   const presAttrs = (!isSvgRoot && fin && fin.svgPresentationAttrs) ? fin.svgPresentationAttrs : null;
   const descCls = (!isSvgRoot && elToClass.has(el)) ? elToClass.get(el) : null;
-  const rootCls = (isSvgRoot && !forPreview && elToClass.has(el)) ? elToClass.get(el) : null;
+  const rootCls = (isSvgRoot && elToClass.has(el)) ? elToClass.get(el) : null;
 
   const emittedAttrNames = new Set();
 
@@ -193,15 +286,23 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxe
     emittedAttrNames.add('class');
   }
 
-  for (let i = 0; i < el.attributes.length; i++) {
-    const attr = el.attributes[i];
+  const rawAttrs = SAFE_DOM.attrs(el);
+  for (let i = 0; i < rawAttrs.length; i++) {
+    const attr = rawAttrs[i];
     const name = attr.name;
     const lower = name.toLowerCase();
-    if (lower === 'style' || lower === 'class' || lower === 'srcdoc' || lower.startsWith('on')) continue;
-    if (isSvgRoot && forPreview && (lower === 'width' || lower === 'height')) continue;
+    if (lower === 'style' || lower === 'class' || lower === 'srcdoc' || lower === 'data-ohc-shadow-host' || lower.startsWith('on')) continue;
     if (presAttrs && presAttrs.has(lower)) continue; // will emit resolved presentation attr below
     let val = attr.value;
-    if (URL_ATTRS.has(lower) && isUnsafeUrl(val)) val = '#';
+    if (URL_ATTRS.has(lower)) {
+      if (isUnsafeUrl(val)) {
+        val = '#';
+      } else {
+        const info = classifyAndNormalizeUrl(val, explicitBaseUrl);
+        trackClassifiedUrl(info, urlTracker);
+        if (info.url) val = info.url;
+      }
+    }
     attrs.push(name + '="' + escapeHtmlAttr(val) + '"');
     emittedAttrNames.add(lower);
   }
@@ -215,7 +316,7 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxe
     }
   }
 
-  if (isSvgRoot && !forPreview && svgBoxes) {
+  if (isSvgRoot && svgBoxes) {
     const box = svgBoxes.get(el);
     if (box && box.needsBlackFill && !emittedAttrNames.has('fill')) {
       attrs.push('fill="rgb(0, 0, 0)"');
@@ -224,49 +325,59 @@ function serializeSvgNode(el, finByEl, elToClass, isSvgRoot, forPreview, svgBoxe
   }
 
   let out = '<' + tagName + (attrs.length ? ' ' + attrs.join(' ') : '') + '>';
-  for (let i = 0; i < el.childNodes.length; i++) {
-    const child = el.childNodes[i];
-    if (child.nodeType === 3) {
-      out += escapeHtmlText(child.nodeValue);
-    } else if (child.nodeType === 1) {
-      out += serializeSvgNode(child, finByEl, elToClass, false, forPreview, svgBoxes);
+  const kids = SAFE_DOM.childNodes(el);
+  for (let i = 0; i < kids.length; i++) {
+    const child = kids[i];
+    const nt = SAFE_DOM.nodeType(child);
+    if (nt === 3) {
+      out += escapeHtmlText(SAFE_DOM.nodeValue(child));
+    } else if (nt === 1) {
+      out += serializeSvgNode(child, finByEl, elToClass, false, svgBoxes, explicitBaseUrl, urlTracker);
     }
   }
   out += '</' + tagName + '>';
   return out;
 }
 
-function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPreview, svgBoxes) {
-  const body = document.body;
-  if (!body) return '<div class="' + escapeHtmlAttr(rootClass) + '"></div>';
+function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, svgBoxes, urlTracker) {
+  const body = SAFE_DOM.body(document);
+  const docEl = SAFE_DOM.docEl(document);
+  const explicitBaseUrl = (options && typeof options.baseUrl === 'string' && /^https?:\/\//i.test(options.baseUrl.trim()))
+    ? options.baseUrl.trim()
+    : null;
+
+  // H2: Preserve dir and lang from body / html onto the root wrapper
+  const rootAttrs = ['class="' + escapeHtmlAttr(rootClass) + '"'];
+  const rawDir = (SAFE_DOM.getAttr(body, 'dir') || SAFE_DOM.getAttr(docEl, 'dir') || '').trim().toLowerCase();
+  if (rawDir === 'rtl' || rawDir === 'ltr' || rawDir === 'auto') {
+    rootAttrs.push('dir="' + escapeHtmlAttr(rawDir) + '"');
+  }
+  const rawLang = (SAFE_DOM.getAttr(body, 'lang') || SAFE_DOM.getAttr(docEl, 'lang') || '').trim();
+  if (rawLang) {
+    rootAttrs.push('lang="' + escapeHtmlAttr(rawLang) + '"');
+  }
+
+  if (!body) return '<div ' + rootAttrs.join(' ') + '></div>';
 
   const keepAuthored = Boolean(options && options.keepAuthoredClasses);
   const imageSet = new Set();
 
   function walkNode(node) {
-    if (node.nodeType === 3) {
-      return escapeHtmlText(node.nodeValue);
+    const nt = SAFE_DOM.nodeType(node);
+    if (nt === 3) {
+      return escapeHtmlText(SAFE_DOM.nodeValue(node));
     }
-    if (node.nodeType !== 1) {
+    if (nt !== 1) {
       return '';
     }
-    const tagLower = (node.tagName || '').toLowerCase();
+    const tagLower = SAFE_DOM.tagName(node).toLowerCase();
     if (UNSAFE_REMOVE_TAGS.has(tagLower) || SKIP_TAGS.has(tagLower)) return '';
-    if (node.hasAttribute && (node.hasAttribute('data-ohc-host') || node.hasAttribute('data-ohc-harness'))) return '';
+    if (SAFE_DOM.hasAttr(node, 'data-ohc-host') || SAFE_DOM.hasAttr(node, 'data-ohc-harness')) return '';
 
     const fin = finByEl.get(node);
-    const srcIdxAttr = (forPreview && fin && Number.isInteger(fin.docOrder))
-      ? ' data-ohc-src="' + fin.docOrder + '"'
-      : '';
 
     if (tagLower === 'svg') {
-      const svgCls = elToClass.get(node) || '';
-      if (forPreview) {
-        const innerSvg = serializeSvgNode(node, finByEl, elToClass, true, true, svgBoxes);
-        const wrapCls = svgCls ? (svgCls + ' ohc-svg') : 'ohc-svg';
-        return '<div class="' + escapeHtmlAttr(wrapCls) + '"' + srcIdxAttr + '>' + innerSvg + '</div>';
-      }
-      return serializeSvgNode(node, finByEl, elToClass, true, false, svgBoxes);
+      return serializeSvgNode(node, finByEl, elToClass, true, svgBoxes, explicitBaseUrl, urlTracker);
     }
 
     const attrs = [];
@@ -277,7 +388,7 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
       for (let i = 0; i < parts.length; i++) classes.push(parts[i]);
     }
     if (keepAuthored) {
-      const rawCls = (node.getAttribute('class') || '').trim().split(/\s+/).filter(Boolean);
+      const rawCls = (SAFE_DOM.getAttr(node, 'class') || '').trim().split(/\s+/).filter(Boolean);
       for (let i = 0; i < rawCls.length; i++) {
         if (!isUtilityOrStateClass(rawCls[i]) && !classes.includes(rawCls[i])) {
           classes.push(rawCls[i]);
@@ -287,20 +398,26 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
     if (classes.length > 0) {
       attrs.push('class="' + escapeHtmlAttr(classes.join(' ')) + '"');
     }
-    if (forPreview && fin && Number.isInteger(fin.docOrder)) {
-      attrs.push('data-ohc-src="' + fin.docOrder + '"');
-    }
 
-    for (let i = 0; i < node.attributes.length; i++) {
-      const attr = node.attributes[i];
+    const rawAttrs = SAFE_DOM.attrs(node);
+    for (let i = 0; i < rawAttrs.length; i++) {
+      const attr = rawAttrs[i];
       const lower = attr.name.toLowerCase();
-      if (lower === 'data-ohc-src') continue;
+      if (lower === 'data-ohc-src' || lower === 'data-ohc-shadow-host') continue;
       if (!isAllowedHtmlAttr(lower)) continue;
       let val = attr.value;
-      if (URL_ATTRS.has(lower) && isUnsafeUrl(val)) {
-        val = '#';
+      if (lower === 'srcset') {
+        val = normalizeSrcsetAttr(val, explicitBaseUrl, urlTracker);
+      } else if (URL_ATTRS.has(lower)) {
+        if (isUnsafeUrl(val)) {
+          val = '#';
+        } else {
+          const info = classifyAndNormalizeUrl(val, explicitBaseUrl);
+          trackClassifiedUrl(info, urlTracker);
+          if (info.url) val = info.url;
+        }
       }
-      if (!forPreview && (lower === 'src' && tagLower === 'img') && val && !val.startsWith('data:')) {
+      if ((lower === 'src' && tagLower === 'img') && val && !val.startsWith('data:')) {
         imageSet.add(val);
       }
       if (val === '' && (lower === 'disabled' || lower === 'checked' || lower === 'required' || lower === 'readonly' || lower === 'selected' || lower === 'multiple' || lower === 'hidden' || lower === 'open' || lower === 'controls' || lower === 'autoplay' || lower === 'loop' || lower === 'muted' || lower === 'playsinline' || lower === 'novalidate' || lower === 'autofocus' || lower === 'itemscope' || lower === 'reversed' || lower === 'default')) {
@@ -314,22 +431,28 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
       return '<' + tagLower + (attrs.length ? ' ' + attrs.join(' ') : '') + '>';
     }
 
-    // C.5: Oxygen wraps bare text inside <li> and mixed element+text containers in a block <div class="oxy-text">,
+    const childList = SAFE_DOM.childNodes(node);
+
+    // C.5 + L1b: Oxygen wraps bare text inside <li> and mixed element+text containers in a block <div class="oxy-text">,
     // breaking inline ::before/::after bullets and flex/grid item counts/blockification.
-    // Emit surgical explicit <span> wrappers in dialect HTML so Oxygen maps them to inline <span class="oxy-text">.
+    // Emit surgical explicit <span> wrappers in dialect HTML EXCEPT inside white-space: pre* / <pre>/<textarea>/<code>
+    // containers where wrapping or trimming would alter whitespace (L1b).
     let inner = '';
-    if (!forPreview && fin) {
+    const preserveWs = nodePreservesWhitespace(node, fin);
+    if (fin && !preserveWs) {
       const isFlexOrGrid = finHasFlexOrGridDisplay(fin);
       const visibleElemChildren = [];
       let hasNonWsText = false;
-      for (let i = 0; i < node.childNodes.length; i++) {
-        const ch = node.childNodes[i];
-        if (ch.nodeType === 3 && ch.nodeValue && ch.nodeValue.trim() !== '') {
-          hasNonWsText = true;
-        } else if (ch.nodeType === 1) {
-          const ct = (ch.tagName || '').toLowerCase();
+      for (let i = 0; i < childList.length; i++) {
+        const ch = childList[i];
+        const cnt = SAFE_DOM.nodeType(ch);
+        if (cnt === 3) {
+          const nv = SAFE_DOM.nodeValue(ch);
+          if (nv && nv.trim() !== '') hasNonWsText = true;
+        } else if (cnt === 1) {
+          const ct = SAFE_DOM.tagName(ch).toLowerCase();
           if (!UNSAFE_REMOVE_TAGS.has(ct) && !SKIP_TAGS.has(ct) &&
-              !(ch.hasAttribute && (ch.hasAttribute('data-ohc-host') || ch.hasAttribute('data-ohc-harness')))) {
+              !SAFE_DOM.hasAttr(ch, 'data-ohc-host') && !SAFE_DOM.hasAttr(ch, 'data-ohc-harness')) {
             visibleElemChildren.push(ch);
           }
         }
@@ -337,61 +460,88 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, forPre
 
       if (isFlexOrGrid && hasNonWsText && visibleElemChildren.length > 0) {
         // Wrap each direct non-whitespace text node in <span> so it stays an independent flex/grid item
-        for (let i = 0; i < node.childNodes.length; i++) {
-          const ch = node.childNodes[i];
-          if (ch.nodeType === 3) {
-            const trimmed = ch.nodeValue ? ch.nodeValue.trim() : '';
+        for (let i = 0; i < childList.length; i++) {
+          const ch = childList[i];
+          if (SAFE_DOM.nodeType(ch) === 3) {
+            const nv = SAFE_DOM.nodeValue(ch);
+            const trimmed = nv ? nv.trim() : '';
             if (trimmed) inner += '<span>' + escapeHtmlText(trimmed) + '</span>';
           } else {
             inner += walkNode(ch);
           }
         }
       } else if (tagLower === 'li' && !isFlexOrGrid && finNeedsListInlineWrap(fin)) {
-        const hasBlockChild = visibleElemChildren.some(c => BLOCK_HTML_TAGS.has((c.tagName || '').toLowerCase()));
+        const hasBlockChild = visibleElemChildren.some(c => BLOCK_HTML_TAGS.has(SAFE_DOM.tagName(c).toLowerCase()));
         const isAlreadySingleSpan = !hasNonWsText && visibleElemChildren.length === 1 &&
-          (visibleElemChildren[0].tagName || '').toLowerCase() === 'span';
+          SAFE_DOM.tagName(visibleElemChildren[0]).toLowerCase() === 'span';
         if (!hasBlockChild && !isAlreadySingleSpan) {
           const hasClassedChild = visibleElemChildren.some(c => Boolean(elToClass.get(c)));
           if (!hasClassedChild) {
-            // Inline phrasing only (e.g. "Bare text" or "Prefix <strong>Bold</strong> suffix") -> single <span>
             let rawInner = '';
-            for (let i = 0; i < node.childNodes.length; i++) rawInner += walkNode(node.childNodes[i]);
+            for (let i = 0; i < childList.length; i++) rawInner += walkNode(childList[i]);
             inner = rawInner.trim() ? '<span>' + rawInner + '</span>' : rawInner;
           } else if (hasNonWsText) {
-            // Mix of classed inline children + direct text -> wrap direct non-ws text nodes individually
-            for (let i = 0; i < node.childNodes.length; i++) {
-              const ch = node.childNodes[i];
-              if (ch.nodeType === 3 && ch.nodeValue && ch.nodeValue.trim() !== '') {
-                inner += '<span>' + escapeHtmlText(ch.nodeValue) + '</span>';
+            for (let i = 0; i < childList.length; i++) {
+              const ch = childList[i];
+              const nv = SAFE_DOM.nodeType(ch) === 3 ? SAFE_DOM.nodeValue(ch) : '';
+              if (SAFE_DOM.nodeType(ch) === 3 && nv && nv.trim() !== '') {
+                inner += '<span>' + escapeHtmlText(nv) + '</span>';
               } else {
                 inner += walkNode(ch);
               }
             }
           } else {
-            for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+            for (let i = 0; i < childList.length; i++) inner += walkNode(childList[i]);
           }
         } else {
-          for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+          for (let i = 0; i < childList.length; i++) inner += walkNode(childList[i]);
+        }
+      } else if (
+        !isFlexOrGrid &&
+        !hasNonWsText &&
+        BLOCK_INLINE_JOIN_CONTAINERS.has(tagLower) &&
+        visibleElemChildren.length >= 2 &&
+        visibleElemChildren.every(c => PURE_INLINE_TEXT_TAGS.has(SAFE_DOM.tagName(c).toLowerCase()) && !childHasNonInlineDisplay(c, finByEl))
+      ) {
+        // Live Oxygen Text-split guard (design3/design4 logo): when a non-flex block container holds
+        // directly adjacent pure-inline spans with zero characters between them (e.g. <span>KA</span><span>MIL</span>),
+        // Oxygen splits each <span> into a separate Text element whose template newlines inject a +7px space.
+        // Emitting a zero-width Word Joiner (&#8288;) between directly adjacent inline elements keeps the container
+        // as one Oxygen Text element with exact 0px spacing (even under letter-spacing).
+        for (let i = 0; i < childList.length; i++) {
+          const ch = childList[i];
+          const prev = i > 0 ? childList[i - 1] : null;
+          if (
+            prev &&
+            SAFE_DOM.nodeType(prev) === 1 &&
+            SAFE_DOM.nodeType(ch) === 1 &&
+            PURE_INLINE_TEXT_TAGS.has(SAFE_DOM.tagName(prev).toLowerCase()) &&
+            PURE_INLINE_TEXT_TAGS.has(SAFE_DOM.tagName(ch).toLowerCase())
+          ) {
+            inner += '&#8288;';
+          }
+          inner += walkNode(ch);
         }
       } else {
-        for (let i = 0; i < node.childNodes.length; i++) inner += walkNode(node.childNodes[i]);
+        for (let i = 0; i < childList.length; i++) inner += walkNode(childList[i]);
       }
     } else {
-      for (let i = 0; i < node.childNodes.length; i++) {
-        inner += walkNode(node.childNodes[i]);
+      for (let i = 0; i < childList.length; i++) {
+        inner += walkNode(childList[i]);
       }
     }
     return '<' + tagLower + (attrs.length ? ' ' + attrs.join(' ') : '') + '>' + inner + '</' + tagLower + '>';
   }
 
   let bodyInner = '';
-  for (let i = 0; i < body.childNodes.length; i++) {
-    bodyInner += walkNode(body.childNodes[i]);
+  const bodyChildren = SAFE_DOM.childNodes(body);
+  for (let i = 0; i < bodyChildren.length; i++) {
+    bodyInner += walkNode(bodyChildren[i]);
   }
 
-  if (!forPreview && reportData) {
+  if (reportData) {
     reportData.externalAssets.images = Array.from(imageSet);
   }
 
-  return '<div class="' + escapeHtmlAttr(rootClass) + '">' + bodyInner + '</div>';
+  return '<div ' + rootAttrs.join(' ') + '>' + bodyInner + '</div>';
 }

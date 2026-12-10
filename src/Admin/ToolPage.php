@@ -160,6 +160,7 @@ final class ToolPage
                 </div>
             <?php endif; ?>
 
+            <div id="ohc-browser-notice" class="notice notice-error ohc-browser-notice" role="alert" hidden></div>
             <div id="ohc-status" class="ohc-status" role="status" aria-live="polite" tabindex="-1"></div>
 
             <section class="ohc-card" aria-labelledby="ohc-step-source-heading">
@@ -193,11 +194,10 @@ final class ToolPage
                         <div class="ohc-field">
                             <label for="ohc-opt-scripts" class="ohc-label"><?php echo esc_html__('Scripts policy during analysis', 'oxygen-html-converter'); ?></label>
                             <select id="ohc-opt-scripts">
-                                <option value="tailwind" selected><?php echo esc_html__('Tailwind only (recommended)', 'oxygen-html-converter'); ?></option>
-                                <option value="all"><?php echo esc_html__('Run page scripts to capture final state', 'oxygen-html-converter'); ?></option>
+                                <option value="tailwind" selected><?php echo esc_html__('Tailwind + icon libraries (recommended)', 'oxygen-html-converter'); ?></option>
                                 <option value="none"><?php echo esc_html__('None (block all scripts)', 'oxygen-html-converter'); ?></option>
                             </select>
-                            <p class="description"><?php echo esc_html__('Scripts execute only inside a separate sandboxed hydration frame during analysis and are always stripped before compilation and import.', 'oxygen-html-converter'); ?></p>
+                            <p class="description"><?php echo esc_html__('Allowlisted Tailwind and icon CDN scripts execute only inside a separate sandboxed hydration frame during analysis and are always stripped before compilation and import.', 'oxygen-html-converter'); ?></p>
                         </div>
 
                         <div class="ohc-field ohc-checkbox-field">
@@ -303,6 +303,17 @@ final class ToolPage
                     </div>
                 </div>
 
+                <div id="ohc-failed-resources-gate" class="ohc-failed-resources-gate" role="alert" hidden>
+                    <p id="ohc-failed-resources-summary" class="ohc-failed-resources-title"></p>
+                    <ul id="ohc-failed-resources-list" class="ohc-report-list"></ul>
+                    <div class="ohc-field ohc-checkbox-field">
+                        <label for="ohc-continue-failed-resources">
+                            <input type="checkbox" id="ohc-continue-failed-resources" />
+                            <?php echo esc_html__('Continue anyway — import despite failed external resources', 'oxygen-html-converter'); ?>
+                        </label>
+                    </div>
+                </div>
+
                 <div class="ohc-actions">
                     <button
                         type="button"
@@ -389,7 +400,14 @@ final class ToolPage
                 'unknownError' => __('Unknown error', 'oxygen-html-converter'),
                 'analyzing' => __('Compiling HTML in sandboxed preview…', 'oxygen-html-converter'),
                 'analyzeDone' => __('Analysis complete. Review the preview and report before importing.', 'oxygen-html-converter'),
+                'analyzeFailedResources' => __('Analysis completed with {count} failed external resource(s). Output may be unstyled; review the failed URLs and check "Continue anyway" to import.', 'oxygen-html-converter'),
                 'analyzeFailed' => __('Analysis failed:', 'oxygen-html-converter'),
+                'unsupportedBrowser' => __('Unsupported browser: HTML to Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages.', 'oxygen-html-converter'),
+                'failedResourcesHeading' => __('Failed external resources (output may be unstyled)', 'oxygen-html-converter'),
+                'failedResourcesGateTitle' => __('{count} external resource(s) failed to load during analysis:', 'oxygen-html-converter'),
+                'failedResourcesContinueRequired' => __('Confirm "Continue anyway" to import despite failed external resources.', 'oxygen-html-converter'),
+                'relativeUrlsHeading' => __('Relative URLs (will not resolve on the site)', 'oxygen-html-converter'),
+                'relativeUrlsSummary' => __('{count} relative URL(s) will not resolve on the site unless rewritten:', 'oxygen-html-converter'),
                 'importing' => __('Sanitising and importing into Oxygen…', 'oxygen-html-converter'),
                 'importSuccess' => __('Import completed.', 'oxygen-html-converter'),
                 'importCompletedDisableNote' => __('Imported. Change the source HTML or target to import again.', 'oxygen-html-converter'),
@@ -463,6 +481,8 @@ final class ToolPage
                     'stripped_unsafe_url' => __('Stripped unsafe URL attribute', 'oxygen-html-converter'),
                     'stripped_unsafe_style' => __('Stripped unsafe inline style', 'oxygen-html-converter'),
                     'stripped_unsafe_css' => __('Stripped unsafe CSS rule or declaration', 'oxygen-html-converter'),
+                    'stripped_disallowed_import' => __('Stripped disallowed remote @import stylesheet', 'oxygen-html-converter'),
+                    'declared_font_face' => __('Declared @font-face rule in custom CSS', 'oxygen-html-converter'),
                     'stripped_malformed_css' => __('Stripped malformed CSS statement', 'oxygen-html-converter'),
                     'stripped_html_comment_opener' => __('Stripped HTML comment opener in CSS', 'oxygen-html-converter'),
                     'escaped_css_style_close' => __('Neutralised closing tag sequence in CSS', 'oxygen-html-converter'),

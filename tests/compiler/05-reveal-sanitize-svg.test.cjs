@@ -53,16 +53,16 @@ async function run() {
     // Reveal fixup: #rev becomes visible, #hov stays opacity: 0
     assert.strictEqual(res.report.scripts.revealFixups, 1, 'should report 1 reveal fixup');
 
-    // Preview HTML wraps SVGs in <div class="GEN ohc-svg"><svg ...>
-    assert(/\bclass="[^"]*\bohc-svg"/.test(res.previewHtml), 'preview HTML must wrap SVGs in ohc-svg wrapper');
+    // L1: ONE unified output — preview HTML derives directly from real dialect HTML (no preview-only wrappers or attributes)
+    assert.strictEqual(res.previewHtml, res.html, 'previewHtml must equal dialect html (single unified output)');
     assert(!/\bclass="[^"]*\bohc-svg"/.test(res.html), 'dialect HTML must NOT include preview-only ohc-svg wrapper');
 
     // Check computed styles in compiled preview document AND render parity on non-revealed/SVG elements
     const cmp = await getComputedMap(browser, res.compiledHtml, 1440, [
       { key: 'rev', selector: '#rev', props: ['opacity', 'transform'] },
       { key: 'hov', selector: '#hov', props: ['opacity'] },
-      { key: 'svgCssWrap', selector: '.ohc-svg:has(#svg-css)', props: ['width', 'height', 'color'], rect: true },
-      { key: 'svgAttrWrap', selector: '.ohc-svg:has(#svg-attr)', props: ['width', 'height'], rect: true },
+      { key: 'svgCss', selector: '#svg-css', props: ['width', 'height', 'color'], rect: true },
+      { key: 'svgAttr', selector: '#svg-attr', props: ['width', 'height'], rect: true },
       { key: 'svgPath', selector: '#svg-css path', props: ['fill'] }
     ], { javaScriptEnabled: false });
 
@@ -76,15 +76,15 @@ async function run() {
     assert.strictEqual(cmp.rev.opacity, '1', 'reveal element must be opacity:1');
     assert.strictEqual(cmp.rev.transform, 'none', 'reveal element transform must be reset');
     assert.strictEqual(cmp.hov.opacity, src.hov.opacity, 'hover-only element must stay opacity:0 matching source');
-    assert.strictEqual(cmp.svgCssWrap.__width, src.svgCss.__width, 'CSS-sized SVG wrapper width must match source');
-    assert.strictEqual(cmp.svgCssWrap.__height, src.svgCss.__height, 'CSS-sized SVG wrapper height must match source');
-    assert.strictEqual(cmp.svgCssWrap.color, src.svgCss.color, 'CSS-sized SVG color must match source');
-    assert.strictEqual(cmp.svgAttrWrap.__width, src.svgAttr.__width, 'attr-sized SVG wrapper width must match source');
-    assert.strictEqual(cmp.svgAttrWrap.__height, src.svgAttr.__height, 'attr-sized SVG wrapper height must match source');
+    assert.strictEqual(cmp.svgCss.__width, src.svgCss.__width, 'CSS-sized SVG width must match source');
+    assert.strictEqual(cmp.svgCss.__height, src.svgCss.__height, 'CSS-sized SVG height must match source');
+    assert.strictEqual(cmp.svgCss.color, src.svgCss.color, 'CSS-sized SVG color must match source');
+    assert.strictEqual(cmp.svgAttr.__width, src.svgAttr.__width, 'attr-sized SVG width must match source');
+    assert.strictEqual(cmp.svgAttr.__height, src.svgAttr.__height, 'attr-sized SVG height must match source');
     assert.strictEqual(cmp.svgPath.fill, src.svgPath.fill, 'SVG descendant fill must match source');
     assert(!res.html.includes('<iframe'), 'iframe must be stripped completely');
     assert(!res.html.includes('data-ohc-src'), 'dialect HTML must never contain preview-only data-ohc-src');
-    assert(res.previewHtml.includes('data-ohc-src="0"'), 'preview HTML must include data-ohc-src index attributes');
+    assert(!res.compiledHtml.includes('data-ohc-src'), 'compiled preview HTML must never contain data-ohc-src');
 
     console.log('PASS 05-reveal-sanitize-svg');
   } finally {

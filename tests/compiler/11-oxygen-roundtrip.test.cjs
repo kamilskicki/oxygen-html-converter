@@ -98,8 +98,8 @@ async function run() {
     assert(!res.css.includes('data:image/svg+xml'), 'C.2: non-base64 svg data URI with spaces/quotes must route to leftoverCss');
     assert(res.leftoverCss.includes('data:image/svg+xml'), 'C.2: svg data URI must be preserved in leftoverCss');
 
-    // C.3: ALL concrete font-family declarations wrapped in --ohc-font-* tokens
-    assert(!/font-family:(?!var\(--ohc-font-)/.test(res.css), 'C.3: all concrete font-family declarations must use var(--ohc-font-*)');
+    // C.3: ALL concrete font-family declarations wrapped in --ohc-font-* tokens (CSS-wide/generic keywords like revert/serif stay unquoted)
+    assert(!/font-family:(?!var\(--ohc-font-|(?:inherit|initial|unset|revert|revert-layer|serif|sans-serif|monospace)\b)/.test(res.css), 'C.3: all concrete font-family declarations must use var(--ohc-font-*)');
     assert(/--ohc-font-inter-[a-z0-9]+:['"]?Inter['"]?/.test(res.css), 'C.3: Inter token value preserved on root');
     assert(res.css.includes('Georgia'), 'C.3: full Playfair Display + Georgia stack preserved on root');
     assert(res.css.includes('system-ui'), 'C.3: full ui-sans-serif + system-ui stack preserved on root');

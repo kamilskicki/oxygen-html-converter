@@ -20,6 +20,7 @@ const OXY_BG_IMAGE_PROPS = new Set([
 ]);
 
 const OXY_WRAPPED_FORM_TAGS = new Set(['input', 'select', 'textarea']);
+const OXY_LTR_HARDCODED_INSET_PROPS = new Set(['inset-inline', 'inset-inline-start', 'inset-inline-end']);
 
 function hasNestedCalc(val) {
   if (!val || val.indexOf('calc(') === -1) return false;
@@ -50,10 +51,11 @@ function hasNestedCalc(val) {
 
 function getDirectWrappedFormControls(el) {
   const out = [];
-  if (!el || !el.children) return out;
-  for (let i = 0; i < el.children.length; i++) {
-    const child = el.children[i];
-    const ct = (child.tagName || '').toLowerCase();
+  const children = SAFE_DOM.children(el);
+  if (!children) return out;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    const ct = SAFE_DOM.tagName(child).toLowerCase();
     if (OXY_WRAPPED_FORM_TAGS.has(ct)) out.push(child);
   }
   return out;
@@ -296,6 +298,7 @@ function applyOxygenCompatToFin(fin, bands, hostDefaults, stats) {
   const svgBgToRoute = new Set();
   const emptyVarFbToRoute = new Set();
   const nestedCalcToRoute = new Set();
+  const rtlInsetToRoute = new Set();
 
   for (let b = 0; b < bands.length; b++) {
     for (const [, cMap] of fin.compressedBands[b].entries()) {
@@ -303,6 +306,10 @@ function applyOxygenCompatToFin(fin, bands, hostDefaults, stats) {
         const val = entry && entry.value ? String(entry.value) : '';
         if (!val) continue;
 
+        if (fin.isRtl && OXY_LTR_HARDCODED_INSET_PROPS.has(prop)) {
+          rtlInsetToRoute.add(prop);
+          continue;
+        }
         if (OXY_FLEX_ALIGN_PROPS.has(prop) && /\bflex-(?:start|end)\b/i.test(val)) {
           flexAlignToRoute.add(prop);
           continue;
@@ -350,7 +357,7 @@ function applyOxygenCompatToFin(fin, bands, hostDefaults, stats) {
         if (!tKey.startsWith('ctx:')) continue;
         const meta = fin.ctxMeta.get(tKey);
         if (!meta || (meta.comb !== '~' && meta.comb !== '+')) continue;
-        const ancTag = meta.ancEl && meta.ancEl.tagName ? meta.ancEl.tagName.toLowerCase() : '';
+        const ancTag = meta.ancEl ? SAFE_DOM.tagName(meta.ancEl).toLowerCase() : '';
         if (!OXY_WRAPPED_FORM_TAGS.has(ancTag)) continue;
         meta.wrapFormControlSibling = true;
         if (!fin.compressedLeftover) fin.compressedLeftover = [];
@@ -386,6 +393,9 @@ function applyOxygenCompatToFin(fin, bands, hostDefaults, stats) {
   }
   if (nestedCalcToRoute.size > 0) {
     moveWholePropsToLeftover(fin, bands, nestedCalcToRoute, 'nestedCalc', stats);
+  }
+  if (rtlInsetToRoute.size > 0) {
+    moveWholePropsToLeftover(fin, bands, rtlInsetToRoute, 'rtlLogicalInset', stats);
   }
 }
 
