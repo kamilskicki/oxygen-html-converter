@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Loomworks Academy — Practical Systems Engineering Cohorts</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            linen: '#faf6ef',
+            plum: '#3b1d4a',
+            plumdark: '#251030',
+            marigold: '#d97706'
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="bg-linen text-slate-900 antialiased">
+  <header class="sticky top-0 z-30 border-b border-amber-900/10 bg-linen/95 backdrop-blur">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
+      <a href="#top" class="flex items-center gap-2.5 font-bold text-plumdark">
+        <img alt="Loomworks emblem" width="28" height="28" class="h-7 w-7" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%233b1d4a'/%3E%3Cpath d='M7 9h14M7 14h14M7 19h14' stroke='%23f59e0b' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E" />
+        <span class="text-lg tracking-tight">Loomworks Academy</span>
+      </a>
+      <nav aria-label="Course navigation" class="hidden md:flex items-center gap-7 text-sm font-medium text-slate-700">
+        <a href="#tracks" class="hover:text-plum">Tracks</a>
+        <a href="#alumni" class="hover:text-plum">Alumni</a>
+        <a href="#tuition" class="hover:text-plum">Tuition</a>
+        <a href="#faq" class="hover:text-plum">FAQ</a>
+      </nav>
+      <div class="flex items-center gap-3">
+        <a href="#tuition" class="hidden sm:inline-flex rounded-lg bg-plum px-4 py-2 text-sm font-semibold text-white hover:bg-plumdark focus:outline-none focus:ring-2 focus:ring-marigold">Apply for Spring</a>
+        <button type="button" aria-label="Toggle menu" class="inline-flex md:hidden rounded-lg border border-amber-900/20 bg-white p-2 text-plumdark hover:bg-amber-50">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="bg-gradient-to-br from-plumdark via-plum to-[#5b2868] text-white">
+      <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 md:py-24 lg:px-8">
+        <div class="max-w-3xl">
+          <span class="inline-block rounded-full bg-marigold/20 border border-amber-400/40 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-amber-200">Spring 2026 Cohort · 24 Seats per Track</span>
+          <h1 class="mt-5 text-3xl font-extrabold tracking-tight sm:text-5xl">
+            Ship real distributed systems with staff engineers reviewing every pull request.
+          </h1>
+          <p class="mt-5 text-base leading-relaxed text-purple-100 sm:text-lg">
+            Eight-week live evening cohorts designed for working mid-level developers ready to master storage engines, consensus protocols, and production reliability.
+          </p>
+          <div class="mt-8 flex flex-wrap gap-4">
+            <a href="#tuition" class="rounded-lg bg-marigold px-5 py-3 text-sm font-bold text-white shadow hover:bg-amber-700">Reserve cohort seat</a>
+            <a href="#tracks" class="rounded-lg border border-white/30 px-5 py-3 text-sm font-semibold text-white hover:bg-white/10">Browse syllabus tracks</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tracks" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <div class="max-w-2xl">
+        <p class="text-xs font-bold uppercase tracking-widest text-marigold">Hands-On Curriculum</p>
+        <h2 class="mt-2 text-2xl font-extrabold text-plumdark sm:text-3xl">Build production artifacts, not slide-deck toys</h2>
+      </div>
+      <div class="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <article class="rounded-xl border border-amber-900/10 bg-white p-6 shadow-sm">
+          <p class="text-xs font-bold uppercase tracking-wide text-marigold">Track 01 · 8 Weeks</p>
+          <h3 class="mt-2 text-lg font-bold text-plumdark">Storage Engines from Scratch</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">Implement an LSM-tree key-value store with write-ahead logging, compaction policies, bloom filters, and crash-recovery fuzz tests.</p>
+        </article>
+        <article class="rounded-xl border border-amber-900/10 bg-white p-6 shadow-sm">
+          <p class="text-xs font-bold uppercase tracking-wide text-marigold">Track 02 · 8 Weeks</p>
+          <h3 class="mt-2 text-lg font-bold text-plumdark">Applied Distributed Consensus</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">Code leader election, log replication, snapshots, and deterministic network partition simulators in Go or Rust.</p>
+        </article>
+        <article class="rounded-xl border border-amber-900/10 bg-white p-6 shadow-sm">
+          <p class="text-xs font-bold uppercase tracking-wide text-marigold">Track 03 · 6 Weeks</p>
+          <h3 class="mt-2 text-lg font-bold text-plumdark">Query Planners &amp; SQL Execution</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">Build a cost-based join reorderer, vectorized hash aggregation, and buffer-pool manager benchmarked on TPC-H datasets.</p>
+        </article>
+        <article class="rounded-xl border border-amber-900/10 bg-white p-6 shadow-sm">
+          <p class="text-xs font-bold uppercase tracking-wide text-marigold">Track 04 · 6 Weeks</p>
+          <h3 class="mt-2 text-lg font-bold text-plumdark">Frontend Performance Engineering</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">Profile browser layout thrash, streaming SSR waterfalls, WebAssembly workers, and Core Web Vitals on real commerce traces.</p>
+        </article>
+        <article class="rounded-xl border border-amber-900/10 bg-white p-6 shadow-sm">
+          <p class="text-xs font-bold uppercase tracking-wide text-marigold">Track 05 · 8 Weeks</p>
+          <h3 class="mt-2 text-lg font-bold text-plumdark">Production Incident Architecture</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">Design load shedding, circuit breakers, idempotent queues, and automated failover game days under synthetic load.</p>
+        </article>
+        <article class="rounded-xl border border-amber-900/10 bg-white p-6 shadow-sm">
+          <p class="text-xs font-bold uppercase tracking-wide text-marigold">Mentor Ratio</p>
+          <h3 class="mt-2 text-lg font-bold text-plumdark">Line-by-Line Code Review</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">Every weekly milestone receives asynchronous PR feedback plus two live office-hour debugging sessions.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="schedule" class="mx-auto max-w-6xl px-4 pb-16 sm:px-6 lg:px-8">
+      <div class="rounded-2xl border border-amber-900/15 bg-white p-6 sm:p-8 shadow-sm">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p class="text-xs font-bold uppercase tracking-widest text-marigold">Weekly Rhythm</p>
+            <h2 class="mt-1 text-2xl font-extrabold text-plumdark">Structured for full-time engineers</h2>
+          </div>
+          <p class="text-sm text-slate-600">Live sessions run Tue &amp; Thu evenings (ET / CET tracks)</p>
+        </div>
+        <div class="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div class="rounded-xl bg-linen p-4 border border-amber-900/10">
+            <p class="text-xs font-bold uppercase text-marigold">Monday</p>
+            <h3 class="mt-1 font-bold text-plumdark">Design Memo Drops</h3>
+            <p class="mt-1 text-sm text-slate-600">Read the week's RFC, reference benchmarks, and failing conformance tests.</p>
+          </div>
+          <div class="rounded-xl bg-linen p-4 border border-amber-900/10">
+            <p class="text-xs font-bold uppercase text-marigold">Tuesday</p>
+            <h3 class="mt-1 font-bold text-plumdark">Live Seminar (90m)</h3>
+            <p class="mt-1 text-sm text-slate-600">Walk through edge cases, lock contention, and memory layout with your instructor.</p>
+          </div>
+          <div class="rounded-xl bg-linen p-4 border border-amber-900/10">
+            <p class="text-xs font-bold uppercase text-marigold">Thursday</p>
+            <h3 class="mt-1 font-bold text-plumdark">Pair Debugging Lab</h3>
+            <p class="mt-1 text-sm text-slate-600">Bring flamegraphs and race-detector failures to small-group breakout sessions.</p>
+          </div>
+          <div class="rounded-xl bg-linen p-4 border border-amber-900/10">
+            <p class="text-xs font-bold uppercase text-marigold">Sunday</p>
+            <h3 class="mt-1 font-bold text-plumdark">Staff PR Critique</h3>
+            <p class="mt-1 text-sm text-slate-600">Submit your passing milestone repo and receive line-by-line architectural feedback.</p>
+          </div>
+        </div>
+        <dl class="mt-6 grid grid-cols-2 gap-4 border-t border-amber-900/10 pt-6 sm:grid-cols-4">
+          <div>
+            <dt class="text-xs uppercase text-slate-500">Completion Rate</dt>
+            <dd class="mt-1 text-xl font-extrabold text-plumdark">94%</dd>
+          </div>
+          <div>
+            <dt class="text-xs uppercase text-slate-500">Employer Sponsored</dt>
+            <dd class="mt-1 text-xl font-extrabold text-plumdark">71%</dd>
+          </div>
+          <div>
+            <dt class="text-xs uppercase text-slate-500">Max Cohort Size</dt>
+            <dd class="mt-1 text-xl font-extrabold text-plumdark">24 Engineers</dd>
+          </div>
+          <div>
+            <dt class="text-xs uppercase text-slate-500">Alumni Network</dt>
+            <dd class="mt-1 text-xl font-extrabold text-plumdark">1,380+ Grads</dd>
+          </div>
+        </dl>
+      </div>
+    </section>
+
+    <section id="alumni" class="border-y border-amber-900/10 bg-white py-16">
+      <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <h2 class="text-2xl font-extrabold text-plumdark">Voices from past cohorts</h2>
+        <div class="mt-8 grid gap-6 md:grid-cols-3">
+          <blockquote class="rounded-xl bg-linen p-6 border border-amber-900/10">
+            <p class="text-sm leading-relaxed text-slate-700">“Writing a WAL and compaction loop myself finally made Postgres internals click. Two months later I led our database sharding migration.”</p>
+            <footer class="mt-4 text-xs font-semibold text-plumdark">Samira Haddad · Senior Backend Engineer</footer>
+          </blockquote>
+          <blockquote class="rounded-xl bg-linen p-6 border border-amber-900/10">
+            <p class="text-sm leading-relaxed text-slate-700">“The PR critiques were sharper than anything I have seen in online video courses. Every single week forced clear trade-offs.”</p>
+            <footer class="mt-4 text-xs font-semibold text-plumdark">Kenji Takahashi · Staff Platform Developer</footer>
+          </blockquote>
+          <blockquote class="rounded-xl bg-linen p-6 border border-amber-900/10">
+            <p class="text-sm leading-relaxed text-slate-700">“My employer covered tuition via our L&amp;D stipend and the whole team adopted the fault-injection harness I built in week six.”</p>
+            <footer class="mt-4 text-xs font-semibold text-plumdark">Tessa Lindstrom · Principal Web Engineer</footer>
+          </blockquote>
+        </div>
+      </div>
+    </section>
+
+    <section id="tuition" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <h2 class="text-center text-2xl font-extrabold text-plumdark sm:text-3xl">Cohort tuition options</h2>
+      <div class="mt-10 grid gap-6 lg:grid-cols-3">
+        <div class="rounded-2xl border border-amber-900/15 bg-white p-7 shadow-sm">
+          <h3 class="text-lg font-bold text-plumdark">Self-Paced Audit</h3>
+          <p class="mt-4 text-3xl font-extrabold text-plumdark">$650</p>
+          <p class="mt-2 text-sm text-slate-600">Full recorded lectures, reference test suites, and community forum access for one track.</p>
+          <a href="#faq" class="mt-6 block rounded-lg border border-plum py-2.5 text-center text-sm font-semibold text-plum hover:bg-purple-50">Enroll in Audit</a>
+        </div>
+        <div class="rounded-2xl border-2 border-marigold bg-plumdark p-7 text-white shadow-xl">
+          <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold">Live Mentor Cohort</h3>
+            <span class="rounded-full bg-marigold px-2.5 py-0.5 text-xs font-bold text-white">Best Value</span>
+          </div>
+          <p class="mt-4 text-3xl font-extrabold text-white">$1,950</p>
+          <p class="mt-2 text-sm text-purple-100">Live seminars, weekly staff-engineer PR reviews, small-group labs, and employer L&amp;D invoice.</p>
+          <a href="#faq" class="mt-6 block rounded-lg bg-marigold py-2.5 text-center text-sm font-bold text-white hover:bg-amber-700">Apply for Live Cohort</a>
+        </div>
+        <div class="rounded-2xl border border-amber-900/15 bg-white p-7 shadow-sm">
+          <h3 class="text-lg font-bold text-plumdark">Engineering Team Pack</h3>
+          <p class="mt-4 text-3xl font-extrabold text-plumdark">$7,200</p>
+          <p class="mt-2 text-sm text-slate-600">Five live mentor seats plus a private architecture review workshop tailored to your company stack.</p>
+          <a href="#faq" class="mt-6 block rounded-lg border border-plum py-2.5 text-center text-sm font-semibold text-plum hover:bg-purple-50">Reserve Team Pack</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="mx-auto max-w-4xl px-4 pb-20 sm:px-6 lg:px-8">
+      <h2 class="text-2xl font-extrabold text-plumdark">Admissions FAQ</h2>
+      <div class="mt-6 space-y-3">
+        <details class="rounded-xl border border-amber-900/15 bg-white p-5" open>
+          <summary class="cursor-pointer font-semibold text-plumdark">How many hours per week should working engineers plan?</summary>
+          <p class="mt-2 text-sm text-slate-600">Expect 6 to 8 hours per week: two 90-minute live sessions plus coding your milestone before Sunday evening review.</p>
+        </details>
+        <details class="rounded-xl border border-amber-900/15 bg-white p-5">
+          <summary class="cursor-pointer font-semibold text-plumdark">Do you provide itemized receipts for company L&amp;D budgets?</summary>
+          <p class="mt-2 text-sm text-slate-600">Yes. We generate VAT-ready invoices and completion certificates accepted by engineering training stipends worldwide.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-amber-900/15 bg-white text-sm text-slate-600">
+    <div class="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:grid-cols-3 sm:px-6 lg:px-8">
+      <div>
+        <p class="font-bold text-plumdark">Loomworks Academy</p>
+        <p class="mt-2">Cohort-based systems engineering school based in Austin and Edinburgh.</p>
+      </div>
+      <div>
+        <h4 class="font-semibold text-plumdark">Programs</h4>
+        <ul class="mt-2 space-y-1.5">
+          <li><a href="#tracks" class="hover:text-plum">Storage Engines</a></li>
+          <li><a href="#tracks" class="hover:text-plum">Distributed Consensus</a></li>
+          <li><a href="#tuition" class="hover:text-plum">Team Training</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4 class="font-semibold text-plumdark">Admissions</h4>
+        <p class="mt-2">admissions@loomworks.example</p>
+        <p class="mt-1 text-xs text-slate-500">© 2026 Loomworks Education Ltd.</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Meridian Treasury — Automated Multi-Entity Cash Visibility</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            ink: '#0d1b22',
+            tealbrand: '#0f766e',
+            tealsoft: '#ccfbf1',
+            sand: '#f6f5f1'
+          },
+          fontFamily: {
+            sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+            mono: ['"JetBrains Mono"', 'monospace']
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="bg-sand text-ink font-sans antialiased selection:bg-tealsoft selection:text-ink">
+  <header class="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
+      <a href="#top" class="flex items-center gap-2.5 font-bold tracking-tight text-ink focus:outline-none focus:ring-2 focus:ring-tealbrand rounded">
+        <img alt="Meridian mark" width="28" height="28" class="h-7 w-7 rounded-md" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%230f766e'/%3E%3Cpath d='M6 19L11 9l4 7 3-4 4 7H6z' fill='%23ffffff'/%3E%3C/svg%3E" />
+        <span class="text-lg">Meridian Treasury</span>
+      </a>
+      <nav aria-label="Primary" class="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
+        <a href="#capabilities" class="hover:text-tealbrand focus:text-tealbrand transition-colors">Capabilities</a>
+        <a href="#liquidity" class="hover:text-tealbrand focus:text-tealbrand transition-colors">Liquidity Matrix</a>
+        <a href="#pricing" class="hover:text-tealbrand focus:text-tealbrand transition-colors">Pricing</a>
+        <a href="#footer-links" class="hover:text-tealbrand focus:text-tealbrand transition-colors">Compliance</a>
+      </nav>
+      <div class="flex items-center gap-3">
+        <a href="#pricing" class="hidden sm:inline-flex items-center rounded-lg bg-tealbrand px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-teal-800 focus:outline-none focus:ring-2 focus:ring-tealbrand focus:ring-offset-2 transition-colors">Book a treasury walk-through</a>
+        <button type="button" aria-label="Open navigation menu" class="inline-flex md:hidden items-center justify-center rounded-lg border border-slate-300 bg-white p-2 text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-tealbrand">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="relative overflow-hidden bg-gradient-to-br from-ink via-[#12303b] to-[#0f5250] text-white">
+      <div class="mx-auto grid max-w-6xl gap-10 px-4 py-16 sm:px-6 md:py-24 lg:grid-cols-12 lg:items-center lg:px-8">
+        <div class="lg:col-span-7">
+          <p class="inline-flex items-center gap-2 rounded-full border border-teal-400/30 bg-teal-400/10 px-3.5 py-1 text-xs font-semibold uppercase tracking-wider text-teal-200">
+            <span>ISO 20022 Ready</span>
+            <span class="font-mono">v4.2</span>
+          </p>
+          <h1 class="mt-5 text-3xl font-extrabold tracking-tight sm:text-5xl lg:leading-[1.08]">
+            Close daily cash positions across 40 banks before the morning standup.
+          </h1>
+          <p class="mt-5 max-w-xl text-base leading-relaxed text-slate-200 sm:text-lg">
+            Meridian ingests MT940, camt.053, and direct bank APIs into one reconciled ledger so CFOs and controllers see true net liquidity in every subsidiary currency.
+          </p>
+          <div class="mt-8 flex flex-wrap items-center gap-4">
+            <a href="#pricing" class="rounded-lg bg-teal-400 px-5 py-3 text-sm font-bold text-ink shadow-md hover:bg-teal-300 focus:outline-none focus:ring-2 focus:ring-white transition-colors">Start 30-day pilot</a>
+            <a href="#liquidity" class="rounded-lg border border-white/25 bg-white/10 px-5 py-3 text-sm font-semibold text-white hover:bg-white/20 focus:outline-none focus:ring-2 focus:ring-teal-300 transition-colors">Inspect live ledger view</a>
+          </div>
+          <dl class="mt-10 grid grid-cols-3 gap-4 border-t border-white/15 pt-6">
+            <div>
+              <dt class="text-xs uppercase tracking-wider text-slate-300">Connected banks</dt>
+              <dd class="mt-1 font-mono text-2xl font-semibold text-white">2,400+</dd>
+            </div>
+            <div>
+              <dt class="text-xs uppercase tracking-wider text-slate-300">Forecast error</dt>
+              <dd class="mt-1 font-mono text-2xl font-semibold text-teal-300">&lt;1.4%</dd>
+            </div>
+            <div>
+              <dt class="text-xs uppercase tracking-wider text-slate-300">ERP sync lag</dt>
+              <dd class="mt-1 font-mono text-2xl font-semibold text-white">90 sec</dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="lg:col-span-5">
+          <div class="rounded-2xl border border-white/15 bg-white/10 p-6 shadow-2xl backdrop-blur">
+            <div class="flex items-center justify-between border-b border-white/15 pb-4">
+              <div>
+                <p class="text-xs font-medium uppercase tracking-wider text-teal-200">Consolidated Pool</p>
+                <p class="mt-1 font-mono text-2xl font-bold text-white">$84,219,400</p>
+              </div>
+              <span class="rounded-md bg-emerald-400/20 px-2.5 py-1 font-mono text-xs font-semibold text-emerald-200">+4.8% QoQ</span>
+            </div>
+            <ul class="mt-5 space-y-3 text-sm">
+              <li class="flex items-center justify-between rounded-lg bg-black/20 px-3.5 py-2.5">
+                <span class="text-slate-200">USD Operating Sweep</span>
+                <span class="font-mono font-semibold text-white">$48,120,000</span>
+              </li>
+              <li class="flex items-center justify-between rounded-lg bg-black/20 px-3.5 py-2.5">
+                <span class="text-slate-200">EUR Frankfurt Pool</span>
+                <span class="font-mono font-semibold text-white">€21,640,500</span>
+              </li>
+              <li class="flex items-center justify-between rounded-lg bg-black/20 px-3.5 py-2.5">
+                <span class="text-slate-200">GBP Payroll Reserve</span>
+                <span class="font-mono font-semibold text-white">£9,815,200</span>
+              </li>
+              <li class="flex items-center justify-between rounded-lg bg-black/20 px-3.5 py-2.5">
+                <span class="text-slate-200">T-Bill Money Market</span>
+                <span class="font-mono font-semibold text-teal-200">5.12% APY</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="capabilities" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <div class="max-w-2xl">
+        <p class="text-xs font-bold uppercase tracking-widest text-tealbrand">Core Architecture</p>
+        <h2 class="mt-2 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
+          Built for finance teams that outgrew fragile CSV macros.
+        </h2>
+      </div>
+      <div class="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm hover:border-tealbrand/50 transition-colors">
+          <div class="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-tealsoft text-tealbrand">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M3 12h18M12 3v18" stroke-linecap="round" />
+            </svg>
+          </div>
+          <h3 class="mt-4 text-lg font-bold text-ink">Direct Bank Connectors</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">
+            Pull intraday balances over SFTP, EBICS, SWIFT FileAct, and Open Banking APIs without storing fragile screen-scraper credentials.
+          </p>
+        </article>
+
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm hover:border-tealbrand/50 transition-colors">
+          <div class="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-tealsoft text-tealbrand">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M4 17l5-5 4 4 7-9" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <h3 class="mt-4 text-lg font-bold text-ink">13-Week Variance Rolling</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">
+            Compare actual settled flows against prior forecasts by entity, vendor bucket, and tax quarter with drill-down audit notes.
+          </p>
+        </article>
+
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm hover:border-tealbrand/50 transition-colors">
+          <div class="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-tealsoft text-tealbrand">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="4" y="5" width="16" height="14" rx="2" />
+              <path d="M4 10h16" />
+            </svg>
+          </div>
+          <h3 class="mt-4 text-lg font-bold text-ink">Automated Sweep Rules</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">
+            Flag idle operating balances above policy ceilings and prepare dual-approval transfer batches for treasury committee sign-off.
+          </p>
+        </article>
+
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm hover:border-tealbrand/50 transition-colors">
+          <div class="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-tealsoft text-tealbrand">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="8" />
+              <path d="M12 8v4l3 2" stroke-linecap="round" />
+            </svg>
+          </div>
+          <h3 class="mt-4 text-lg font-bold text-ink">FX Exposure Snapshots</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">
+            Track hedged versus unhedged payables across 18 currencies using ECB and Federal Reserve daily reference fixings.
+          </p>
+        </article>
+
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm hover:border-tealbrand/50 transition-colors">
+          <div class="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-tealsoft text-tealbrand">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 3l7 4v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V7l7-4z" />
+            </svg>
+          </div>
+          <h3 class="mt-4 text-lg font-bold text-ink">SOC 2 Type II Controls</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">
+            Enforce separation of duties, SAML SSO, hardware passkeys, and immutable journal exports for external auditors.
+          </p>
+        </article>
+
+        <article class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm hover:border-tealbrand/50 transition-colors">
+          <div class="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-tealsoft text-tealbrand">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M7 7h10v10H7z" />
+              <path d="M3 12h4M17 12h4" />
+            </svg>
+          </div>
+          <h3 class="mt-4 text-lg font-bold text-ink">Two-Way ERP Sync</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">
+            Push coded bank lines directly into NetSuite, SAP S/4HANA, and Sage Intacct with deterministic reconciliation tags.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="liquidity" class="border-y border-slate-200 bg-white py-16">
+      <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p class="text-xs font-bold uppercase tracking-widest text-tealbrand">Live Ledger Sample</p>
+            <h2 class="mt-2 text-2xl font-extrabold tracking-tight text-ink">Subsidiary Liquidity Matrix</h2>
+          </div>
+          <p class="text-sm text-slate-500">Updated from end-of-day camt.053 statements</p>
+        </div>
+        <div class="mt-8 overflow-x-auto rounded-xl border border-slate-200">
+          <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
+            <thead class="bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-600">
+              <tr>
+                <th scope="col" class="px-4 py-3.5">Entity</th>
+                <th scope="col" class="px-4 py-3.5">Primary Bank</th>
+                <th scope="col" class="px-4 py-3.5">Currency</th>
+                <th scope="col" class="px-4 py-3.5 text-right">Available Cash</th>
+                <th scope="col" class="px-4 py-3.5 text-right">7-Day Net Flow</th>
+                <th scope="col" class="px-4 py-3.5">Status</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 bg-white">
+              <tr>
+                <td class="px-4 py-3.5 font-semibold text-ink">Meridian North America Inc.</td>
+                <td class="px-4 py-3.5 text-slate-600">JPMorgan Chase</td>
+                <td class="px-4 py-3.5 font-mono text-slate-700">USD</td>
+                <td class="px-4 py-3.5 text-right font-mono font-medium text-ink">$48,120,000</td>
+                <td class="px-4 py-3.5 text-right font-mono text-emerald-700">+$2,140,300</td>
+                <td class="px-4 py-3.5"><span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">Reconciled</span></td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3.5 font-semibold text-ink">Meridian DACH GmbH</td>
+                <td class="px-4 py-3.5 text-slate-600">Commerzbank</td>
+                <td class="px-4 py-3.5 font-mono text-slate-700">EUR</td>
+                <td class="px-4 py-3.5 text-right font-mono font-medium text-ink">€21,640,500</td>
+                <td class="px-4 py-3.5 text-right font-mono text-emerald-700">+€480,900</td>
+                <td class="px-4 py-3.5"><span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">Reconciled</span></td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3.5 font-semibold text-ink">Meridian UK Holdings Ltd</td>
+                <td class="px-4 py-3.5 text-slate-600">Barclays Corporate</td>
+                <td class="px-4 py-3.5 font-mono text-slate-700">GBP</td>
+                <td class="px-4 py-3.5 text-right font-mono font-medium text-ink">£9,815,200</td>
+                <td class="px-4 py-3.5 text-right font-mono text-amber-700">-£312,000</td>
+                <td class="px-4 py-3.5"><span class="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Sweep Pending</span></td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3.5 font-semibold text-ink">Meridian APAC Pte Ltd</td>
+                <td class="px-4 py-3.5 text-slate-600">DBS Institutional</td>
+                <td class="px-4 py-3.5 font-mono text-slate-700">SGD</td>
+                <td class="px-4 py-3.5 text-right font-mono font-medium text-ink">S$6,430,100</td>
+                <td class="px-4 py-3.5 text-right font-mono text-emerald-700">+S$195,400</td>
+                <td class="px-4 py-3.5"><span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">Reconciled</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="pricing" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <div class="text-center max-w-2xl mx-auto">
+        <p class="text-xs font-bold uppercase tracking-widest text-tealbrand">Transparent Licensing</p>
+        <h2 class="mt-2 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">Priced by connected entities, never by payment volume</h2>
+      </div>
+      <div class="mt-10 grid gap-6 lg:grid-cols-3">
+        <div class="flex flex-col rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+          <h3 class="text-lg font-bold text-ink">Growth Treasury</h3>
+          <p class="mt-1 text-sm text-slate-600">For Series B–C finance teams consolidating 2–6 entities.</p>
+          <p class="mt-6 font-mono text-3xl font-bold text-ink">$1,450<span class="font-sans text-sm font-normal text-slate-500">/mo</span></p>
+          <ul class="mt-6 space-y-2.5 text-sm text-slate-700">
+            <li>Up to 15 bank accounts</li>
+            <li>Daily automated reconciliation</li>
+            <li>13-week rolling cash forecast</li>
+            <li>NetSuite or Xero ledger export</li>
+          </ul>
+          <a href="#footer-links" class="mt-8 inline-flex justify-center rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-tealbrand">Request Growth quote</a>
+        </div>
+
+        <div class="flex flex-col rounded-2xl border-2 border-tealbrand bg-ink p-7 text-white shadow-xl">
+          <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold">Multi-Entity Pro</h3>
+            <span class="rounded-full bg-teal-400 px-2.5 py-0.5 text-xs font-bold text-ink">Most Popular</span>
+          </div>
+          <p class="mt-1 text-sm text-slate-300">For international groups managing multi-currency pools and ERP sync.</p>
+          <p class="mt-6 font-mono text-3xl font-bold text-white">$3,200<span class="font-sans text-sm font-normal text-slate-300">/mo</span></p>
+          <ul class="mt-6 space-y-2.5 text-sm text-slate-200">
+            <li>Up to 75 bank accounts &amp; SWIFT FileAct</li>
+            <li>Intraday sweep rules &amp; dual approvals</li>
+            <li>FX exposure tracking across 18 currencies</li>
+            <li>Dedicated treasury implementation engineer</li>
+          </ul>
+          <a href="#footer-links" class="mt-8 inline-flex justify-center rounded-lg bg-teal-400 px-4 py-2.5 text-sm font-bold text-ink hover:bg-teal-300 focus:outline-none focus:ring-2 focus:ring-white">Start Multi-Entity pilot</a>
+        </div>
+
+        <div class="flex flex-col rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+          <h3 class="text-lg font-bold text-ink">Global Enterprise</h3>
+          <p class="mt-1 text-sm text-slate-600">For public companies with custom ERP workflows and regional hosting.</p>
+          <p class="mt-6 font-mono text-3xl font-bold text-ink">$6,800<span class="font-sans text-sm font-normal text-slate-500">/mo</span></p>
+          <ul class="mt-6 space-y-2.5 text-sm text-slate-700">
+            <li>Unlimited entities &amp; custom EBICS keys</li>
+            <li>Dedicated EU or US single-tenant VPC</li>
+            <li>Custom SAP S/4HANA &amp; Workday pipelines</li>
+            <li>99.95% contractual SLA &amp; audit support</li>
+          </ul>
+          <a href="#footer-links" class="mt-8 inline-flex justify-center rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-tealbrand">Contact enterprise sales</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="footer-links" class="border-t border-slate-200 bg-white">
+    <div class="mx-auto grid max-w-6xl gap-8 px-4 py-12 sm:grid-cols-2 sm:px-6 lg:grid-cols-4 lg:px-8">
+      <div>
+        <p class="font-bold text-ink">Meridian Treasury</p>
+        <p class="mt-2 text-sm text-slate-600">Deterministic cash visibility for modern corporate finance groups in New York, London, and Frankfurt.</p>
+      </div>
+      <div>
+        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Platform</h4>
+        <ul class="mt-3 space-y-2 text-sm text-slate-600">
+          <li><a href="#capabilities" class="hover:text-tealbrand">Bank Connectivity</a></li>
+          <li><a href="#liquidity" class="hover:text-tealbrand">Cash Forecasting</a></li>
+          <li><a href="#pricing" class="hover:text-tealbrand">FX Exposure</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Governance</h4>
+        <ul class="mt-3 space-y-2 text-sm text-slate-600">
+          <li><a href="#capabilities" class="hover:text-tealbrand">SOC 2 Type II</a></li>
+          <li><a href="#capabilities" class="hover:text-tealbrand">ISO 27001 Scope</a></li>
+          <li><a href="#capabilities" class="hover:text-tealbrand">Data Residency</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500">Contact</h4>
+        <p class="mt-3 text-sm text-slate-600">treasury-desk@meridianledger.example</p>
+        <p class="mt-1 font-mono text-xs text-slate-500">+1 (212) 555-0194</p>
+      </div>
+    </div>
+    <div class="border-t border-slate-100 py-5 text-center text-xs text-slate-500">
+      © 2026 Meridian Treasury Systems Inc. All rights reserved.
+    </div>
+  </footer>
+</body>
+</html>

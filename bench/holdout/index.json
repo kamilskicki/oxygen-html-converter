@@ -1,0 +1,271 @@
+{
+  "version": 1,
+  "defect_seed_ids": [
+    "01-tw-fintech",
+    "02-tw-dark-devtools",
+    "05-tw-edtech",
+    "07-css-architecture",
+    "08-css-energy"
+  ],
+  "pages": [
+    {
+      "id": "01-tw-fintech",
+      "file": "pages/01-tw-fintech.html",
+      "kind": "tailwind",
+      "features": [
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "data-table",
+        "pricing-table",
+        "highlighted-plan",
+        "footer-columns",
+        "hover-focus",
+        "tailwind-config",
+        "google-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "02-tw-dark-devtools",
+      "file": "pages/02-tw-dark-devtools.html",
+      "kind": "tailwind",
+      "features": [
+        "dark-theme",
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "testimonial-cards",
+        "pricing-table",
+        "highlighted-plan",
+        "faq-details",
+        "footer-columns",
+        "hover-focus",
+        "tailwind-config",
+        "google-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "03-tw-clinic",
+      "file": "pages/03-tw-clinic.html",
+      "kind": "tailwind",
+      "features": [
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "testimonial-cards",
+        "faq-details",
+        "contact-form",
+        "footer-columns",
+        "hover-focus",
+        "system-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "04-tw-logistics",
+      "file": "pages/04-tw-logistics.html",
+      "kind": "tailwind",
+      "features": [
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "data-table",
+        "testimonial-cards",
+        "contact-form",
+        "footer-columns",
+        "hover-focus",
+        "tailwind-config",
+        "system-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "05-tw-edtech",
+      "file": "pages/05-tw-edtech.html",
+      "kind": "tailwind",
+      "features": [
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "testimonial-cards",
+        "pricing-table",
+        "highlighted-plan",
+        "faq-details",
+        "footer-columns",
+        "hover-focus",
+        "tailwind-config",
+        "system-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "06-tw-rtl-commerce",
+      "file": "pages/06-tw-rtl-commerce.html",
+      "kind": "tailwind",
+      "features": [
+        "rtl",
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "data-table",
+        "pricing-table",
+        "highlighted-plan",
+        "testimonial-cards",
+        "footer-columns",
+        "hover-focus",
+        "tailwind-config",
+        "google-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "07-css-architecture",
+      "file": "pages/07-css-architecture.html",
+      "kind": "css",
+      "features": [
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "testimonial-cards",
+        "contact-form",
+        "footer-columns",
+        "hover-focus",
+        "css-custom-properties",
+        "css-clamp",
+        "breakpoints-1200-992-640",
+        "google-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "08-css-energy",
+      "file": "pages/08-css-energy.html",
+      "kind": "css",
+      "features": [
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "data-table",
+        "pricing-table",
+        "highlighted-plan",
+        "faq-details",
+        "footer-columns",
+        "hover-focus",
+        "css-custom-properties",
+        "css-clamp",
+        "breakpoints-1024-768-480",
+        "system-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "09-css-legal-rem",
+      "file": "pages/09-css-legal-rem.html",
+      "kind": "css",
+      "features": [
+        "non-16px-root-font-size",
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "data-table",
+        "testimonial-cards",
+        "contact-form",
+        "footer-columns",
+        "hover-focus",
+        "css-custom-properties",
+        "css-clamp",
+        "breakpoints-1200-992-768-480",
+        "google-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "10-css-roastery",
+      "file": "pages/10-css-roastery.html",
+      "kind": "css",
+      "features": [
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "pricing-table",
+        "highlighted-plan",
+        "testimonial-cards",
+        "faq-details",
+        "footer-columns",
+        "hover-focus",
+        "css-custom-properties",
+        "css-clamp",
+        "breakpoints-1024-640",
+        "system-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "11-css-cyber",
+      "file": "pages/11-css-cyber.html",
+      "kind": "css",
+      "features": [
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "data-table",
+        "faq-details",
+        "contact-form",
+        "footer-columns",
+        "hover-focus",
+        "css-custom-properties",
+        "css-clamp",
+        "breakpoints-1200-768-480",
+        "google-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    },
+    {
+      "id": "12-css-agritech",
+      "file": "pages/12-css-agritech.html",
+      "kind": "css",
+      "features": [
+        "sticky-header",
+        "mobile-menu-button",
+        "hero-gradient",
+        "feature-grid",
+        "pricing-table",
+        "highlighted-plan",
+        "testimonial-cards",
+        "contact-form",
+        "footer-columns",
+        "hover-focus",
+        "css-custom-properties",
+        "css-clamp",
+        "breakpoints-1024-992-640",
+        "system-fonts",
+        "inline-svg",
+        "data-uri-img"
+      ]
+    }
+  ]
+}

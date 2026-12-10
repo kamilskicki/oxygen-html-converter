@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>مدار للتجارة الذكية — منصة التوريد والتوزيع للمؤسسات</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            emeraldbrand: '#065f46',
+            goldbrand: '#b45309',
+            warmbg: '#f8f7f4'
+          },
+          fontFamily: {
+            sans: ['"IBM Plex Sans Arabic"', 'Tahoma', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+</head>
+<body class="bg-warmbg text-slate-900 font-sans antialiased">
+  <header class="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-4 py-4 sm:px-6 lg:px-8">
+      <a href="#top" class="flex items-center gap-2.5 font-bold text-emeraldbrand">
+        <img alt="شعار مدار" width="28" height="28" class="h-7 w-7" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23065f46'/%3E%3Ccircle cx='14' cy='14' r='7' fill='none' stroke='%23fbbf24' stroke-width='2.4'/%3E%3C/svg%3E" />
+        <span class="text-lg">مدار للتجارة</span>
+      </a>
+      <nav aria-label="التنقل الرئيسي" class="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
+        <a href="#solutions" class="hover:text-emeraldbrand">الحلول</a>
+        <a href="#metrics" class="hover:text-emeraldbrand">الشبكة اللوجستية</a>
+        <a href="#plans" class="hover:text-emeraldbrand">الباقات</a>
+        <a href="#reviews" class="hover:text-emeraldbrand">عملاؤنا</a>
+      </nav>
+      <div class="flex items-center gap-3">
+        <a href="#plans" class="hidden sm:inline-flex rounded-lg bg-emeraldbrand px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900">احجز عرضاً مباشراً</a>
+        <button type="button" aria-label="فتح القائمة" class="inline-flex md:hidden rounded-lg border border-stone-300 bg-white p-2 text-slate-700 hover:bg-stone-100">
+          <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="bg-gradient-to-bl from-[#043b2c] via-emeraldbrand to-[#0f766e] text-white">
+      <div class="mx-auto max-w-6xl px-4 py-16 sm:px-6 md:py-24 lg:px-8">
+        <div class="grid gap-10 lg:grid-cols-12 lg:items-center">
+          <div class="lg:col-span-7">
+            <span class="inline-block rounded-full border border-amber-300/40 bg-amber-400/15 px-3.5 py-1 text-xs font-semibold text-amber-200">متوافق مع الفوترة الإلكترونية · الرياض وجدة ودبي</span>
+            <h1 class="mt-5 text-3xl font-bold leading-tight sm:text-5xl">
+              أتمتة طلبات الجملة وإدارة المستودعات في منصة عربية واحدة.
+            </h1>
+            <p class="mt-5 max-w-xl text-base leading-relaxed text-emerald-50 sm:text-lg">
+              اربط الموزعين ونقاط البيع والمستودعات الإقليمية بتتبع لحظي للمخزون وحدود الائتمان وفواتير ضريبة القيمة المضافة دون أخطاء إدخال يدوية.
+            </p>
+            <div class="mt-8 flex flex-wrap gap-4">
+              <a href="#plans" class="rounded-lg bg-amber-400 px-6 py-3 text-sm font-bold text-slate-950 shadow hover:bg-amber-300">ابدأ التجربة المؤسسية</a>
+              <a href="#solutions" class="rounded-lg border border-white/30 px-6 py-3 text-sm font-semibold text-white hover:bg-white/10">استكشف المزايا</a>
+            </div>
+          </div>
+          <div class="lg:col-span-5">
+            <div class="rounded-2xl border border-white/20 bg-black/20 p-6 shadow-xl">
+              <h2 class="text-sm font-semibold text-amber-200">ملخص التشغيل اليومي</h2>
+              <dl class="mt-4 grid grid-cols-2 gap-4 text-right">
+                <div class="rounded-lg bg-white/10 p-4">
+                  <dt class="text-xs text-emerald-100">طلبات مكتملة</dt>
+                  <dd class="mt-1 text-2xl font-bold text-white">14,820</dd>
+                </div>
+                <div class="rounded-lg bg-white/10 p-4">
+                  <dt class="text-xs text-emerald-100">دقة الجرد</dt>
+                  <dd class="mt-1 text-2xl font-bold text-white">99.7%</dd>
+                </div>
+                <div class="rounded-lg bg-white/10 p-4">
+                  <dt class="text-xs text-emerald-100">مستودعات مرتبطة</dt>
+                  <dd class="mt-1 text-2xl font-bold text-white">38 مركزاً</dd>
+                </div>
+                <div class="rounded-lg bg-white/10 p-4">
+                  <dt class="text-xs text-emerald-100">زمن التجهيز</dt>
+                  <dd class="mt-1 text-2xl font-bold text-white">42 دقيقة</dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="solutions" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <div class="max-w-2xl">
+        <p class="text-xs font-bold text-goldbrand">بنية متكاملة للتجارة بين الشركات</p>
+        <h2 class="mt-2 text-2xl font-bold text-slate-900 sm:text-3xl">كل ما تحتاجه فرق المبيعات وسلاسل الإمداد</h2>
+      </div>
+      <div class="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <article class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+          <h3 class="text-lg font-bold text-emeraldbrand">كتالوجات تسعير مخصصة</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">أنشئ قوائم أسعار خاصة لكل وكيل أو منطقة مع خصومات الكمية وشروط السداد الآجل تلقائياً.</p>
+        </article>
+        <article class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+          <h3 class="text-lg font-bold text-emeraldbrand">ربط مباشر مع أنظمة ERP</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">مزامنة فورية للقيود المحاسبية وأرصدة الأصناف مع SAP وOdoo وOracle NetSuite.</p>
+        </article>
+        <article class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+          <h3 class="text-lg font-bold text-emeraldbrand">فوترة إلكترونية معتمدة</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">إصدار فواتير متوافقة مع متطلبات الربط والتكامل الضريبي مع أرشفة رقمية مشفرة لمدة عشر سنوات.</p>
+        </article>
+        <article class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+          <h3 class="text-lg font-bold text-emeraldbrand">تخطيط مسارات التوزيع</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">توزيع الشحنات اليومية على أسطول النقل حسب السعة المبردة ومواعيد الاستلام في المتاجر.</p>
+        </article>
+        <article class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+          <h3 class="text-lg font-bold text-emeraldbrand">إدارة حدود الائتمان</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">تنبيهات فورية قبل تجاوز سقوف الذمم المدينة مع مسارات موافقة مرنة للمدير المالي.</p>
+        </article>
+        <article class="rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+          <h3 class="text-lg font-bold text-emeraldbrand">بوابة طلب ذاتي للعملاء</h3>
+          <p class="mt-2 text-sm leading-relaxed text-slate-600">يمكّن التجار من إعادة الطلب بنقرة واحدة وتتبع الشحنات وتحميل كشوف الحساب في أي وقت.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="coverage" class="mx-auto max-w-6xl px-4 pb-16 sm:px-6 lg:px-8">
+      <div class="rounded-2xl border border-stone-200 bg-white p-6 sm:p-8 shadow-sm">
+        <h2 class="text-2xl font-bold text-slate-900">خطوات تفعيل منصة مدار خلال 14 يوماً</h2>
+        <p class="mt-2 text-sm text-slate-600">فريق تنفيذ ميداني باللغتين العربية والإنجليزية لمواءمة المستودعات وقوائم الأسعار دون توقف التشغيل.</p>
+        <ol class="mt-6 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <li class="rounded-xl bg-warmbg p-5 border border-stone-200">
+            <span class="inline-block rounded bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emeraldbrand">المرحلة 01</span>
+            <h3 class="mt-3 font-bold text-slate-900">استيراد الأصناف</h3>
+            <p class="mt-1.5 text-sm text-slate-600">توحيد أكواد الباركود ووحدات الكرتون والمنصات ومطابقتها مع نظام المحاسبة.</p>
+          </li>
+          <li class="rounded-xl bg-warmbg p-5 border border-stone-200">
+            <span class="inline-block rounded bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emeraldbrand">المرحلة 02</span>
+            <h3 class="mt-3 font-bold text-slate-900">تجهيز الفوترة والضرائب</h3>
+            <p class="mt-1.5 text-sm text-slate-600">تفعيل شهادات التوقيع الرقمي والربط المباشر لإصدار الفواتير الضريبية والإشعارات الدائنة.</p>
+          </li>
+          <li class="rounded-xl bg-warmbg p-5 border border-stone-200">
+            <span class="inline-block rounded bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emeraldbrand">المرحلة 03</span>
+            <h3 class="mt-3 font-bold text-slate-900">دعوة التجار والموزعين</h3>
+            <p class="mt-1.5 text-sm text-slate-600">تفعيل حسابات الشراء الذاتي لكل عميل مع سقف الائتمان وقائمة الأسعار المتفق عليها.</p>
+          </li>
+          <li class="rounded-xl bg-warmbg p-5 border border-stone-200">
+            <span class="inline-block rounded bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emeraldbrand">المرحلة 04</span>
+            <h3 class="mt-3 font-bold text-slate-900">مراقبة مؤشرات التوزيع</h3>
+            <p class="mt-1.5 text-sm text-slate-600">تقارير يومية لنسب التوصيل في الموعد ومعدلات دوران المخزون في كل فرع.</p>
+          </li>
+        </ol>
+        <div class="mt-6 overflow-x-auto rounded-xl border border-stone-200">
+          <table class="min-w-full divide-y divide-stone-200 text-right text-sm">
+            <thead class="bg-warmbg text-xs font-bold text-slate-600">
+              <tr>
+                <th scope="col" class="px-4 py-3">المركز الإقليمي</th>
+                <th scope="col" class="px-4 py-3">سعة المنصات</th>
+                <th scope="col" class="px-4 py-3">التخزين المبرد</th>
+                <th scope="col" class="px-4 py-3">موعد الشحن اليومي</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-stone-100 bg-white">
+              <tr>
+                <td class="px-4 py-3 font-semibold text-slate-900">مستودع الرياض الصناعي</td>
+                <td class="px-4 py-3 text-slate-600">12,500 منصة</td>
+                <td class="px-4 py-3 text-emeraldbrand font-medium">متوفر (-18° / +4°)</td>
+                <td class="px-4 py-3 text-slate-600">حتى 10:00 مساءً</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3 font-semibold text-slate-900">مركز جدة اللوجستي</td>
+                <td class="px-4 py-3 text-slate-600">9,200 منصة</td>
+                <td class="px-4 py-3 text-emeraldbrand font-medium">متوفر (+2° / +8°)</td>
+                <td class="px-4 py-3 text-slate-600">حتى 9:00 مساءً</td>
+              </tr>
+              <tr>
+                <td class="px-4 py-3 font-semibold text-slate-900">ميناء الدمام الشرقي</td>
+                <td class="px-4 py-3 text-slate-600">7,800 منصة</td>
+                <td class="px-4 py-3 text-emeraldbrand font-medium">جاف ومكيف</td>
+                <td class="px-4 py-3 text-slate-600">حتى 8:30 مساءً</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="metrics" class="border-y border-stone-200 bg-white py-14">
+      <div class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+        <h2 class="text-2xl font-bold text-slate-900">خطط الاشتراك السنوية</h2>
+        <div id="plans" class="mt-8 grid gap-6 lg:grid-cols-3">
+          <div class="rounded-2xl border border-stone-200 bg-warmbg p-6">
+            <h3 class="text-lg font-bold text-slate-900">باقة النمو</h3>
+            <p class="mt-4 text-3xl font-bold text-emeraldbrand">2,900 ر.س<span class="text-sm font-normal text-slate-500"> / شهرياً</span></p>
+            <p class="mt-2 text-sm text-slate-600">حتى 3 مستودعات و250 حساب تاجر مع بوابة الطلب الذاتي.</p>
+            <a href="#reviews" class="mt-6 block rounded-lg border border-emeraldbrand py-2.5 text-center text-sm font-semibold text-emeraldbrand hover:bg-emerald-50">اطلب العرض</a>
+          </div>
+          <div class="rounded-2xl border-2 border-emeraldbrand bg-emeraldbrand p-6 text-white shadow-lg">
+            <div class="flex items-center justify-between">
+              <h3 class="text-lg font-bold">الباقة المؤسسية</h3>
+              <span class="rounded-full bg-amber-400 px-2.5 py-0.5 text-xs font-bold text-slate-950">الأكثر اختياراً</span>
+            </div>
+            <p class="mt-4 text-3xl font-bold">6,400 ر.س<span class="text-sm font-normal text-emerald-100"> / شهرياً</span></p>
+            <p class="mt-2 text-sm text-emerald-50">مستودعات غير محدودة، ربط ERP كامل، وتخطيط مسارات الأسطول.</p>
+            <a href="#reviews" class="mt-6 block rounded-lg bg-amber-400 py-2.5 text-center text-sm font-bold text-slate-950 hover:bg-amber-300">ابدأ التنفيذ الآن</a>
+          </div>
+          <div class="rounded-2xl border border-stone-200 bg-warmbg p-6">
+            <h3 class="text-lg font-bold text-slate-900">مجموعات التوزيع</h3>
+            <p class="mt-4 text-3xl font-bold text-emeraldbrand">11,500 ر.س<span class="text-sm font-normal text-slate-500"> / شهرياً</span></p>
+            <p class="mt-2 text-sm text-slate-600">بيئة سحابية مخصصة، تعدد الشركات والعملات، ومدير حساب تقني.</p>
+            <a href="#reviews" class="mt-6 block rounded-lg border border-emeraldbrand py-2.5 text-center text-sm font-semibold text-emeraldbrand hover:bg-emerald-50">تواصل مع المبيعات</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="reviews" class="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
+      <h2 class="text-2xl font-bold text-slate-900">شهادات شركاء التوزيع</h2>
+      <div class="mt-8 grid gap-6 md:grid-cols-2">
+        <blockquote class="rounded-xl border border-stone-200 bg-white p-6">
+          <p class="text-sm leading-relaxed text-slate-700">«قلصنا زمن تجهيز طلبات الفروع من أربع ساعات إلى أقل من ساعة واحدة مع اختفاء الفروقات بين الجرد والمحاسبة.»</p>
+          <footer class="mt-4 text-xs font-semibold text-emeraldbrand">خالد المنصور — مدير العمليات، شركة روافد للأغذية</footer>
+        </blockquote>
+        <blockquote class="rounded-xl border border-stone-200 bg-white p-6">
+          <p class="text-sm leading-relaxed text-slate-700">«التكامل السلس مع نظام الفوترة الإلكترونية وبوابة التجار رفع نسبة الطلبات الذاتية إلى 78% خلال الربع الأول.»</p>
+          <footer class="mt-4 text-xs font-semibold text-emeraldbrand">سارة العتيبي — نائبة الرئيس للتجارة، مجموعة آفاق للتجهيزات</footer>
+        </blockquote>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-stone-200 bg-white text-sm text-slate-600">
+    <div class="mx-auto grid max-w-6xl gap-8 px-4 py-10 sm:grid-cols-3 sm:px-6 lg:px-8">
+      <div>
+        <p class="font-bold text-emeraldbrand">مدار للتجارة الذكية</p>
+        <p class="mt-2">منصة إدارة التوريد والتوزيع للمؤسسات في المملكة والخليج.</p>
+      </div>
+      <div>
+        <h4 class="font-semibold text-slate-900">روابط سريعة</h4>
+        <ul class="mt-2 space-y-1.5">
+          <li><a href="#solutions" class="hover:text-emeraldbrand">المزايا</a></li>
+          <li><a href="#plans" class="hover:text-emeraldbrand">الأسعار</a></li>
+          <li><a href="#reviews" class="hover:text-emeraldbrand">قصص النجاح</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4 class="font-semibold text-slate-900">التواصل</h4>
+        <p class="mt-2">enterprise@madarcommerce.example</p>
+        <p class="mt-1 text-xs text-slate-500">© 2026 شركة مدار لتقنيات الإمداد</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

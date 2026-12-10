@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Solstice Grid Analytics — Commercial Solar &amp; Microgrid Forecasting</title>
+  <style>
+    :root {
+      --sg-bg: #f7faf8;
+      --sg-white: #ffffff;
+      --sg-forest: #0b3d35;
+      --sg-forest-dark: #072923;
+      --sg-gold: #e09f1f;
+      --sg-gold-soft: #fef3c7;
+      --sg-ink: #10231f;
+      --sg-muted: #4b615c;
+      --sg-border: #d5e2dd;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--sg-bg);
+      color: var(--sg-ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
+    }
+    a { color: inherit; text-decoration: none; }
+    .sg-container { max-width: 1160px; margin: 0 auto; padding: 0 22px; }
+    .sg-header {
+      position: sticky;
+      top: 0;
+      z-index: 25;
+      background: rgba(255, 255, 255, 0.96);
+      border-bottom: 1px solid var(--sg-border);
+    }
+    .sg-header__bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 15px 0;
+      gap: 16px;
+    }
+    .sg-logo {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 1.1rem;
+      color: var(--sg-forest);
+    }
+    .sg-nav {
+      display: flex;
+      gap: 26px;
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: var(--sg-muted);
+    }
+    .sg-nav a:hover, .sg-nav a:focus-visible { color: var(--sg-forest); }
+    .sg-actions { display: flex; align-items: center; gap: 10px; }
+    .sg-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 0.88rem;
+      border: 1px solid transparent;
+    }
+    .sg-btn--solid { background: var(--sg-forest); color: #ffffff; }
+    .sg-btn--solid:hover { background: var(--sg-forest-dark); }
+    .sg-btn--gold { background: var(--sg-gold); color: #072923; }
+    .sg-btn--gold:hover { background: #c98c14; }
+    .sg-btn--outline { border-color: var(--sg-forest); color: var(--sg-forest); background: transparent; }
+    .sg-btn--outline:hover { background: #e8f3ef; }
+    .sg-burger {
+      display: none;
+      width: 40px;
+      height: 40px;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--sg-border);
+      border-radius: 8px;
+      background: var(--sg-white);
+      color: var(--sg-forest);
+    }
+    .sg-hero {
+      background: linear-gradient(125deg, #072923 0%, #0b3d35 55%, #165e4d 100%);
+      color: #ffffff;
+      padding: clamp(56px, 7vw, 96px) 0;
+    }
+    .sg-hero__layout {
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 40px;
+      align-items: center;
+    }
+    .sg-badge {
+      display: inline-block;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(224, 159, 31, 0.2);
+      border: 1px solid rgba(224, 159, 31, 0.5);
+      color: #fde68a;
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .sg-hero__h1 {
+      font-size: clamp(2rem, 4.1vw, 3.2rem);
+      line-height: 1.12;
+      margin: 16px 0 0;
+      font-weight: 800;
+    }
+    .sg-hero__p {
+      margin: 18px 0 0;
+      color: #cfe4de;
+      font-size: 1.02rem;
+      max-width: 560px;
+    }
+    .sg-hero__btns { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; }
+    .sg-telemetry {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 14px;
+      padding: 24px;
+    }
+    .sg-telemetry__grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-top: 14px;
+    }
+    .sg-metric {
+      background: rgba(7, 41, 35, 0.55);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .sg-metric__label { font-size: 0.75rem; color: #b7d7cf; display: block; }
+    .sg-metric__val { font-size: 1.45rem; font-weight: 800; color: #ffffff; margin-top: 4px; display: block; }
+    .sg-section { padding: clamp(48px, 6vw, 76px) 0; }
+    .sg-section--band { background: var(--sg-white); border-top: 1px solid var(--sg-border); border-bottom: 1px solid var(--sg-border); }
+    .sg-h2 { font-size: clamp(1.55rem, 2.8vw, 2.2rem); margin: 0; color: var(--sg-forest); }
+    .sg-lead { margin: 8px 0 0; color: var(--sg-muted); max-width: 620px; }
+    .sg-features {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px;
+      margin-top: 32px;
+    }
+    .sg-feature {
+      background: var(--sg-white);
+      border: 1px solid var(--sg-border);
+      border-radius: 12px;
+      padding: 22px;
+    }
+    .sg-feature h3 { margin: 0 0 8px; font-size: 1.05rem; color: var(--sg-forest); }
+    .sg-feature p { margin: 0; font-size: 0.9rem; color: var(--sg-muted); }
+    .sg-table-wrap {
+      margin-top: 26px;
+      overflow-x: auto;
+      border: 1px solid var(--sg-border);
+      border-radius: 12px;
+      background: var(--sg-white);
+    }
+    .sg-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 0.9rem; }
+    .sg-table th, .sg-table td { padding: 13px 16px; border-bottom: 1px solid #e7efec; }
+    .sg-table thead th { background: #edf5f2; font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--sg-forest); }
+    .sg-pricing {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 22px;
+      margin-top: 32px;
+    }
+    .sg-plan {
+      background: var(--sg-white);
+      border: 1px solid var(--sg-border);
+      border-radius: 14px;
+      padding: 26px;
+      display: flex;
+      flex-direction: column;
+    }
+    .sg-plan--featured {
+      background: var(--sg-forest);
+      color: #ffffff;
+      border: 2px solid var(--sg-gold);
+      box-shadow: 0 14px 32px rgba(7, 41, 35, 0.22);
+    }
+    .sg-plan__price { font-size: 2rem; font-weight: 800; margin: 16px 0 8px; }
+    .sg-plan__list { margin: 16px 0 24px; padding-left: 18px; font-size: 0.9rem; display: grid; gap: 7px; }
+    .sg-plan--featured .sg-plan__list { color: #d8ece6; }
+    .sg-faq { display: grid; gap: 12px; margin-top: 24px; max-width: 780px; }
+    .sg-faq details {
+      background: var(--sg-white);
+      border: 1px solid var(--sg-border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+    .sg-faq summary { font-weight: 700; color: var(--sg-forest); cursor: pointer; }
+    .sg-faq p { margin: 10px 0 0; font-size: 0.9rem; color: var(--sg-muted); }
+    .sg-footer {
+      background: var(--sg-forest-dark);
+      color: #c5dad4;
+      padding: 44px 0 24px;
+      font-size: 0.88rem;
+    }
+    .sg-footer__cols {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr 1fr 1fr;
+      gap: 28px;
+      padding-bottom: 26px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .sg-footer h4 { margin: 0 0 10px; color: #ffffff; font-size: 0.85rem; }
+    .sg-footer ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 7px; }
+    .sg-footer a:hover { color: var(--sg-gold); }
+    @media (max-width: 1024px) {
+      .sg-hero__layout { grid-template-columns: 1fr; }
+      .sg-features, .sg-pricing { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 768px) {
+      .sg-nav, .sg-header__cta { display: none; }
+      .sg-burger { display: inline-flex; }
+      .sg-features, .sg-pricing, .sg-footer__cols { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 480px) {
+      .sg-telemetry__grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="sg-header">
+    <div class="sg-container sg-header__bar">
+      <a href="#top" class="sg-logo">
+        <img alt="Solstice sun mark" width="28" height="28" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%230b3d35'/%3E%3Ccircle cx='14' cy='14' r='6' fill='%23e09f1f'/%3E%3C/svg%3E" />
+        <span>Solstice Grid</span>
+      </a>
+      <nav aria-label="Primary" class="sg-nav">
+        <a href="#platform">Forecasting</a>
+        <a href="#sites">Fleet Benchmarks</a>
+        <a href="#pricing">Subscriptions</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <div class="sg-actions">
+        <a href="#pricing" class="sg-btn sg-btn--solid sg-header__cta">Book dispatch demo</a>
+        <button type="button" aria-label="Open menu" class="sg-burger">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="sg-hero">
+      <div class="sg-container sg-hero__layout">
+        <div>
+          <span class="sg-badge">ERCOT · CAISO · PJM Telemetry</span>
+          <h1 class="sg-hero__h1">Shave commercial peak-demand charges with 15-minute solar and battery dispatch.</h1>
+          <p class="sg-hero__p">
+            Solstice blends satellite cloud-vector nowcasting with real-time tariff schedules so industrial facilities charge storage off-peak and discharge right before utility ratchets hit.
+          </p>
+          <div class="sg-hero__btns">
+            <a href="#pricing" class="sg-btn sg-btn--gold">Start 60-day site trial</a>
+            <a href="#sites" class="sg-btn sg-btn--outline" style="border-color: rgba(255,255,255,0.35); color: #ffffff;">See fleet accuracy</a>
+          </div>
+        </div>
+        <div class="sg-telemetry">
+          <strong style="font-size: 0.9rem; color: #fde68a;">Managed Portfolio Snapshot</strong>
+          <div class="sg-telemetry__grid">
+            <div class="sg-metric">
+              <span class="sg-metric__label">Monitored PV Capacity</span>
+              <span class="sg-metric__val">412 MW</span>
+            </div>
+            <div class="sg-metric">
+              <span class="sg-metric__label">Battery Dispatch Saved</span>
+              <span class="sg-metric__val">$18.4M/yr</span>
+            </div>
+            <div class="sg-metric">
+              <span class="sg-metric__label">4-Hour Irradiance MAE</span>
+              <span class="sg-metric__val">3.2%</span>
+            </div>
+            <div class="sg-metric">
+              <span class="sg-metric__label">SCADA Uptime</span>
+              <span class="sg-metric__val">99.98%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="platform" class="sg-section">
+      <div class="sg-container">
+        <h2 class="sg-h2">Dispatch software built for facility energy managers</h2>
+        <p class="sg-lead">Connect existing Modbus, SunSpec, or DNP3 controllers without replacing field inverters.</p>
+        <div class="sg-features">
+          <article class="sg-feature">
+            <h3>Satellite Cloud Nowcasting</h3>
+            <p>Ingest GOES-18 imagery every five minutes to anticipate passing cloud ramps before battery state-of-charge drops unexpectedly.</p>
+          </article>
+          <article class="sg-feature">
+            <h3>Tariff Ratchet Optimizer</h3>
+            <p>Model coincident peak, time-of-use windows, and demand charges across 190 North American utility rate books.</p>
+          </article>
+          <article class="sg-feature">
+            <h3>Automated Curtailment Bids</h3>
+            <p>Submit day-ahead ancillary and demand-response nominations automatically when wholesale LMP spikes above operating cost.</p>
+          </article>
+          <article class="sg-feature">
+            <h3>Inverter Health Diagnostics</h3>
+            <p>Detect string soiling, tracker stow faults, and thermal derating days before generation invoices reveal missing kWh.</p>
+          </article>
+          <article class="sg-feature">
+            <h3>Battery Degradation Guard</h3>
+            <p>Respect OEM cycle-life warranty envelopes and cell temperature ceilings during aggressive arbitrage events.</p>
+          </article>
+          <article class="sg-feature">
+            <h3>CFO Savings Attribution</h3>
+            <p>Export monthly meter-verified settlement reports comparing actual utility bills against an unmanaged baseline.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="sites" class="sg-section sg-section--band">
+      <div class="sg-container">
+        <h2 class="sg-h2">Verified commercial microgrid benchmarks</h2>
+        <p class="sg-lead">Audited 12-month savings across cold storage, food processing, and logistics campuses.</p>
+        <div class="sg-table-wrap">
+          <table class="sg-table">
+            <thead>
+              <tr>
+                <th>Facility Site</th>
+                <th>ISO Region</th>
+                <th>PV + BESS Size</th>
+                <th>Peak Shaved</th>
+                <th>Annual Bill Reduction</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Fresno Cold Storage #4</strong></td>
+                <td>CAISO (PG&amp;E)</td>
+                <td>2.4 MW / 4.8 MWh</td>
+                <td>-38% kW peak</td>
+                <td><strong>$412,000</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Austin Precision Foundry</strong></td>
+                <td>ERCOT</td>
+                <td>1.8 MW / 3.2 MWh</td>
+                <td>-31% 4CP load</td>
+                <td><strong>$294,500</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Newark Cross-Dock Hub</strong></td>
+                <td>PJM (PSE&amp;G)</td>
+                <td>3.1 MW / 6.0 MWh</td>
+                <td>-42% kW peak</td>
+                <td><strong>$538,900</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Phoenix Bottling Plant</strong></td>
+                <td>APS Southwest</td>
+                <td>4.0 MW / 8.0 MWh</td>
+                <td>-35% demand</td>
+                <td><strong>$621,200</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="pricing" class="sg-section">
+      <div class="sg-container">
+        <h2 class="sg-h2">Site-based dispatch licensing</h2>
+        <p class="sg-lead">Flat annual fee per interconnected campus with zero revenue-share clawbacks.</p>
+        <div class="sg-pricing">
+          <div class="sg-plan">
+            <h3 style="margin: 0; color: var(--sg-forest);">Single Campus</h3>
+            <p class="sg-plan__price">$1,200<span style="font-size: 0.9rem; font-weight: 400; color: var(--sg-muted);">/mo</span></p>
+            <p style="margin: 0; font-size: 0.88rem; color: var(--sg-muted);">Up to 2 MW solar + 4 MWh storage at one metered location.</p>
+            <ul class="sg-plan__list">
+              <li>15-minute irradiance nowcasting</li>
+              <li>Automated peak-shaving schedule</li>
+              <li>Monthly utility savings audit</li>
+            </ul>
+            <a href="#faq" class="sg-btn sg-btn--outline">Request Single Campus</a>
+          </div>
+
+          <div class="sg-plan sg-plan--featured">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <h3 style="margin: 0;">Portfolio Dispatch</h3>
+              <span style="background: var(--sg-gold); color: #072923; padding: 3px 10px; border-radius: 999px; font-size: 0.72rem; font-weight: 800;">MOST POPULAR</span>
+            </div>
+            <p class="sg-plan__price">$3,400<span style="font-size: 0.9rem; font-weight: 400; color: #bfe0d7;">/mo</span></p>
+            <p style="margin: 0; font-size: 0.88rem; color: #d8ece6;">Up to 8 industrial campuses with real-time SCADA edge gateways.</p>
+            <ul class="sg-plan__list">
+              <li>Multi-site ISO wholesale bidding</li>
+              <li>Battery warranty &amp; thermal guardrails</li>
+              <li>24/7 grid operations desk support</li>
+            </ul>
+            <a href="#faq" class="sg-btn sg-btn--gold">Launch Portfolio Trial</a>
+          </div>
+
+          <div class="sg-plan">
+            <h3 style="margin: 0; color: var(--sg-forest);">Utility &amp; IPP</h3>
+            <p class="sg-plan__price">$7,800<span style="font-size: 0.9rem; font-weight: 400; color: var(--sg-muted);">/mo</span></p>
+            <p style="margin: 0; font-size: 0.88rem; color: var(--sg-muted);">Unlimited sites, custom DNP3/IEC 61850 adapters, and dedicated SLA.</p>
+            <ul class="sg-plan__list">
+              <li>Private cloud or on-prem deployment</li>
+              <li>Custom curtailment optimization</li>
+              <li>Dedicated energy markets engineer</li>
+            </ul>
+            <a href="#faq" class="sg-btn sg-btn--outline">Contact IPP Team</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" class="sg-section sg-section--band">
+      <div class="sg-container">
+        <h2 class="sg-h2">Deployment FAQ</h2>
+        <div class="sg-faq">
+          <details open>
+            <summary>Which inverter and BESS controllers are supported out of the box?</summary>
+            <p>Solstice ships certified drivers for SMA, Sungrow, Tesla Megapack, Fluence, and any SunSpec Modbus TCP controller.</p>
+          </details>
+          <details>
+            <summary>What happens if our plant internet link goes offline?</summary>
+            <p>The local DIN-rail edge appliance stores a 48-hour rolling dispatch schedule and falls back to safe peak-cap rules automatically.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="sg-footer">
+    <div class="sg-container">
+      <div class="sg-footer__cols">
+        <div>
+          <h4>Solstice Grid Analytics</h4>
+          <p style="margin: 0;">Deterministic solar and storage dispatch headquartered in Denver, Colorado.</p>
+        </div>
+        <div>
+          <h4>Platform</h4>
+          <ul>
+            <li><a href="#platform">Cloud Nowcasting</a></li>
+            <li><a href="#sites">Fleet Benchmarks</a></li>
+            <li><a href="#pricing">Subscriptions</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Standards</h4>
+          <ul>
+            <li>NERC CIP Aligned</li>
+            <li>SunSpec Certified</li>
+          </ul>
+        </div>
+        <div>
+          <h4>Contact</h4>
+          <p style="margin: 0;">grid-ops@solsticeanalytics.example</p>
+          <p style="margin: 6px 0 0; font-size: 0.78rem; color: #8fb2a8;">© 2026 Solstice Grid Analytics Inc.</p>
+        </div>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

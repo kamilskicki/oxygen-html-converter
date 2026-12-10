@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alderbrook IP Counsel — Patent Prosecution &amp; Biotech Strategy</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:wght@500;700&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ab-bg: #faf9f6;
+      --ab-surface: #ffffff;
+      --ab-navy: #16243b;
+      --ab-burgundy: #7c2d3a;
+      --ab-ink: #1e2430;
+      --ab-muted: #556070;
+      --ab-border: #dde1e7;
+    }
+    html {
+      font-size: 18px;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--ab-bg);
+      color: var(--ab-ink);
+      font-family: "Source Sans 3", system-ui, sans-serif;
+      font-size: 1rem;
+      line-height: 1.6;
+    }
+    a { color: inherit; text-decoration: none; }
+    .ab-wrap { max-width: 64rem; margin: 0 auto; padding: 0 1.25rem; }
+    .ab-header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.96);
+      border-bottom: 1px solid var(--ab-border);
+    }
+    .ab-header__inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.9rem 0;
+      gap: 1rem;
+    }
+    .ab-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-family: "Newsreader", Georgia, serif;
+      font-weight: 700;
+      font-size: 1.2rem;
+      color: var(--ab-navy);
+    }
+    .ab-nav {
+      display: flex;
+      gap: 1.4rem;
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--ab-muted);
+    }
+    .ab-nav a:hover, .ab-nav a:focus-visible { color: var(--ab-burgundy); }
+    .ab-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.55rem 1.05rem;
+      border-radius: 0.4rem;
+      font-size: 0.86rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .ab-btn--primary { background: var(--ab-navy); color: #ffffff; }
+    .ab-btn--primary:hover { background: #0e192a; }
+    .ab-btn--accent { background: var(--ab-burgundy); color: #ffffff; }
+    .ab-btn--accent:hover { background: #63222d; }
+    .ab-menu {
+      display: none;
+      width: 2.2rem;
+      height: 2.2rem;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--ab-border);
+      border-radius: 0.4rem;
+      background: #ffffff;
+      color: var(--ab-navy);
+    }
+    .ab-hero {
+      background: linear-gradient(135deg, #101b2d 0%, #16243b 62%, #3a2335 100%);
+      color: #f8f9fb;
+      padding: clamp(3rem, 6vw, 5.2rem) 0;
+    }
+    .ab-hero__grid {
+      display: grid;
+      grid-template-columns: 1.3fr 0.7fr;
+      gap: 2.4rem;
+      align-items: center;
+    }
+    .ab-kicker {
+      font-size: 0.72rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #e6b8bf;
+      font-weight: 700;
+      margin: 0 0 0.75rem;
+    }
+    .ab-hero__title {
+      font-family: "Newsreader", Georgia, serif;
+      font-size: clamp(1.9rem, 3.8vw, 2.9rem);
+      line-height: 1.12;
+      margin: 0;
+    }
+    .ab-hero__copy {
+      margin: 1rem 0 0;
+      color: #d6dde8;
+      font-size: 0.96rem;
+    }
+    .ab-hero__cta { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 1.5rem; }
+    .ab-panel {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 0.6rem;
+      padding: 1.35rem;
+    }
+    .ab-panel dl { margin: 0; display: grid; gap: 0.8rem; }
+    .ab-panel dt { font-size: 0.75rem; color: #c7d2e2; text-transform: uppercase; letter-spacing: 0.06em; }
+    .ab-panel dd { margin: 0.15rem 0 0; font-family: "Newsreader", Georgia, serif; font-size: 1.35rem; font-weight: 700; }
+    .ab-sec { padding: clamp(2.8rem, 5vw, 4.4rem) 0; }
+    .ab-sec--tint { background: var(--ab-surface); border-top: 1px solid var(--ab-border); border-bottom: 1px solid var(--ab-border); }
+    .ab-h2 {
+      font-family: "Newsreader", Georgia, serif;
+      font-size: clamp(1.45rem, 2.6vw, 2rem);
+      margin: 0;
+      color: var(--ab-navy);
+    }
+    .ab-sub { margin: 0.45rem 0 0; color: var(--ab-muted); font-size: 0.92rem; max-width: 38rem; }
+    .ab-cards {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1.2rem;
+      margin-top: 1.8rem;
+    }
+    .ab-card {
+      background: var(--ab-surface);
+      border: 1px solid var(--ab-border);
+      border-radius: 0.6rem;
+      padding: 1.25rem;
+    }
+    .ab-card h3 { margin: 0 0 0.45rem; font-size: 1rem; color: var(--ab-navy); }
+    .ab-card p { margin: 0; font-size: 0.86rem; color: var(--ab-muted); }
+    .ab-table-box {
+      margin-top: 1.5rem;
+      overflow-x: auto;
+      border: 1px solid var(--ab-border);
+      border-radius: 0.6rem;
+      background: var(--ab-surface);
+    }
+    .ab-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; text-align: left; }
+    .ab-table th, .ab-table td { padding: 0.7rem 0.9rem; border-bottom: 1px solid #eceff3; }
+    .ab-table thead th { background: #f2f4f8; color: var(--ab-navy); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    .ab-quotes { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; margin-top: 1.5rem; }
+    .ab-quote {
+      margin: 0;
+      padding: 1.25rem;
+      border-radius: 0.6rem;
+      background: var(--ab-bg);
+      border: 1px solid var(--ab-border);
+      font-size: 0.9rem;
+    }
+    .ab-quote footer { margin-top: 0.85rem; font-size: 0.8rem; font-weight: 700; color: var(--ab-navy); }
+    .ab-contact { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 2rem; }
+    .ab-form {
+      background: var(--ab-surface);
+      border: 1px solid var(--ab-border);
+      border-radius: 0.6rem;
+      padding: 1.4rem;
+      display: grid;
+      gap: 0.9rem;
+    }
+    .ab-form label { display: block; font-size: 0.75rem; font-weight: 700; text-transform: uppercase; color: var(--ab-muted); margin-bottom: 0.3rem; }
+    .ab-form input, .ab-form textarea {
+      width: 100%;
+      padding: 0.55rem 0.7rem;
+      border: 1px solid #c4cbd6;
+      border-radius: 0.35rem;
+      font: inherit;
+      font-size: 0.88rem;
+    }
+    .ab-footer {
+      background: var(--ab-navy);
+      color: #c8d2e0;
+      padding: 2.5rem 0 1.5rem;
+      font-size: 0.82rem;
+    }
+    .ab-footer__grid {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr 1fr;
+      gap: 1.8rem;
+      padding-bottom: 1.4rem;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .ab-footer h4 { margin: 0 0 0.6rem; color: #ffffff; font-size: 0.82rem; }
+    .ab-footer ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.4rem; }
+    @media (max-width: 1200px) { .ab-wrap { max-width: 56rem; } }
+    @media (max-width: 992px) {
+      .ab-hero__grid, .ab-contact { grid-template-columns: 1fr; }
+      .ab-cards { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 768px) {
+      .ab-nav, .ab-header__cta { display: none; }
+      .ab-menu { display: inline-flex; }
+      .ab-cards, .ab-quotes, .ab-footer__grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 480px) {
+      .ab-wrap { padding: 0 0.9rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="ab-header">
+    <div class="ab-wrap ab-header__inner">
+      <a href="#top" class="ab-brand">
+        <img alt="Alderbrook crest" width="26" height="26" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect width='26' height='26' rx='4' fill='%2316243b'/%3E%3Cpath d='M13 5l6 15h-3l-3-8-3 8H7l6-15z' fill='%23ffffff'/%3E%3C/svg%3E" />
+        <span>Alderbrook IP Counsel</span>
+      </a>
+      <nav aria-label="Main" class="ab-nav">
+        <a href="#practice">Practice Groups</a>
+        <a href="#docket">Recent Grants</a>
+        <a href="#endorsements">Clients</a>
+        <a href="#consult">Conflict Check</a>
+      </nav>
+      <div style="display: flex; align-items: center; gap: 0.6rem;">
+        <a href="#consult" class="ab-btn ab-btn--primary ab-header__cta">Request diligence call</a>
+        <button type="button" aria-label="Open menu" class="ab-menu">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="ab-hero">
+      <div class="ab-wrap ab-hero__grid">
+        <div>
+          <p class="ab-kicker">Cambridge, MA · Munich · Registered Patent Attorneys</p>
+          <h1 class="ab-hero__title">Defensible patent estates for therapeutics and computational biology.</h1>
+          <p class="ab-hero__copy">
+            Every practitioner at Alderbrook holds a doctorate in biochemistry, immunology, or machine learning—drafting claims built to withstand EPO oppositions and investor diligence.
+          </p>
+          <div class="ab-hero__cta">
+            <a href="#consult" class="ab-btn ab-btn--accent">Initiate conflict check</a>
+            <a href="#docket" class="ab-btn" style="border: 1px solid rgba(255,255,255,0.3); color: #ffffff;">Review issued estates</a>
+          </div>
+        </div>
+        <aside class="ab-panel">
+          <dl>
+            <div>
+              <dt>US &amp; EP Patents Granted</dt>
+              <dd>640+ Families</dd>
+            </div>
+            <div>
+              <dt>Series A–C Diligence Audits</dt>
+              <dd>$4.1B Financed</dd>
+            </div>
+            <div>
+              <dt>EPO Opposition Defense Rate</dt>
+              <dd>91% Maintained</dd>
+            </div>
+          </dl>
+        </aside>
+      </div>
+    </section>
+
+    <section id="practice" class="ab-sec">
+      <div class="ab-wrap">
+        <h2 class="ab-h2">Technical patent disciplines</h2>
+        <p class="ab-sub">Strategic prosecution and freedom-to-operate opinions tailored to early-stage spinouts and mid-cap pharmaceutical portfolios.</p>
+        <div class="ab-cards">
+          <article class="ab-card">
+            <h3>Biologics &amp; RNA Delivery</h3>
+            <p>Composition-of-matter drafting for lipid nanoparticles, bispecific antibodies, and cell-therapy vectors across USPTO and EPO.</p>
+          </article>
+          <article class="ab-card">
+            <h3>Computational Drug Design</h3>
+            <p>Section 101 resilient claim architectures protecting generative protein-folding pipelines and assay feedback loops.</p>
+          </article>
+          <article class="ab-card">
+            <h3>Freedom-to-Operate Opinions</h3>
+            <p>Exhaustive landscape clearances timed for Series B term sheets, licensing deals, and pre-clinical candidate nominations.</p>
+          </article>
+          <article class="ab-card">
+            <h3>EPO Opposition &amp; Appeals</h3>
+            <p>Oral proceedings representation in Munich and The Hague for both patent proprietors and targeted validity challenges.</p>
+          </article>
+          <article class="ab-card">
+            <h3>University Licensing Audits</h3>
+            <p>Reviewing sponsored-research clauses, Bayh-Dole obligations, and milestone sublicensing terms before company formation.</p>
+          </article>
+          <article class="ab-card">
+            <h3>Trade Secret Governance</h3>
+            <p>Clean-room protocols, lab-notebook custody policies, and manufacturing know-how agreements for CDMO partnerships.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="docket" class="ab-sec ab-sec--tint">
+      <div class="ab-wrap">
+        <h2 class="ab-h2">Representative portfolio milestones</h2>
+        <div class="ab-table-box">
+          <table class="ab-table">
+            <thead>
+              <tr>
+                <th>Technology Area</th>
+                <th>Jurisdictions</th>
+                <th>Matter Type</th>
+                <th>Outcome</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>mRNA Lipid Conjugates</strong></td>
+                <td>US, EP, JP, CN</td>
+                <td>Core Platform Prosecution</td>
+                <td>14 patents allowed; $180M license</td>
+              </tr>
+              <tr>
+                <td><strong>Crispr Base Editors</strong></td>
+                <td>EPO Munich</td>
+                <td>Opposition Defense</td>
+                <td>Claims maintained as granted</td>
+              </tr>
+              <tr>
+                <td><strong>Spatial Transcriptomics</strong></td>
+                <td>US, EP</td>
+                <td>Series B FTO Audit</td>
+                <td>Cleared 22 competitor families</td>
+              </tr>
+              <tr>
+                <td><strong>Small-Molecule Kinase</strong></td>
+                <td>US, PCT</td>
+                <td>Orange Book Lifecycle</td>
+                <td>Polymorph &amp; dosing extensions</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="partners" class="ab-sec">
+      <div class="ab-wrap">
+        <h2 class="ab-h2">Technical partners</h2>
+        <p class="ab-sub">Every client team is staffed directly by registered patent attorneys with wet-lab or computational research backgrounds.</p>
+        <div class="ab-cards">
+          <article class="ab-card">
+            <h3>Dr. Claire Donovan, JD, PhD</h3>
+            <p style="font-weight: 600; color: var(--ab-burgundy); margin-bottom: 0.4rem;">Managing Partner · Molecular Biology</p>
+            <p>Former MIT postdoc leading USPTO and PCT prosecution for RNA delivery vehicles and gene-editing nucleases.</p>
+            <ul style="margin: 0.7rem 0 0; padding-left: 1rem; font-size: 0.78rem; color: var(--ab-muted);">
+              <li>Admitted: MA Bar, USPTO Reg.</li>
+              <li>PhD Molecular Genetics, Stanford</li>
+            </ul>
+          </article>
+          <article class="ab-card">
+            <h3>Dr. Lukas Hartmann, EPA</h3>
+            <p style="font-weight: 600; color: var(--ab-burgundy); margin-bottom: 0.4rem;">Munich Partner · Biologics &amp; EPO</p>
+            <p>Represented proprietors and opponents in over 45 oral proceedings before the European Patent Office Boards of Appeal.</p>
+            <ul style="margin: 0.7rem 0 0; padding-left: 1rem; font-size: 0.78rem; color: var(--ab-muted);">
+              <li>European Patent Attorney &amp; UPC Rep.</li>
+              <li>Dr. rer. nat. Biochemistry, LMU Munich</li>
+            </ul>
+          </article>
+          <article class="ab-card">
+            <h3>Dr. Priya Subramanian, JD, PhD</h3>
+            <p style="font-weight: 600; color: var(--ab-burgundy); margin-bottom: 0.4rem;">Partner · Computational Therapeutics</p>
+            <p>Specializes in defensible claim drafting for generative chemistry platforms, digital pathology, and diagnostic algorithms.</p>
+            <ul style="margin: 0.7rem 0 0; padding-left: 1rem; font-size: 0.78rem; color: var(--ab-muted);">
+              <li>Admitted: NY &amp; MA Bars, USPTO</li>
+              <li>PhD Computational Biology, Carnegie Mellon</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="endorsements" class="ab-sec">
+      <div class="ab-wrap">
+        <h2 class="ab-h2">General counsel perspectives</h2>
+        <div class="ab-quotes">
+          <blockquote class="ab-quote">
+            <p>“Alderbrook spotted a third-party PCT priority gap during our diligence week that saved our syndicate nine months of redesign risk.”</p>
+            <footer>Rachelle Cho · General Counsel, Lyra Therapeutics Group</footer>
+          </blockquote>
+          <blockquote class="ab-quote">
+            <p>“Their PhD attorneys speak directly with our medicinal chemists without losing nuance across translation layers.”</p>
+            <footer>Dr. Stefan Weber · Chief Scientific Officer, Kinetix Bio</footer>
+          </blockquote>
+        </div>
+      </div>
+    </section>
+
+    <section id="consult" class="ab-sec ab-sec--tint">
+      <div class="ab-wrap ab-contact">
+        <div>
+          <h2 class="ab-h2">Schedule a preliminary conflict check</h2>
+          <p class="ab-sub">Please share non-confidential matter names only. An engagement letter is required before reviewing unpublished disclosures.</p>
+          <p style="margin-top: 1rem; font-size: 0.86rem; color: var(--ab-muted);">One Kendall Square, Building 600, Cambridge, MA 02139</p>
+        </div>
+        <form class="ab-form" action="#consult" method="post">
+          <div>
+            <label for="ab-name">Contact Name</label>
+            <input id="ab-name" name="name" type="text" placeholder="Dr. Miriam Patel" />
+          </div>
+          <div>
+            <label for="ab-email">Corporate Email</label>
+            <input id="ab-email" name="email" type="email" placeholder="mpatel@biotech.example" />
+          </div>
+          <div>
+            <label for="ab-topic">Non-Confidential Matter Summary</label>
+            <textarea id="ab-topic" name="topic" rows="3" placeholder="Pre-Series B FTO review for antibody conjugate program."></textarea>
+          </div>
+          <button type="submit" class="ab-btn ab-btn--primary">Submit conflict inquiry</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="ab-footer">
+    <div class="ab-wrap">
+      <div class="ab-footer__grid">
+        <div>
+          <h4>Alderbrook IP Counsel LLP</h4>
+          <p style="margin: 0;">Boutique patent prosecution and technical IP strategy in Cambridge and Munich.</p>
+        </div>
+        <div>
+          <h4>Practice</h4>
+          <ul>
+            <li><a href="#practice">Biologics &amp; RNA</a></li>
+            <li><a href="#docket">Issued Estates</a></li>
+            <li><a href="#consult">Conflict Check</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Notice</h4>
+          <p style="margin: 0;">Attorney advertising. Prior outcomes do not guarantee similar results.</p>
+        </div>
+      </div>
+      <p style="margin: 1rem 0 0; font-size: 0.74rem; color: #95a5ba;">© 2026 Alderbrook IP Counsel LLP</p>
+    </div>
+  </footer>
+</body>
+</html>
