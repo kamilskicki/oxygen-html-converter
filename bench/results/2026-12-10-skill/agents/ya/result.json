@@ -1,0 +1,58 @@
+{
+  "01": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-ya-01/",
+    "post_id": 1595,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Mobile menu button imported as a TextLink without an href."
+  },
+  "02": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-ya-02/",
+    "post_id": 1603,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Mobile menu button imported as a TextLink without an href."
+  },
+  "03": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-ya-03/",
+    "post_id": 1611,
+    "verify": "pass",
+    "builds": 2,
+    "notes": "Mobile menu button imported as a TextLink without an href. Restored system-ui in the converted root rule and synchronized fragment.html with payload.json. Static form has no submission wiring."
+  },
+  "04": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-ya-04/",
+    "post_id": 1625,
+    "verify": "pass",
+    "builds": 2,
+    "notes": "Mobile menu button imported as a TextLink without an href. Restored system-ui in the converted root rule and synchronized fragment.html with payload.json. Static form has no submission wiring."
+  },
+  "05": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-ya-05/",
+    "post_id": 1641,
+    "verify": "pass",
+    "builds": 2,
+    "notes": "Mobile menu button imported as a TextLink without an href. Restored system-ui in the converted root rule and synchronized fragment.html with payload.json."
+  },
+  "06": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-ya-06/",
+    "post_id": 1658,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Mobile menu button imported as a TextLink without an href."
+  },
+  "22": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-ya-22/",
+    "post_id": 1663,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Mobile menu button imported as a TextLink without an href. Restored system-ui in the converted root rule and synchronized fragment.html with payload.json."
+  },
+  "24": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-ya-24/",
+    "post_id": 1669,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Mobile menu button imported as a TextLink without an href. Source breakpoint maxima 1180px, 860px and 540px mapped to site maxima 1119px, 767px and 479px."
+  }
+}

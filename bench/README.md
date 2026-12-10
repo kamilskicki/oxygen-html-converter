@@ -7,7 +7,8 @@ Minimal benchmark kit for evaluating build arms (converting unseen HTML pages in
 - `bench/holdout/` — 12 unseen single-file marketing pages (`pages/*.html`, 6 Tailwind Play CDN + 6 authored CSS) and manifest `index.json`. **Evaluation set only—do not tune converters or verifiers against these pages.**
 - `bench/oxy.cjs` — Thin wrapper around [skills/oxygen-builder/scripts/oxy.cjs](../skills/oxygen-builder/scripts/oxy.cjs) that defaults to `~/.config/parity-bench/oxytest.env` and `--insecure` for the local self-signed staging site.
 - `bench/score-build.cjs` — Neutral build-arm scorer measuring 5-width visual + height parity (`1440, 1100, 900, 600, 390`) and Oxygen editability metrics via `bench/oxy.cjs`.
-- `bench/results/` — Archived benchmark runs (`2026-12-10/RESULTS.md`, task briefs, agent converter scripts, scores).
+- `bench/holdout2/` — 4 further pages written after the skill's converter existed, used as a cleaner test.
+- `bench/results/` — Archived benchmark runs: `2026-12-10/RESULTS.md` (naked agents vs compiler vs harness) and `2026-12-10-skill/RESULTS.md` (agent skill vs naked agents).
 
 ---
 

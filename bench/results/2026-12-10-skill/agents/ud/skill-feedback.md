@@ -1,0 +1,6 @@
+# Oxygen Builder feedback for arm ud
+
+- The documented site-info check, breakpoint cache, and one-command workflow worked with the staging certificate and system Chromium. The per-page command was `node oxygen-builder/scripts/run.cjs reference/<id>-*.html --prefix ud-<id>- --title zz-converter-test-bench-skill3-ud-<id> --breakpoints work-ud/breakpoints.json --out work-ud/<id> --env-file ~/.config/parity-bench/oxytest.env --insecure`.
+- Design 09 (legal/rem) published, then `run.cjs` exited 1. Pixel mismatch was 12.585% at 900 px and 15.465% at 390 px against a 2% limit. The compact verdict gave the affected widths and whole-page mismatch but no affected element. The generated full report and screenshots are under `09/verify/`.
+- The breakpoint probes showed visible differences on passing pages. For example, design 01's 640 px Tailwind transition mapped to Oxygen's 767 px breakpoint and the probe at 703 px warned. On design 09 the 1 px shift from 768 to 767 px was marked informational despite a 31.613% pixel mismatch at the probe. This follows the documented severity rules, which can make a large visual change easy to miss in the summary.
+- The example leaves publishing implicit. The run output confirmed status `publish`. Stating the default alongside the example would make publication intent clearer.

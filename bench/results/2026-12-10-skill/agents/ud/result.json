@@ -1,0 +1,117 @@
+{
+  "01": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-01/",
+    "post_id": 1818,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  },
+  "02": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-02/",
+    "post_id": 1822,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  },
+  "03": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-03/",
+    "post_id": 1826,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 4 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions)."
+  },
+  "04": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-04/",
+    "post_id": 1830,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 4 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions)."
+  },
+  "05": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-05/",
+    "post_id": 1834,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  },
+  "06": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-06/",
+    "post_id": 1838,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  },
+  "07": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-07/",
+    "post_id": 1842,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 4 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions)."
+  },
+  "08": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-08/",
+    "post_id": 1846,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  },
+  "09": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-09/",
+    "post_id": 1850,
+    "verify": "fail",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 3 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions). First failure: pixel_mismatch: pixels (<=2% vs 12.585%)",
+    "summary": {
+      "first_failure": "pixel_mismatch: pixels (<=2% vs 12.585%)"
+    }
+  },
+  "10": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-10/",
+    "post_id": 1854,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  },
+  "11": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-11/",
+    "post_id": 1858,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 4 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions)."
+  },
+  "12": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-12/",
+    "post_id": 1862,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 2 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler. 1 <form> / 4 input control(s): rendered as plain HTML inputs with no submission wiring (use Oxygen Form Builder via edit-post + set-element-form for live submissions)."
+  },
+  "21": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-21/",
+    "post_id": 1866,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  },
+  "22": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-22/",
+    "post_id": 1870,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  },
+  "23": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-23/",
+    "post_id": 1874,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  },
+  "24": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill3-ud-24/",
+    "post_id": 1878,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "No steps beyond the documented workflow. Verifier reported breakpoint warnings. 1 <button> element(s): Oxygen html-to-page converts <button> to a TextLink/ContainerLink without href or click handler."
+  }
+}

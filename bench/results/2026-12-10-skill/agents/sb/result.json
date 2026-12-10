@@ -1,0 +1,18 @@
+{
+  "07": { "url": "https://oxytest.lab/zz-converter-test-bench-skill-sb-07/", "post_id": 1593, "verify": "pass", "builds": 2,
+    "notes": "Patched fragment: added UA button padding (1px 6px) to sb-07-ua-button; converter restates UA font but not padding for <button>. Menu <button> is a TextLink without href (no JS toggle)." },
+  "08": { "url": "https://oxytest.lab/zz-converter-test-bench-skill-sb-08/", "post_id": 1614, "verify": "fail", "builds": 2,
+    "notes": "0% pixel/height diff at all widths. Only remaining findings: font-family name (ref 'roboto' vs live 'sans-serif'). Reference stack -apple-system,...,Roboto,sans-serif renders the system sans (Liberation Sans) because Roboto is not loaded in the reference; converter promoted Roboto, which Oxygen loads from Google Fonts -> 20% pixel diff. Patched to font-family: sans-serif (visually exact); the verifier's primaryFont() then reports a name mismatch. No value satisfies both. Also added UA button padding." },
+  "09": { "url": "https://oxytest.lab/zz-converter-test-bench-skill-sb-09/", "post_id": 1639, "verify": "pass", "builds": 2,
+    "notes": "Added UA button padding patch (same as 07)." },
+  "10": { "url": "https://oxytest.lab/zz-converter-test-bench-skill-sb-10/", "post_id": 1655, "verify": "fail", "builds": 2,
+    "notes": "Same as 08: 0% pixel diff, font-family name findings only (Roboto->sans-serif patch). UA button padding patch." },
+  "11": { "url": "https://oxytest.lab/zz-converter-test-bench-skill-sb-11/", "post_id": 1671, "verify": "pass", "builds": 2,
+    "notes": "Added UA button padding patch." },
+  "12": { "url": "https://oxytest.lab/zz-converter-test-bench-skill-sb-12/", "post_id": 1679, "verify": "fail", "builds": 2,
+    "notes": "Same as 08: 0% pixel diff, font-family name findings only (Roboto->sans-serif patch). UA button padding patch." },
+  "22": { "url": "https://oxytest.lab/zz-converter-test-bench-skill-sb-22/", "post_id": 1685, "verify": "pass", "builds": 2,
+    "notes": "Converter turned Tailwind's default stack into '\"Apple Color Emoji\", system-ui, ...' (emoji font promoted to first). Patched to 'system-ui, sans-serif'. Menu <button> without href." },
+  "24": { "url": "https://oxytest.lab/zz-converter-test-bench-skill-sb-24/", "post_id": 1689, "verify": "pass", "builds": 1,
+    "notes": "Passed on the first build; no changes. Menu <button> without href." }
+}

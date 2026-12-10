@@ -1,0 +1,6 @@
+# Oxygen Builder skill feedback — arm ub
+
+- The documented `run.cjs` fast path published and verified all 16 pages in one run each. No workarounds, patches, or rebuilds were needed to complete the benchmark.
+- `run.cjs reference/01-tw-fintech.html --prefix ub-01- --title zz-converter-test-bench-skill2-ub-01 --out work-ub/01 --env-file <site.env> --insecure` exited 1. The verifier reported four pricing list items as `sans-serif` on Oxygen where the reference used Plus Jakarta Sans at every standard width. Designs 07, 09, and 11 produced the same finding for Inter, Source Sans 3, and IBM Plex Sans, respectively. All four passed the standard-width pixel and height thresholds. Investigate font inheritance for imported list items and document how to diagnose this result.
+- The compact summary showed `widths_passed: 5` and `widths_total: 5` on all four failed pages. Explain in the fast-path output or documentation that those counts cover width thresholds and that style findings can independently fail the page.
+- The verifier reported 31 breakpoint shifts. In design 11, the 768 px probe showed 50.428% pixel mismatch and 28.707% height difference. The fast path already reports these shifts separately. A short example in the workflow would make it easier to understand the degree of drift a remap can introduce.

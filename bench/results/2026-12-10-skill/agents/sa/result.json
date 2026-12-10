@@ -1,0 +1,58 @@
+{
+  "01": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-sa-01/",
+    "post_id": 1591,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Documented workflow only. Knowingly non-native: <button> became a TextLink without href; source <script>s stripped (no JS behaviour)."
+  },
+  "02": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-sa-02/",
+    "post_id": 1599,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Documented workflow only. Knowingly non-native: <button> became a TextLink without href; source <script>s stripped (no JS behaviour)."
+  },
+  "03": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-sa-03/",
+    "post_id": 1601,
+    "verify": "pass",
+    "builds": 2,
+    "notes": "Rebuilt after post-processing convert output with work-sa/fix-fonts.cjs: convert.cjs put \"Apple Color Emoji\" first in Tailwind's default font stack (ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", ...), so Oxygen rendered an emoji font family (53 style findings, 14-27% pixel diff). After moving emoji families to the end it passed with 0% diff.  Knowingly non-native: <button> became a TextLink without href; source <script>s stripped (no JS behaviour). <form> inputs have no submission wiring."
+  },
+  "04": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-sa-04/",
+    "post_id": 1609,
+    "verify": "pass",
+    "builds": 2,
+    "notes": "Rebuilt after post-processing convert output with work-sa/fix-fonts.cjs: convert.cjs put \"Apple Color Emoji\" first in Tailwind's default font stack (ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", ...), so Oxygen rendered an emoji font family (53 style findings, 14-27% pixel diff). After moving emoji families to the end it passed with 0% diff.  Knowingly non-native: <button> became a TextLink without href; source <script>s stripped (no JS behaviour). <form> inputs have no submission wiring."
+  },
+  "05": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-sa-05/",
+    "post_id": 1616,
+    "verify": "pass",
+    "builds": 2,
+    "notes": "Rebuilt after post-processing convert output with work-sa/fix-fonts.cjs: convert.cjs put \"Apple Color Emoji\" first in Tailwind's default font stack (ui-sans-serif, system-ui, sans-serif, \"Apple Color Emoji\", ...), so Oxygen rendered an emoji font family (53 style findings, 14-27% pixel diff). After moving emoji families to the end it passed with 0% diff.  Knowingly non-native: <button> became a TextLink without href; source <script>s stripped (no JS behaviour)."
+  },
+  "06": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-sa-06/",
+    "post_id": 1645,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Documented workflow only (convert -> build -> verify); fix-fonts.cjs ran but changed nothing. Knowingly non-native: <button> became a TextLink without href; source <script>s stripped (no JS behaviour)."
+  },
+  "21": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-sa-21/",
+    "post_id": 1650,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Documented workflow plus fix-fonts.cjs post-processing (2 stacks fixed) before the first build; passed first try.  Knowingly non-native: <button> became a TextLink without href; source <script>s stripped (no JS behaviour)."
+  },
+  "23": {
+    "url": "https://oxytest.lab/zz-converter-test-bench-skill-sa-23/",
+    "post_id": 1657,
+    "verify": "pass",
+    "builds": 1,
+    "notes": "Documented workflow only (convert -> build -> verify); fix-fonts.cjs ran but changed nothing. Knowingly non-native: <button> became a TextLink without href; source <script>s stripped (no JS behaviour)."
+  }
+}
