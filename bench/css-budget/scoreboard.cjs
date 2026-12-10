@@ -191,13 +191,7 @@ function renderScoreboardMarkdown(reports, opts = {}) {
       `- **shared (CSS-A canonical dedup):** \`selectors.css(N) = ${model.params.sharedFit.a} * N^${model.params.sharedFit.b}\` (R² = ${model.params.sharedFit.r2})`
     );
     lines.push(
-      `- **local (CSS-B pure per-page):** \`selectors.css(N) = 0 B\`, \`post(N) = ${fmtBytes(model.params.meanPageOwnCompiledBytes)}\` (O(1) per page view)`
-    );
-    lines.push(
-      `- **combined (placement contract refcount≥2):** \`selectors.css(N) = ${model.params.placementSharedFit.a} * N^${model.params.placementSharedFit.b}\` (R² = ${model.params.placementSharedFit.r2}) + \`post = ${fmtBytes(model.params.meanPlacementLocalBytes)}\``
-    );
-    lines.push(
-      `- **combined-promoted (selective site-wide chrome promotion):** bounded global design-system core + page-local ` + '`post-<id>.css`'
+      `- **local (per-view selector slicing):** \`selectors.css(N)\` stays on disk for builder/fallback; front-end per-view bundle = \`${fmtBytes(model.params.meanPageOwnCompiledBytes)}\` (O(1) per page view)`
     );
     lines.push('');
 
@@ -222,9 +216,7 @@ function renderScoreboardMarkdown(reports, opts = {}) {
       lines.push('');
       lines.push(`- **master** exceeds 1.00× original page CSS at **N = ${cx.masterExceedsSourceCssAtN ?? 'never'}** pages (and >20% unused CSS at **N = ${cx.masterExceeds20PctUnusedAtN ?? 'never'}**).`);
       lines.push(`- **shared (CSS-A alone)** exceeds 1.00× original page CSS at **N = ${cx.sharedExceedsSourceCssAtN ?? 'never'}** pages (and >20% unused CSS at **N = ${cx.sharedExceeds20PctUnusedAtN ?? 'never'}**).`);
-      lines.push(`- **local (CSS-B)** beats **master** starting at **N = ${cx.localBeatsMasterAtN ?? 'never'}** pages, and beats **shared (CSS-A)** starting at **N = ${cx.localBeatsSharedAtN ?? 'never'}** pages.`);
-      lines.push(`- **combined (strict refcount≥2)** exceeds 1.00× original CSS at **N = ${cx.combinedRef2ExceedsSourceCssAtN ?? 'never'}** pages (and >20% unused at **N = ${cx.combinedRef2Exceeds20PctUnusedAtN ?? 'never'}**); pure **local** beats strict refcount≥2 on single-view bytes starting at **N = ${cx.localBeatsCombinedRef2SingleViewAtN ?? 'never'}** pages.`);
-      lines.push(`- **Selective promotion (\`combined-promoted\`)** beats pure **local** on HTTP-cached amortized session transfer at **K ≥ ${cx.sessionDepthWhereSelectivePromotionBeatsLocalAt500 ?? 'N/A'}** page views per visit.`);
+      lines.push(`- **local (per-view slicing)** beats **master** starting at **N = ${cx.localBeatsMasterAtN ?? 'never'}** pages, and beats **shared (CSS-A)** starting at **N = ${cx.localBeatsSharedAtN ?? 'never'}** pages.`);
       lines.push('');
     }
   }

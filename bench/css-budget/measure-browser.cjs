@@ -92,6 +92,8 @@ function readOptionalFile(filePath) {
 
 function startSimulatedSiteServer({ simDir, checkpointN, hostResetCss }) {
   const cpDir = path.join(simDir, 'checkpoints', `N-${checkpointN}`);
+  const bundlesDir = path.join(cpDir, 'bundles');
+  const hasBundles = fs.existsSync(bundlesDir);
   const selectorsCss = readOptionalFile(path.join(cpDir, 'selectors.css'));
   const variablesCss = readOptionalFile(path.join(cpDir, 'variables.css'));
   const normalizeCss = hostResetCss || '';
@@ -130,6 +132,12 @@ function startSimulatedSiteServer({ simDir, checkpointN, hostResetCss }) {
     if (reqUrl.pathname === '/css/variables.css') {
       return sendCss(variablesCss, variablesGz);
     }
+    const ohcBundleMatch = /^\/css\/ohc-post-([^/]+)\.css$/.exec(reqUrl.pathname);
+    if (ohcBundleMatch && hasBundles) {
+      const id = path.basename(decodeURIComponent(ohcBundleMatch[1]));
+      const css = readOptionalFile(path.join(bundlesDir, `${id}.css`));
+      return sendCss(css, zlib.gzipSync(Buffer.from(css, 'utf8'), { level: 6 }));
+    }
     const postCssMatch = /^\/css\/post-([^/]+)\.css$/.exec(reqUrl.pathname);
     if (postCssMatch) {
       const id = path.basename(decodeURIComponent(postCssMatch[1]));
@@ -150,7 +158,12 @@ function startSimulatedSiteServer({ simDir, checkpointN, hostResetCss }) {
       if (variablesCss.length > 0) {
         links.push('<link rel="stylesheet" href="/css/variables.css">');
       }
-      if (selectorsCss.length > 0) {
+      if (hasBundles) {
+        const bundleText = readOptionalFile(path.join(bundlesDir, `${id}.css`));
+        if (bundleText.length > 0) {
+          links.push(`<link rel="stylesheet" href="/css/ohc-post-${encodeURIComponent(id)}.css">`);
+        }
+      } else if (selectorsCss.length > 0) {
         links.push('<link rel="stylesheet" href="/css/selectors.css">');
       }
       if (hasPostCss) {
@@ -285,8 +298,9 @@ async function measureSingleUrl(browser, url, opts = {}) {
     const coverage = await page.coverage.stopCSSCoverage();
 
     const isImportedUrl = (u) =>
-      /\/(selectors|variables|post-[^/]+)\.css(\?|$)/i.test(u);
-    const isSelectorsUrl = (u) => /\/selectors\.css(\?|$)/i.test(u);
+      /\/(selectors|variables|post-[^/]+|ohc-(?:post-[^/]+|posts-[^/]+|site))\.css(\?|$)/i.test(u);
+    const isSelectorsUrl = (u) =>
+      /\/(selectors|ohc-(?:post-[^/]+|posts-[^/]+|site))\.css(\?|$)/i.test(u);
     const isPostCssUrl = (u) => /\/post-[^/]+\.css(\?|$)/i.test(u);
     const isAnyStylesheet = (u) => Boolean(u);
 

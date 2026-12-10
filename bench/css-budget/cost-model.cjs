@@ -5,12 +5,10 @@
  *
  * Predicts per-page-view CSS bytes, site-wide selectors.css bytes, unused CSS share,
  * and ratio to original HTML page CSS as a function of imported page count N for
- * four architectural strategies:
- *   1. `master`   - Global `.ohc-*` per signature, minimal cross-page reuse
- *   2. `shared`   - CSS-A: content-addressed canonical dedup in global `selectors.css`
- *   3. `local`    - CSS-B: all page styles emitted per-post in `post-<id>.css` (0 B global growth)
- *   4. `combined` - Placement contract (A+B+C): refcount=1 -> local `post-<id>.css`,
- *                   refcount>=2 -> shared `selectors.css`, refcount=0 -> GC'd
+ * three architectural strategies:
+ *   1. `master` - Global `.ohc-*` per signature, minimal cross-page reuse
+ *   2. `shared` - CSS-A: content-addressed canonical dedup in global `selectors.css`
+ *   3. `local`  - Per-view selector delivery (`ohc-post-<id>.css`): O(1) CSS per view
  *
  * Also models multi-page visitor sessions (where `selectors.css` is HTTP-cached after
  * the first page view, while `post-<id>.css` transfers once per unique page visited).
@@ -101,25 +99,11 @@ function fitStrategyParameters(scaleReport, opts = {}) {
       }));
   const sharedFit = fitHeapsLaw(sharedPoints);
 
-  // Fit Heaps' law for placement-contract shared subset (refcount >= 2).
-  // Use checkpoints where N >= 50 when available so the N=1..58 unique-template ramp
-  // does not distort the asymptotic shared-subset scaling curve.
-  const allPlacementPts = cpEntries.map((c) => ({
-    n: c.pageCount,
-    y: Math.max(1, (c.counterfactual?.placementSharedSelectorsBytes || c.refCount2PlusBytes || 1) * expansion),
-  }));
-  const maturePlacementPts = allPlacementPts.filter((p) => p.n >= 50);
-  const placementSharedFit = fitHeapsLaw(
-    maturePlacementPts.length >= 2 ? maturePlacementPts : allPlacementPts
-  );
-
   // Mean per-page quantities
   const meanSourceCssBytes = last.sourceCssMeanBytes || 1;
   const meanLeftoverPostBytes = last.postCssMeanBytes || 0;
   const meanPageOwnCompiledBytes =
     (last.counterfactual?.pureLocalPerViewMeanBytes || meanSourceCssBytes) * expansion;
-  const meanPlacementLocalBytes =
-    (last.counterfactual?.placementLocalMeanBytes || meanLeftoverPostBytes) * expansion;
 
   // Compute intrinsic active CSS share apples-to-apples on the exact browser-sampled pages
   // (avoids sampling skew between a 24-page sample mean and the 500-page population mean).
@@ -158,7 +142,6 @@ function fitStrategyParameters(scaleReport, opts = {}) {
     meanSourceCssBytes: Number(meanSourceCssBytes.toFixed(1)),
     meanLeftoverPostBytes: Number(meanLeftoverPostBytes.toFixed(1)),
     meanPageOwnCompiledBytes: Number(meanPageOwnCompiledBytes.toFixed(1)),
-    meanPlacementLocalBytes: Number(meanPlacementLocalBytes.toFixed(1)),
     meanUsedCssBytes: Number(meanUsedCssBytes.toFixed(1)),
     // Fraction of a page's compiled CSS that is active on desktop viewport (rest is responsive/hover/states)
     intrinsicActiveShare: Number(Math.min(1, meanUsedCssBytes / Math.max(1, meanPageOwnCompiledBytes)).toFixed(4)),
@@ -166,7 +149,6 @@ function fitStrategyParameters(scaleReport, opts = {}) {
     gzipRatioPost: Number(gzipRatioPost.toFixed(4)),
     masterFit,
     sharedFit,
-    placementSharedFit,
     sourceDataMaxN: last.pageCount,
   };
 }
@@ -174,7 +156,7 @@ function fitStrategyParameters(scaleReport, opts = {}) {
 /**
  * Predict CSS delivery cost for a given strategy at site size `N` pages.
  *
- * @param {'master'|'shared'|'local'|'combined'|'combined-promoted'} strategy
+ * @param {'master'|'shared'|'local'} strategy
  * @param {number} pageCount
  * @param {ReturnType<typeof fitStrategyParameters>} params
  * @param {{ sessionPages?: number }} [opts]
@@ -193,32 +175,9 @@ function predictStrategy(strategy, pageCount, params, opts = {}) {
     selectorsCssBytes = params.sharedFit.a * Math.pow(N, params.sharedFit.b);
     postCssBytes = params.meanLeftoverPostBytes;
   } else if (strategy === 'local') {
-    // Pure page-local (CSS-B): every page's styles live in post-<id>.css; 0 global selectors.css growth
+    // Per-view selector delivery: every page receives only its own selectors (O(1) per page view)
     selectorsCssBytes = 0;
     postCssBytes = params.meanPageOwnCompiledBytes;
-  } else if (strategy === 'combined') {
-    // Placement contract (refcount=1 -> local, refcount>=2 -> global selectors.css)
-    // At N=1 there are no refcount>=2 rules, so selectors.css = 0 and all styles are local.
-    if (N <= 1) {
-      selectorsCssBytes = 0;
-      postCssBytes = params.meanPageOwnCompiledBytes;
-    } else {
-      // Shared subset (refcount >= 2) cannot exceed total canonical deduped selectors
-      const maxDedup = params.sharedFit.a * Math.pow(N, params.sharedFit.b);
-      selectorsCssBytes = Math.min(
-        maxDedup,
-        params.placementSharedFit.a * Math.pow(N, params.placementSharedFit.b)
-      );
-      postCssBytes = Math.max(params.meanLeftoverPostBytes, params.meanPlacementLocalBytes);
-    }
-  } else if (strategy === 'combined-promoted') {
-    // Selective promotion variant: promote to global selectors.css ONLY when a rule is
-    // shared across >= threshold fraction of pages (e.g. site chrome/design system),
-    // keeping long-tail 2-page rules local so unused CSS stays <= 20% even at N=500!
-    // Models site-wide design system (~15% of one page's CSS, bounded as O(log N)).
-    const designSystemBytes = N <= 1 ? 0 : Math.min(params.meanPageOwnCompiledBytes * 0.25, 2200 * Math.log2(N));
-    selectorsCssBytes = designSystemBytes;
-    postCssBytes = Math.max(params.meanLeftoverPostBytes, params.meanPageOwnCompiledBytes - designSystemBytes * 0.7);
   } else {
     throw new Error(`Unknown strategy: ${strategy}`);
   }
@@ -296,21 +255,6 @@ function computeCrossovers(params) {
   const localBeatsShared = findFirstCrossing(
     (n) => predictStrategy('local', n, params).totalBytesPerView < predictStrategy('shared', n, params).totalBytesPerView
   );
-  const combinedExceedsSource = findFirstCrossing(
-    (n) => predictStrategy('combined', n, params).ratioToSourceCss > 1.0
-  );
-  const combinedExceeds20Unused = findFirstCrossing(
-    (n) => predictStrategy('combined', n, params).unusedPct > 20.0
-  );
-  const localBeatsCombinedSingleView = findFirstCrossing(
-    (n) => predictStrategy('local', n, params).totalBytesPerView < predictStrategy('combined', n, params).totalBytesPerView
-  );
-  // Multi-page session crossover: at what session depth K does `combined-promoted` beat pure `local` at N=500?
-  const sessionDepthWhereCombinedPromotedBeatsLocal500 = findFirstCrossing((k) => {
-    const loc = predictStrategy('local', 500, params, { sessionPages: k });
-    const cp = predictStrategy('combined-promoted', 500, params, { sessionPages: k });
-    return cp.amortizedRawPerView < loc.amortizedRawPerView;
-  }, 100);
 
   return {
     masterExceedsSourceCssAtN: masterExceedsSource,
@@ -319,10 +263,6 @@ function computeCrossovers(params) {
     sharedExceeds20PctUnusedAtN: sharedExceeds20Unused,
     localBeatsMasterAtN: localBeatsMaster,
     localBeatsSharedAtN: localBeatsShared,
-    combinedRef2ExceedsSourceCssAtN: combinedExceedsSource,
-    combinedRef2Exceeds20PctUnusedAtN: combinedExceeds20Unused,
-    localBeatsCombinedRef2SingleViewAtN: localBeatsCombinedSingleView,
-    sessionDepthWhereSelectivePromotionBeatsLocalAt500: sessionDepthWhereCombinedPromotedBeatsLocal500,
   };
 }
 
@@ -335,7 +275,7 @@ function computeCrossovers(params) {
 function buildCostModel(scaleReport, opts = {}) {
   const params = fitStrategyParameters(scaleReport, opts);
   const pageCounts = opts.pageCounts || [1, 10, 50, 100, 250, 500];
-  const strategies = ['master', 'shared', 'local', 'combined', 'combined-promoted'];
+  const strategies = ['master', 'shared', 'local'];
 
   const curves = {};
   for (const strat of strategies) {

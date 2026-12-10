@@ -129,6 +129,9 @@ use OxyHtmlConverter\Import\CssTokenizer;
 use OxyHtmlConverter\Import\DialectPayload;
 use OxyHtmlConverter\Import\DialectSanitizer;
 
+$hasPageCssDelivery = class_exists(\OxyHtmlConverter\Css\PageCssIndex::class)
+    && class_exists(\OxyHtmlConverter\Css\PageCssDelivery::class);
+
 // Optionally load Oxygen's own CSS generation/minification code read-only.
 $oxygenCssEngine = 'standalone-minifier';
 $oxygenLoadedFiles = [];
@@ -627,8 +630,11 @@ if (!is_dir($cpOutDir)) {
 $sanitizer = new DialectSanitizer();
 
 // Simulated Oxygen global selector store
-/** @var array<string, array{name: string, type: 'class'|'custom', nodes: int, css: string, bytes: int, canonicalHash: string, pages: array<string, true>}> */
+/** @var array<string, array{id: string, name: string, type: 'class'|'custom', nodes: int, css: string, bytes: int, canonicalHash: string, pages: array<string, true>}> */
 $selectorStore = [];
+/** @var array<string, array{id: string}> */
+$simulatedRegistry = [];
+$nextSelectorId = 1;
 /** @var array<string, string> */
 $variableStore = [];
 /** @var array<string, array{bytes: int, pages: array<string, true>, selectorKeys: array<string, true>}> */
@@ -699,6 +705,7 @@ foreach ($pages as $idx => $entry) {
     $pageCanonicalHashes = [];
     $pageClassCount = 0;
     $pageSelectorCssBytes = 0;
+    $pageCreatedEntries = [];
 
     foreach ($pageSelectors as $key => $sel) {
         $rendered = sim_render_oxygen_selector($sel, $oxygenCssEngine);
@@ -719,7 +726,9 @@ foreach ($pages as $idx => $entry) {
                 $totalCrossPageReuses++;
             }
         } else {
+            $selId = 'sel-' . $nextSelectorId++;
             $selectorStore[$key] = [
+                'id' => $selId,
                 'name' => $sel['name'],
                 'type' => $sel['type'],
                 'nodes' => $sel['nodes'],
@@ -728,6 +737,8 @@ foreach ($pages as $idx => $entry) {
                 'canonicalHash' => $canonHash,
                 'pages' => [$id => true],
             ];
+            $simulatedRegistry[$sel['name']] = ['id' => $selId];
+            $pageCreatedEntries[] = ['id' => $selId, 'name' => $sel['name']];
             $pageNewSelectors++;
             $pageNewBytes += $cssBytes;
         }
@@ -765,6 +776,19 @@ foreach ($pages as $idx => $entry) {
     file_put_contents($pageDir . '/post.css', $postCss);
     file_put_contents($pageDir . '/body.html', $sanitizedHtml);
 
+    // Extract HTML class tokens for real PageCssIndex::resolvePostNeededIds simulation.
+    $htmlClassMap = [];
+    if (preg_match_all('/\bclass\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $sanitizedHtml, $cm) !== false) {
+        foreach ($cm[0] as $ci => $_) {
+            $rawCls = $cm[1][$ci] !== '' ? $cm[1][$ci] : $cm[2][$ci];
+            foreach (preg_split('/\s+/', trim($rawCls)) ?: [] as $tok) {
+                if ($tok !== '') {
+                    $htmlClassMap[$tok] = true;
+                }
+            }
+        }
+    }
+
     $pageResults[] = [
         'pageNum' => $pageNum,
         'id' => $id,
@@ -789,6 +813,9 @@ foreach ($pages as $idx => $entry) {
         'newSelectorBytes' => $pageNewBytes,
         'canonicalHashes' => array_keys($pageCanonicalHashes),
         'canonicalBytesMap' => $pageCanonicalHashes,
+        'htmlClasses' => array_keys($htmlClassMap),
+        'leftoverCssRaw' => $sanitizedLeftover,
+        'createdSelectorEntries' => $pageCreatedEntries,
     ];
 
     if (isset($checkpointSet[$pageNum])) {
@@ -901,11 +928,94 @@ foreach ($pages as $idx => $entry) {
         file_put_contents($cpDir . '/selectors.css', $selectorsCssBuf);
         file_put_contents($cpDir . '/variables.css', $variablesCssBuf);
 
+        // When src/Css PageCssIndex is present in the target checkout, model real per-view
+        // delivery by running PageCssIndex::build(), resolvePostNeededIds(), and buildScopedCss().
+        $pageBundleMeanBytes = null;
+        $pageBundleMeanGzipBytes = null;
+        $pageBundleMaxBytes = null;
+        $managedSelectorsCount = 0;
+
+        if ($hasPageCssDelivery) {
+            $storeList = [];
+            $cacheStoreList = [];
+            foreach ($selectorStore as $rec) {
+                $storeList[] = ['id' => $rec['id'], 'name' => $rec['name'], 'type' => $rec['type']];
+                $cacheStoreList[] = ['id' => $rec['id'], 'css' => $rec['css']];
+            }
+            $pageCssIndex = \OxyHtmlConverter\Css\PageCssIndex::build($storeList, $simulatedRegistry);
+            $managedSet = array_fill_keys($pageCssIndex['managed'], true);
+            $managedSelectorsCount = count($pageCssIndex['managed']);
+            $sourceHash = md5($selectorsCssBuf);
+
+            $bundlesDir = $cpDir . '/bundles';
+            if (!is_dir($bundlesDir)) {
+                mkdir($bundlesDir, 0775, true);
+            }
+
+            $bundleSum = 0;
+            $bundleGzipSum = 0;
+            $bundleMax = 0;
+
+            for ($p = 0; $p < $pageNum; $p++) {
+                $pr = $pageResults[$p];
+                $metaClasses = [];
+                foreach ($pr['htmlClasses'] as $clsName) {
+                    if (isset($pageCssIndex['classes'][$clsName])) {
+                        $metaClasses[] = $pageCssIndex['classes'][$clsName];
+                    }
+                }
+                $children = [[
+                    'id' => 2,
+                    'data' => ['type' => 'OxygenElements\\Container', 'properties' => ['meta' => ['classes' => $metaClasses]]],
+                    'children' => [],
+                ]];
+                if ($pr['leftoverCssRaw'] !== '') {
+                    $children[] = [
+                        'id' => 3,
+                        'data' => ['type' => 'OxygenElements\\CssCode', 'properties' => ['content' => ['content' => ['css_code' => $pr['leftoverCssRaw']]]]],
+                        'children' => [],
+                    ];
+                }
+                $simTree = ['root' => ['id' => 1, 'data' => ['type' => 'root', 'properties' => []], 'children' => $children]];
+                $simJournal = ['createdSelectors' => $pr['createdSelectorEntries']];
+
+                $neededIds = \OxyHtmlConverter\Css\PageCssIndex::resolvePostNeededIds($simTree, $simJournal, $pageCssIndex, $cacheStoreList);
+                $scopedCss = \OxyHtmlConverter\Css\PageCssIndex::buildScopedCss($cacheStoreList, $managedSet, $neededIds);
+
+                $bundleContent = '';
+                if (trim($scopedCss) !== '') {
+                    $bKey = \OxyHtmlConverter\Css\PageCssDelivery::computeCacheKey($sourceHash, $pageCssIndex['rev'], [
+                        $p + 1 => ['tree' => (string) json_encode($simTree), 'journal' => (string) json_encode($simJournal)],
+                    ]);
+                    $bundleContent = \OxyHtmlConverter\Css\PageCssDelivery::formatBundleContent($bKey, $scopedCss);
+                }
+                file_put_contents($bundlesDir . '/' . $pr['id'] . '.css', $bundleContent);
+
+                $bBytes = strlen($bundleContent);
+                $bundleSum += $bBytes;
+                $bundleGzipSum += sim_gzip_bytes($bundleContent);
+                if ($bBytes > $bundleMax) {
+                    $bundleMax = $bBytes;
+                }
+            }
+
+            $pageBundleMeanBytes = $pageNum > 0 ? $bundleSum / $pageNum : 0.0;
+            $pageBundleMeanGzipBytes = $pageNum > 0 ? $bundleGzipSum / $pageNum : 0.0;
+            $pageBundleMaxBytes = $bundleMax;
+            $meanTotalPerView = $pageBundleMeanBytes + $variablesCssBytes + $meanPostBytes;
+            $meanTotalGzipPerView = $pageBundleMeanGzipBytes + sim_gzip_bytes($variablesCssBuf) + $meanPostGzipBytes;
+        }
+
         $checkpoints[(string) $pageNum] = [
             'pageCount' => $pageNum,
             'selectorsCssBytes' => $selectorsCssBytes,
             'selectorsCssCalibratedBytes' => (int) round($selectorsCssBytes * $calibrationFactor),
             'selectorsCssGzipBytes' => $selectorsCssGzipBytes,
+            'pageCssDeliveryActive' => $hasPageCssDelivery,
+            'pageBundleMeanBytes' => $pageBundleMeanBytes !== null ? round($pageBundleMeanBytes, 1) : null,
+            'pageBundleMeanGzipBytes' => $pageBundleMeanGzipBytes !== null ? round($pageBundleMeanGzipBytes, 1) : null,
+            'pageBundleMaxBytes' => $pageBundleMaxBytes,
+            'managedSelectorsCount' => $managedSelectorsCount,
             'variablesCssBytes' => $variablesCssBytes,
             'postCssTotalBytes' => $postSum,
             'postCssMeanBytes' => round($meanPostBytes, 1),
@@ -950,7 +1060,7 @@ foreach ($pages as $idx => $entry) {
 
 // Strip heavy canonical maps from final JSON to keep report compact
 $compactPages = array_map(static function (array $p): array {
-    unset($p['canonicalHashes'], $p['canonicalBytesMap']);
+    unset($p['canonicalHashes'], $p['canonicalBytesMap'], $p['htmlClasses'], $p['leftoverCssRaw'], $p['createdSelectorEntries']);
     return $p;
 }, $pageResults);
 

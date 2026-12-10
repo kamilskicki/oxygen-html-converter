@@ -123,6 +123,8 @@ test('fitHeapsLaw and buildCostModel produce monotonic curves and crossovers', (
   const model = buildCostModel(syntheticReport);
   assert.ok(model.crossovers.masterExceedsSourceCssAtN >= 1);
   assert.ok(model.crossovers.localBeatsMasterAtN >= 1);
+  assert.equal(model.curves.combined, undefined);
+  assert.equal(model.curves['combined-promoted'], undefined);
   const md = renderScoreboardMarkdown([syntheticReport], { costModel: model });
   assert.ok(md.includes('CSS Budget Scoreboard'));
   assert.ok(md.includes('Crossover Points'));

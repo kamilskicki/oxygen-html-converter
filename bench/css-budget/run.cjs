@@ -549,8 +549,11 @@ async function runBudgetBenchmark(opts) {
           perPage: compactPerPage,
         },
       };
+      const bundleNote = cp.pageCssDeliveryActive && cp.pageBundleMeanBytes !== null && cp.pageBundleMeanBytes !== undefined
+        ? `, bundle=${fmtBytes(cp.pageBundleMeanBytes)}`
+        : '';
       console.log(
-        `    -> N=${n}: selectors=${fmtBytes(cp.selectorsCssBytes)}, perView=${fmtBytes(cp.totalCssPerViewMeanBytes)} (${fmtRatio(cp.ratioToSourceCss)} source), unused=${fmtPct(browserMetrics.importedCssUnusedPctMean)}, FCP 4G=${browserMetrics.fcpFast4gMedianMs ?? '—'}ms`
+        `    -> N=${n}: selectors=${fmtBytes(cp.selectorsCssBytes)}${bundleNote}, perView=${fmtBytes(cp.totalCssPerViewMeanBytes)} (${fmtRatio(cp.ratioToSourceCss)} source), unused=${fmtPct(browserMetrics.importedCssUnusedPctMean)}, FCP 4G=${browserMetrics.fcpFast4gMedianMs ?? '—'}ms`
       );
     }
 
