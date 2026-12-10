@@ -42,17 +42,137 @@
         container.appendChild(ul);
     }
 
-    function buildLeftoverReasons(report, strings) {
+    var DEFAULT_OXYGEN_BREAKPOINTS = [1119, 1023, 767, 479];
+
+    var OXYGEN_FALLBACK_REASON_LABELS = {
+        flexGridOnDisplayNone: 'flex/grid properties on display:none rules',
+        incompleteBorder: 'incomplete border declarations',
+        formControlFlexWrapper: 'form controls inside flex/grid containers',
+        formControlSiblingCtx: 'sibling state rules targeting form controls',
+        flexAlignmentKeyword: 'flex-start/flex-end alignment keywords',
+        svgDataUriBackground: 'unencoded SVG data URI backgrounds',
+        emptyVarFallback: 'CSS var() with empty fallback',
+        nestedCalc: 'nested calc() expressions',
+        rtlLogicalInset: 'RTL logical inset properties'
+    };
+
+    function isExactOxygenBreakpointMedia(media, report, knownBreakpoints) {
+        var trimmed = String(media || '').trim();
+        if (!trimmed) return false;
+
+        var exactList = (report && report.breakpoints && Array.isArray(report.breakpoints.exact))
+            ? report.breakpoints.exact
+            : [];
+        for (var i = 0; i < exactList.length; i++) {
+            var item = exactList[i];
+            if (item && String(item.media || '').trim() === trimmed) {
+                return true;
+            }
+        }
+
+        var match = /^\(\s*max-width\s*:\s*(\d+)px\s*\)$/i.exec(trimmed);
+        if (!match) return false;
+
+        var width = parseInt(match[1], 10);
+        var bps = Array.isArray(knownBreakpoints) && knownBreakpoints.length > 0
+            ? knownBreakpoints
+            : DEFAULT_OXYGEN_BREAKPOINTS;
+        for (var b = 0; b < bps.length; b++) {
+            if (Number(bps[b]) === width) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function formatFallbackReasonCategory(key, strings) {
+        var customLabels = (strings && strings.oxygenFallbackReasonLabels && typeof strings.oxygenFallbackReasonLabels === 'object')
+            ? strings.oxygenFallbackReasonLabels
+            : {};
+        if (typeof customLabels[key] === 'string' && customLabels[key]) {
+            return customLabels[key];
+        }
+        if (Object.prototype.hasOwnProperty.call(OXYGEN_FALLBACK_REASON_LABELS, key)) {
+            return OXYGEN_FALLBACK_REASON_LABELS[key];
+        }
+        return String(key || '')
+            .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+            .replace(/_/g, ' ')
+            .toLowerCase();
+    }
+
+    function formatOxygenFallbackReasons(byReason, strings) {
+        if (!byReason || typeof byReason !== 'object') {
+            return '';
+        }
+        var parts = [];
+        var keys = Object.keys(byReason).sort();
+        for (var i = 0; i < keys.length; i++) {
+            var k = keys[i];
+            var count = Number(byReason[k]) || 0;
+            if (count <= 0) continue;
+            parts.push(formatFallbackReasonCategory(k, strings) + ' (' + count + ')');
+        }
+        return parts.join(', ');
+    }
+
+    function buildLeftoverReasons(report, strings, knownBreakpoints) {
         strings = strings || {};
         var reasons = [];
         var verbatim = (report && report.breakpoints && Array.isArray(report.breakpoints.verbatim)) ? report.breakpoints.verbatim : [];
-        if (verbatim.length > 0) {
-            var tpl = verbatim.length === 1
+        var exactMedia = [];
+        var unmatchedMedia = [];
+
+        for (var i = 0; i < verbatim.length; i++) {
+            var entry = verbatim[i];
+            if (!entry) continue;
+            if (isExactOxygenBreakpointMedia(entry.media, report, knownBreakpoints)) {
+                exactMedia.push(entry);
+            } else {
+                unmatchedMedia.push(entry);
+            }
+        }
+
+        var fallbacks = (report && report.oxygenFallbacks && typeof report.oxygenFallbacks === 'object')
+            ? report.oxygenFallbacks
+            : null;
+        var fallbackDeclCount = fallbacks ? (Number(fallbacks.totalDeclarations) || 0) : 0;
+
+        if (fallbackDeclCount > 0) {
+            var reasonCats = formatOxygenFallbackReasons(fallbacks.byReason, strings);
+            var fbTpl = fallbackDeclCount === 1
+                ? (strings.oxygenFallbackSingular || '1 declaration kept as custom CSS because Oxygen\'s importer would alter it')
+                : (strings.oxygenFallbackPlural || '{count} declarations kept as custom CSS because Oxygen\'s importer would alter them');
+            var fbLine = fmt(fbTpl, { count: fallbackDeclCount });
+            if (reasonCats) {
+                fbLine += ': ' + reasonCats;
+            }
+            reasons.push(fbLine);
+        } else if (exactMedia.length > 0) {
+            var exactRuleCount = 0;
+            var exactList = [];
+            for (var e = 0; e < exactMedia.length; e++) {
+                exactRuleCount += Number(exactMedia[e].rules) || 1;
+                if (exactMedia[e].media) {
+                    exactList.push(String(exactMedia[e].media));
+                }
+            }
+            var exTpl = exactRuleCount === 1
+                ? (strings.oxygenFallbackExactMediaSingular || '1 rule in an Oxygen breakpoint kept as custom CSS because Oxygen\'s importer would alter it: {list}')
+                : (strings.oxygenFallbackExactMediaPlural || '{count} rules in Oxygen breakpoints kept as custom CSS because Oxygen\'s importer would alter them: {list}');
+            reasons.push(fmt(exTpl, {
+                count: exactRuleCount,
+                list: exactList.join(', ')
+            }));
+        }
+
+        if (unmatchedMedia.length > 0) {
+            var tpl = unmatchedMedia.length === 1
                 ? (strings.unmatchedMediaSingular || '{count} media query does not match an Oxygen breakpoint: {list}')
                 : (strings.unmatchedMediaPlural || '{count} media queries do not match an Oxygen breakpoint: {list}');
             reasons.push(fmt(tpl, {
-                count: verbatim.length,
-                list: verbatim.map(function (v) { return String(v.media || ''); }).filter(Boolean).join(', ')
+                count: unmatchedMedia.length,
+                list: unmatchedMedia.map(function (v) { return String(v.media || ''); }).filter(Boolean).join(', ')
             }));
         }
         var fonts = (report && report.externalAssets && Array.isArray(report.externalAssets.fonts)) ? report.externalAssets.fonts : [];
@@ -87,7 +207,7 @@
      * and rendered independently; sandbox `report` fields (warnings, notes) are
      * treated as untrusted text and can NEVER suppress or overwrite parent facts.
      */
-    function renderAnalysisReport(container, report, strings, facts) {
+    function renderAnalysisReport(container, report, strings, facts, knownBreakpoints) {
         if (!container) return;
         strings = strings || {};
         report = report && typeof report === 'object' ? report : {};
@@ -225,7 +345,7 @@
         if (leftoverBytes === 0) {
             container.appendChild(el('p', 'ohc-report-note', strings.noIssues || 'None'));
         } else {
-            var reasons = buildLeftoverReasons(report, strings);
+            var reasons = buildLeftoverReasons(report, strings, knownBreakpoints);
             container.appendChild(el(
                 'p',
                 'ohc-report-note',

@@ -873,7 +873,7 @@
                 if (previewFrame) {
                     previewFrame.srcdoc = compiled.previewDocument;
                 }
-                reportUi.renderAnalysisReport(reportContainer, compiled.report, strings, compiled.facts);
+                reportUi.renderAnalysisReport(reportContainer, compiled.report, strings, compiled.facts, siteInfo.breakpoints);
                 var failedRes = (compiled.report && Array.isArray(compiled.report.failedResources))
                     ? compiled.report.failedResources
                     : [];
