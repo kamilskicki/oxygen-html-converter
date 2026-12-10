@@ -273,6 +273,66 @@ function createCssAndSecurityHelpers() {
   const DANGEROUS_SCHEME_RE = /^(?:javascript|vbscript):/i;
   const ANY_DATA_RE = /^data:/i;
 
+  const NAMED_HTML_ENTITIES = {
+    colon: ':',
+    tab: '\t',
+    newline: '\n',
+    amp: '&',
+    lt: '<',
+    gt: '>',
+    quot: '"',
+    apos: "'",
+    nbsp: ' ',
+    sol: '/',
+    bsol: '\\',
+  };
+
+  function decodeHtmlEntities(str) {
+    let cur = String(str || '');
+    for (let pass = 0; pass < 3; pass += 1) {
+      const next = cur
+        .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+          const cp = parseInt(hex, 16);
+          if (!Number.isFinite(cp) || cp < 0 || cp > 0x10ffff) return '';
+          try {
+            return String.fromCodePoint(cp);
+          } catch {
+            return '';
+          }
+        })
+        .replace(/&#(\d+);?/g, (_, dec) => {
+          const cp = parseInt(dec, 10);
+          if (!Number.isFinite(cp) || cp < 0 || cp > 0x10ffff) return '';
+          try {
+            return String.fromCodePoint(cp);
+          } catch {
+            return '';
+          }
+        })
+        .replace(/&([a-z]+);/gi, (m, name) => {
+          const rep = NAMED_HTML_ENTITIES[name.toLowerCase()];
+          return rep !== undefined ? rep : m;
+        });
+      if (next === cur) break;
+      cur = next;
+    }
+    return cur;
+  }
+
+  function decodeCssEscapes(str) {
+    return String(str || '')
+      .replace(/\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?/g, (_, hex) => {
+        const cp = parseInt(hex, 16);
+        if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff) return '\uFFFD';
+        try {
+          return String.fromCodePoint(cp);
+        } catch {
+          return '\uFFFD';
+        }
+      })
+      .replace(/\\([^\r\n\f0-9a-fA-F])/g, '$1');
+  }
+
   function stripControlAndWs(str) {
     // Browsers strip ASCII control chars & tabs/newlines when parsing URL schemes.
     let out = '';
@@ -295,7 +355,8 @@ function createCssAndSecurityHelpers() {
   function checkUrlSafety(rawUrl, context = 'link') {
     const raw = String(rawUrl || '').trim();
     if (!raw) return { dangerous: false, reason: null };
-    const compact = stripControlAndWs(raw);
+    const decoded = decodeHtmlEntities(raw);
+    const compact = stripControlAndWs(decoded);
     if (DANGEROUS_SCHEME_RE.test(compact)) {
       const scheme = compact.slice(0, compact.indexOf(':')).toLowerCase();
       return { dangerous: true, reason: `${scheme}: URL` };
@@ -362,33 +423,271 @@ function createCssAndSecurityHelpers() {
     });
   }
 
+  function extractBalancedCallBody(str, openParenIdx) {
+    let depth = 1;
+    let quote = null;
+    let i = openParenIdx + 1;
+    while (i < str.length && depth > 0) {
+      const ch = str[i];
+      if (quote) {
+        if (ch === '\\' && i + 1 < str.length) {
+          i += 2;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        i += 1;
+        continue;
+      }
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth -= 1;
+      i += 1;
+    }
+    return { body: str.slice(openParenIdx + 1, depth === 0 ? i - 1 : i), endIdx: i };
+  }
+
+  function splitTopLevelCommas(str) {
+    const out = [];
+    let cur = '';
+    let depth = 0;
+    let quote = null;
+    for (let i = 0; i < str.length; i += 1) {
+      const ch = str[i];
+      if (quote) {
+        cur += ch;
+        if (ch === '\\' && i + 1 < str.length) {
+          cur += str[++i];
+          continue;
+        }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        cur += ch;
+        continue;
+      }
+      if (ch === '(' || ch === '[') depth += 1;
+      else if (ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+      if (ch === ',' && depth === 0) {
+        if (cur.trim()) out.push(cur.trim());
+        cur = '';
+        continue;
+      }
+      cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+
   /**
-   * Inspect a CSS declaration value for dangerous url(...) or legacy active expressions
-   * (javascript:, vbscript:, non-image/font data:, expression(...)).
+   * Inspect a CSS declaration value for dangerous url(...), image-set(...), src(...),
+   * or legacy active expressions (javascript:, vbscript:, non-image/font data:, expression(...)).
    * Returns { safe: boolean, reasons: string[], urls: string[] }.
    */
   function inspectCssValueUrls(val) {
-    const str = String(val || '');
+    const str = String(val || '').replace(/\/\*[\s\S]*?\*\//g, '');
     const reasons = [];
     const urls = [];
-    if (/\bexpression\s*\(/i.test(str)) {
-      reasons.push('CSS expression()');
+    const addReason = (r) => {
+      if (r && !reasons.includes(r)) reasons.push(r);
+    };
+
+    const decodedForExpr = decodeCssEscapes(str);
+    if (/\bexpression\s*\(/i.test(str) || /\bexpression\s*\(/i.test(decodedForExpr)) {
+      addReason('CSS expression()');
     }
-    const urlRe = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']*))\s*\)/gi;
+
+    const urlRe = /\burl\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|([^)\s"']*))\s*\)/gi;
     let m;
     while ((m = urlRe.exec(str)) !== null) {
-      const u = (m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3] || '').trim();
+      const rawU = (m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3] || '').trim();
+      const u = decodeCssEscapes(rawU).trim();
       if (!u) continue;
       urls.push(u);
       const check = checkUrlSafety(u, 'css');
       if (check.dangerous) {
-        reasons.push(`CSS url(${check.reason})`);
+        addReason(`CSS url(${check.reason})`);
       }
     }
+
+    // CSS image-set() / -webkit-image-set() allow bare string URLs without url(...)
+    const imgSetRe = /(?:^|[^\w-])(?:-webkit-)?image-set\s*\(/gi;
+    while ((m = imgSetRe.exec(str)) !== null) {
+      const openIdx = m.index + m[0].length - 1;
+      const { body } = extractBalancedCallBody(str, openIdx);
+      for (const arg of splitTopLevelCommas(body)) {
+        const sm = arg.match(/^(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/);
+        if (!sm) continue;
+        const rawU = (sm[1] !== undefined ? sm[1] : sm[2] || '').trim();
+        const u = decodeCssEscapes(rawU).trim();
+        if (!u) continue;
+        urls.push(u);
+        const check = checkUrlSafety(u, 'css');
+        if (check.dangerous) {
+          addReason(`CSS image-set(${check.reason})`);
+        }
+      }
+    }
+
+    // CSS Values 4 src("...")
+    const srcRe = /(?:^|[^\w-])src\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')\s*\)/gi;
+    while ((m = srcRe.exec(str)) !== null) {
+      const rawU = (m[1] !== undefined ? m[1] : m[2] || '').trim();
+      const u = decodeCssEscapes(rawU).trim();
+      if (!u) continue;
+      urls.push(u);
+      const check = checkUrlSafety(u, 'css');
+      if (check.dangerous) {
+        addReason(`CSS src(${check.reason})`);
+      }
+    }
+
     return { safe: reasons.length === 0, reasons, urls };
   }
 
+  /**
+   * Make it impossible for emitted CSS text inside <style>...</style> to contain a raw '<'
+   * (prevents </style> breakout from CSSOM-decoded escapes such as content:"\3c/style\3e...").
+   */
+  function escapeCssForStyleTag(cssText) {
+    return String(cssText || '').replace(/(\\*)</g, (_, slashes) => {
+      if (slashes.length % 2 === 1) {
+        return `${slashes.slice(0, -1)}\\3c `;
+      }
+      return `${slashes}\\3c `;
+    });
+  }
+
+  /**
+   * Strip top-level @import statements from raw CSS text (used for patch CSS sanitisation).
+   * Returns { css: string, removed: string[] }.
+   */
+  function stripCssImports(cssText) {
+    const src = String(cssText || '');
+    const removed = [];
+    let out = '';
+    let i = 0;
+    let depth = 0;
+    while (i < src.length) {
+      // Preserve comments
+      if (src[i] === '/' && src[i + 1] === '*') {
+        const end = src.indexOf('*/', i + 2);
+        const stop = end === -1 ? src.length : end + 2;
+        out += src.slice(i, stop);
+        i = stop;
+        continue;
+      }
+      // Preserve strings
+      if (src[i] === '"' || src[i] === "'") {
+        const q = src[i];
+        let j = i + 1;
+        while (j < src.length) {
+          if (src[j] === '\\' && j + 1 < src.length) {
+            j += 2;
+            continue;
+          }
+          if (src[j] === q) {
+            j += 1;
+            break;
+          }
+          j += 1;
+        }
+        out += src.slice(i, j);
+        i = j;
+        continue;
+      }
+      if (src[i] === '{') {
+        depth += 1;
+        out += src[i++];
+        continue;
+      }
+      if (src[i] === '}') {
+        depth = Math.max(0, depth - 1);
+        out += src[i++];
+        continue;
+      }
+      if (depth === 0 && src[i] === '@' && /^@import\b/i.test(src.slice(i))) {
+        let j = i;
+        let q = null;
+        let paren = 0;
+        while (j < src.length) {
+          const ch = src[j];
+          if (q) {
+            if (ch === '\\' && j + 1 < src.length) {
+              j += 2;
+              continue;
+            }
+            if (ch === q) q = null;
+            j += 1;
+            continue;
+          }
+          if (ch === '"' || ch === "'") {
+            q = ch;
+            j += 1;
+            continue;
+          }
+          if (ch === '(') paren += 1;
+          else if (ch === ')') paren = Math.max(0, paren - 1);
+          else if (paren === 0 && ch === ';') {
+            j += 1;
+            break;
+          }
+          j += 1;
+        }
+        removed.push(src.slice(i, j).trim());
+        i = j;
+        continue;
+      }
+      out += src[i++];
+    }
+    return { css: out, removed };
+  }
+
+  /**
+   * Final assertion-style guard on an assembled HTML fragment:
+   * refuses any </style sequence or raw '<' inside a <style> block, any unbalanced/stray </style,
+   * and any raw <script sequence anywhere in the fragment.
+   */
+  function assertSafeFragment(fragmentHtml, opts = {}) {
+    const frag = String(fragmentHtml || '');
+    if (opts && typeof opts.cssText === 'string') {
+      if (/<\/style/i.test(opts.cssText)) {
+        throw new Error('Refused unsafe fragment: emitted CSS contains a raw "</style" sequence.');
+      }
+      if (opts.cssText.includes('<')) {
+        throw new Error('Refused unsafe fragment: emitted CSS contains a raw "<" character.');
+      }
+    }
+    const openCount = (frag.match(/<style\b[^>]*>/gi) || []).length;
+    const closeCount = (frag.match(/<\/style\s*>/gi) || []).length;
+    if (openCount !== closeCount) {
+      throw new Error(
+        `Refused unsafe fragment: unbalanced <style> tags (${openCount} open vs ${closeCount} close; possible </style breakout).`
+      );
+    }
+    const stripped = frag.replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, (_, cssBody) => {
+      if (/<\/style/i.test(cssBody) || cssBody.includes('<')) {
+        throw new Error('Refused unsafe fragment: <style> block content contains a raw "<" or "</style" sequence.');
+      }
+      return '';
+    });
+    if (/<\/style/i.test(stripped)) {
+      throw new Error('Refused unsafe fragment: stray "</style" sequence found outside <style> block.');
+    }
+    if (/<script/i.test(frag)) {
+      throw new Error('Refused unsafe fragment: assembled fragment contains a raw "<script" sequence.');
+    }
+    return frag;
+  }
+
   return {
+    decodeHtmlEntities,
+    decodeCssEscapes,
     stripControlAndWs,
     checkUrlSafety,
     isLocalRelativeAssetUrl,
@@ -396,6 +695,9 @@ function createCssAndSecurityHelpers() {
     fixGridAuto,
     convertRemToPx,
     inspectCssValueUrls,
+    escapeCssForStyleTag,
+    stripCssImports,
+    assertSafeFragment,
   };
 }
 

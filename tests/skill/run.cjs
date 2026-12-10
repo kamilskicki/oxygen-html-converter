@@ -1048,6 +1048,154 @@ async function runAll() {
       }
     });
 
+    await test('C1 regression: CSS </style> breakout impossible in preserve, merged, keyframes, and patch CSS + final guard', async () => {
+      const breakoutHtml = writeHtml(tmp, 'c1-breakout.html', `<!doctype html><html><head><style>
+        .card::after { content: "\\3c/style\\3e\\3cscript\\3e alert(1)\\3c/script\\3e"; }
+        .x { font-family: "\\3c/style\\3e\\3cimg src=x onerror=alert(2)\\3e", serif; }
+        @keyframes kfBreak { from { content: "\\3c/style\\3e\\3cscript\\3e alert(3)\\3c/script\\3e"; } to { opacity: 1; } }
+        [data-x="\\3c/style\\3e\\3cscript\\3e alert(30)\\3c/script\\3e"] { color: red; }
+      </style></head><body>
+        <div class="card">Card</div>
+        <p class="x">Font</p>
+        <div data-x="</style><script>alert(30)</script>">Attr</div>
+      </body></html>`);
+
+      const pw = shared.loadPlaywright();
+      const execPath = shared.resolveChromiumPath(pw);
+      const browser = await pw.chromium.launch({ ...(execPath ? { executablePath: execPath } : {}), headless: true, args: ['--no-sandbox'] });
+      try {
+        const page = await browser.newPage();
+        for (const mode of ['preserve', 'merged']) {
+          const res = await convert.convertHtmlToOxygen({ input: breakoutHtml, prefix: `c1${mode[0]}-`, mode, offline: true });
+          assert(!res.css.includes('<'), `${mode}: emitted CSS must never contain raw "<":\n${res.css}`);
+          assert(!/<script/i.test(res.fragment), `${mode}: fragment must never contain raw <script:\n${res.fragment}`);
+          assert(res.css.includes('\\3c /style>'), `${mode}: expected escaped \\3c in CSS:\n${res.css}`);
+
+          // Patch CSS containing </style><script> and @import must also be neutralized
+          const patched = build.applyCssPatch(
+            res.fragment,
+            '@import url("https://evil.example/p.css");\n.p::after { content: "</style><script>alert(9)</script>"; }'
+          );
+          assert(!/<script/i.test(patched), `${mode}: patched fragment must never contain <script:\n${patched}`);
+          assert(!/@import/i.test(patched), `${mode}: patched fragment must strip @import:\n${patched}`);
+
+          // Parse in real Chromium DOMParser: 0 <script> or broken-out elements
+          const activeNodes = await page.evaluate((h) => {
+            const d = new DOMParser().parseFromString(`<body>${h}`, 'text/html');
+            return [...d.querySelectorAll('script, img[onerror]')].map((el) => el.outerHTML);
+          }, patched);
+          assert.deepStrictEqual(activeNodes, [], `${mode}: Chromium DOMParser found active nodes: ${JSON.stringify(activeNodes)}`);
+        }
+      } finally {
+        await browser.close();
+      }
+
+      // Final assertion guard rejects any fragment with </style breakout or raw <script
+      assert.throws(
+        () => shared.assertSafeFragment('<style>.a{content:"</style><script>alert(1)</script>"}</style><div>x</div>'),
+        /Refused unsafe fragment/
+      );
+      assert.throws(
+        () => shared.assertSafeFragment('<style>.a{content:"<"}</style><div>x</div>'),
+        /Refused unsafe fragment/
+      );
+      assert.throws(
+        () => shared.assertSafeFragment('<style>.a{color:red}</style><div><script>alert(1)</script></div>'),
+        /Refused unsafe fragment/
+      );
+    });
+
+    await test('H1 regression: SVG SMIL animation bypass, entity/control-char URL obfuscation, body <link>, and @import removed & reported', async () => {
+      // Unit checks for entity decoding & control-char stripping in checkUrlSafety
+      assert.strictEqual(shared.checkUrlSafety('&#106;&#97;vascript:alert(1)', 'link').dangerous, true);
+      assert.strictEqual(shared.checkUrlSafety('&#x6A;ava&#x09;script&colon;alert(2)', 'link').dangerous, true);
+      assert.strictEqual(shared.checkUrlSafety('  \x01java\t\nscript:alert(3)', 'link').dangerous, true);
+      assert.strictEqual(shared.checkUrlSafety('vb&#115;cript:msgbox(1)', 'link').dangerous, true);
+      assert.strictEqual(shared.checkUrlSafety('data&#x3a;text/html,<script>1</script>', 'image').dangerous, true);
+      assert.strictEqual(shared.checkUrlSafety(SVG_LOGO_BLUE, 'image').dangerous, false);
+
+      const h1Html = writeHtml(tmp, 'h1-smil-link-import.html', `<!doctype html><html><head><style>
+        @import url("https://evil.example/a.css");
+        .ok { color: #111; }
+      </style></head><body>
+        <link rel="stylesheet" href="https://evil.example/body.css">
+        <link rel="import" href="https://evil.example/imp.html">
+        <p class="ok">Safe</p>
+        <svg width="40" height="40">
+          <a href="#"><set attributeName="href" to="javascript:alert(1)"/><circle r="10" cx="10" cy="10"/></a>
+          <a href="#"><animate attributeName="xlink:href" values="https://ok.example;javascript:alert(2)" dur="5s"/></a>
+          <rect width="10" height="10"><animateTransform attributeName="onclick" to="alert(3)"/></rect>
+          <rect width="10" height="10"><animateMotion attributeName="onbegin" to="alert(4)"/></rect>
+          <rect width="10" height="10"><animate attributeName="x" from="&#106;avascript:alert(5)" by="vbscript:alert(6)" values="0; data:text/html,hi"/></rect>
+          <rect width="10" height="10"><set attributeName="fill" to="red"/></rect>
+        </svg>
+        <a href="&#x6a;avascript:alert(7)">EntityLink</a>
+      </body></html>`);
+
+      for (const mode of ['preserve', 'merged']) {
+        const res = await convert.convertHtmlToOxygen({ input: h1Html, prefix: `h1${mode[0]}-`, mode, offline: true });
+        assert(!/@import/i.test(res.css), `${mode}: @import must not be emitted`);
+        assert(!/<link\b/i.test(res.fragment), `${mode}: body <link> must be removed:\n${res.fragment}`);
+        assert(!/attributeName="href"|attributeName="xlink:href"|attributeName="onclick"|attributeName="onbegin"/i.test(res.fragment), `${mode}: dangerous SMIL element survived:\n${res.fragment}`);
+        assert(!/javascript:|vbscript:|data:text\/html/i.test(res.fragment), `${mode}: dangerous URL scheme survived:\n${res.fragment}`);
+        // Benign SMIL <set attributeName="fill" to="red"> survives
+        assert(/attributeName="fill"/i.test(res.fragment), `${mode}: benign SMIL fill animation should survive`);
+
+        const kinds = new Set(res.report.removed_active_content.map((x) => x.kind));
+        for (const k of ['css_import', 'link_element', 'svg_animation', 'dangerous_url_attr']) {
+          assert(kinds.has(k), `${mode}: missing removed_active_content kind "${k}"; got ${[...kinds].join(', ')}`);
+        }
+        const smilRemovals = res.report.removed_active_content.filter((x) => x.kind === 'svg_animation');
+        assert.strictEqual(smilRemovals.length, 4, `${mode}: expected 4 SMIL element removals, got ${smilRemovals.length}`);
+        const linkRemovals = res.report.removed_active_content.filter((x) => x.kind === 'link_element');
+        assert.strictEqual(linkRemovals.length, 2, `${mode}: expected 2 body <link> removals, got ${linkRemovals.length}`);
+      }
+    });
+
+    await test('M4 regression: removed_active_content is accurate, carries locations, includes keyframes/image-set, and matches across preserve & merged', async () => {
+      const m4Html = writeHtml(tmp, 'm4-report.html', `<!doctype html><html><head><style>
+        @import url("https://evil.example/imp.css");
+        .bg { background: url("javascript:alert(3)"); }
+        .bg2 { background-image: -webkit-image-set("javascript:alert(4)" 1x); }
+        .bg3 { background-image: url("data:text/html,hi"); }
+        @keyframes spin { from { background: url(javascript:alert(5)); } to { opacity: 1; } }
+        .anim { animation: spin 1s; color: #111; }
+      </style></head><body>
+        <div class="bg">bg</div>
+        <div class="bg2">bg2</div>
+        <div class="bg3">bg3</div>
+        <div class="anim">an</div>
+        <div style="background:url(javascript:alert(18));color:blue">st</div>
+        <div style="background-image:url('data:text/html,x')">st2</div>
+        <template><p>tpl</p></template>
+      </body></html>`);
+
+      const rPres = await convert.convertHtmlToOxygen({ input: m4Html, prefix: 'm4-', mode: 'preserve', offline: true });
+      const rMrg = await convert.convertHtmlToOxygen({ input: m4Html, prefix: 'm4-', mode: 'merged', offline: true });
+
+      assert.deepStrictEqual(
+        rPres.report.removed_active_content,
+        rMrg.report.removed_active_content,
+        `preserve and merged removed_active_content must be identical:\npreserve=${JSON.stringify(rPres.report.removed_active_content, null, 2)}\nmerged=${JSON.stringify(rMrg.report.removed_active_content, null, 2)}`
+      );
+
+      // Expected 8 exact source items: @import + .bg + .bg2 + .bg3 + @keyframes spin from + 2 inline styles + <template>
+      assert.strictEqual(
+        rPres.report.removed_active_content.length,
+        8,
+        `expected 8 exact removals, got ${rPres.report.removed_active_content.length}: ${JSON.stringify(rPres.report.removed_active_content, null, 2)}`
+      );
+      for (const item of rPres.report.removed_active_content) {
+        assert(item.kind && item.action, `item missing kind/action: ${JSON.stringify(item)}`);
+        assert(item.location && typeof item.location === 'string', `item missing location hint: ${JSON.stringify(item)}`);
+        assert(item.element || item.attr || item.property, `item missing element/attr/property: ${JSON.stringify(item)}`);
+      }
+      assert(rPres.report.removed_active_content.some((x) => x.location.includes('@keyframes spin')));
+      assert(rPres.report.removed_active_content.some((x) => x.location === '.bg2' && x.detail.includes('image-set')));
+      const tpl = rPres.report.removed_active_content.find((x) => x.kind === 'template');
+      assert(tpl && tpl.detail === '<template>', `template detail should not repeat "removed": ${JSON.stringify(tpl)}`);
+    });
+
     await test('convert.cjs refuses meta-refresh redirect / browser error page and warns on local relative assets', async () => {
       const redirHtml = writeHtml(tmp, 'meta-refresh.html', `<!doctype html><html><head>
         <meta http-equiv="refresh" content="0;url=https://evil.example/away">

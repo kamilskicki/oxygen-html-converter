@@ -13,6 +13,7 @@ const {
   simplifyCalc,
   fixGridAuto,
   convertRemToPx,
+  assertSafeFragment,
 } = require('./shared.cjs');
 
 // Documented Oxygen 6.2 built-in breakpoints fallback when --breakpoints is omitted.
@@ -481,6 +482,7 @@ async function convertHtmlToOxygen(opts) {
         const out = [];
         for (const sheet of document.styleSheets) {
           if (!sheet.href) continue;
+          if (sheet.ownerNode && document.body && document.body.contains(sheet.ownerNode)) continue;
           try {
             void sheet.cssRules;
           } catch {
@@ -580,12 +582,15 @@ async function convertHtmlToOxygen(opts) {
         } = fontHelpers;
         const cssHelpers = new Function(`return (${cssHelpersSrc})()`)();
         const {
+          decodeHtmlEntities,
+          stripControlAndWs,
           checkUrlSafety,
           isLocalRelativeAssetUrl,
           simplifyCalc: simplifyCalcShared,
           fixGridAuto: fixGridAutoShared,
           convertRemToPx: convertRemToPxShared,
           inspectCssValueUrls,
+          escapeCssForStyleTag,
         } = cssHelpers;
 
         const quirks = {
@@ -922,7 +927,7 @@ async function convertHtmlToOxygen(opts) {
 
         const DANGEROUS_CSS_PROPS = new Set(['behavior', '-moz-binding']);
         const rootVarValues = new Map();
-        const normalizeDeclarations = (cssText, el, htmlPx, varRenameFn) => {
+        const normalizeDeclarations = (cssText, el, htmlPx, varRenameFn, { recordRemovals = false, location = '' } = {}) => {
           let txt = cssText;
           if (varRenameFn) txt = varRenameFn(txt);
           txt = simplifyCalcStr(txt);
@@ -940,17 +945,28 @@ async function convertHtmlToOxygen(opts) {
           for (const d of decls) {
             const propLower = d.prop.toLowerCase();
             if (DANGEROUS_CSS_PROPS.has(propLower)) {
-              recordRemovedActive({ kind: 'dangerous_css_prop', action: 'removed', attr: propLower, detail: `${propLower}: ${d.val.slice(0, 80)}` });
+              if (recordRemovals) {
+                recordRemovedActive({
+                  kind: 'dangerous_css_prop',
+                  action: 'removed',
+                  property: propLower,
+                  ...(location ? { location } : {}),
+                  detail: `${propLower}: ${d.val.slice(0, 80)}`,
+                });
+              }
               continue;
             }
             const urlCheck = inspectCssValueUrls(d.val);
             if (!urlCheck.safe) {
-              recordRemovedActive({
-                kind: 'dangerous_css_url',
-                action: 'removed',
-                attr: propLower,
-                detail: urlCheck.reasons.join(', '),
-              });
+              if (recordRemovals) {
+                recordRemovedActive({
+                  kind: 'dangerous_css_url',
+                  action: 'removed',
+                  property: propLower,
+                  ...(location ? { location } : {}),
+                  detail: urlCheck.reasons.join(', '),
+                });
+              }
               continue;
             }
             for (const u of urlCheck.urls) {
@@ -1055,25 +1071,209 @@ async function convertHtmlToOxygen(opts) {
           return fixGridAutoStr(formatDecls(finalDecls));
         };
 
-        // Collect all CSS rules across all readable stylesheets (including @layer, @supports, @media, @keyframes)
-        const allStyleRules = []; // { rule, mediaConds: string[] }
+        // Collect and audit all CSS rules ONCE before choosing preserve/merged mode so
+        // removed_active_content is accurate (one entry per removed source item) and identical across modes.
+        const body = document.body;
+        const htmlEl = document.documentElement;
+        const allStyleRules = []; // { rule, mediaConds: string[], sanitizedCssText: string }
         const keyframesCss = [];
         let hasTwVars = false;
         let hasMinWidthMedia = false;
 
-        const walkRules = (ruleList, mediaConds) => {
+        const auditDeclBlock = (cssBlockText, loc) => {
+          for (const d of parseDecls(cssBlockText)) {
+            const propLower = d.prop.toLowerCase();
+            if (DANGEROUS_CSS_PROPS.has(propLower)) {
+              recordRemovedActive({
+                kind: 'dangerous_css_prop',
+                action: 'removed',
+                property: propLower,
+                location: loc,
+                detail: `${propLower}: ${d.val.slice(0, 80)}`,
+              });
+              continue;
+            }
+            const urlCheck = inspectCssValueUrls(d.val);
+            if (!urlCheck.safe) {
+              recordRemovedActive({
+                kind: 'dangerous_css_url',
+                action: 'removed',
+                property: propLower,
+                location: loc,
+                detail: urlCheck.reasons.join(', '),
+              });
+            }
+          }
+        };
+
+        const walkRawCssForAudit = (cssText, mediaPrefix = '') => {
+          const clean = String(cssText || '').replace(/\/\*[\s\S]*?\*\//g, '');
+          let i = 0;
+          while (i < clean.length) {
+            while (i < clean.length && /\s/.test(clean[i])) i += 1;
+            if (i >= clean.length) break;
+
+            const start = i;
+            let quote = null;
+            let paren = 0;
+            while (i < clean.length) {
+              const ch = clean[i];
+              if (quote) {
+                if (ch === '\\' && i + 1 < clean.length) {
+                  i += 2;
+                  continue;
+                }
+                if (ch === quote) quote = null;
+                i += 1;
+                continue;
+              }
+              if (ch === '"' || ch === "'") {
+                quote = ch;
+                i += 1;
+                continue;
+              }
+              if (ch === '(') paren += 1;
+              else if (ch === ')') paren = Math.max(0, paren - 1);
+              else if (paren === 0 && (ch === '{' || ch === ';')) break;
+              i += 1;
+            }
+            const prelude = clean.slice(start, i).trim();
+            if (i >= clean.length) break;
+            if (clean[i] === ';') {
+              i += 1;
+              if (/^@import\b/i.test(prelude)) {
+                recordRemovedActive({
+                  kind: 'css_import',
+                  action: 'removed',
+                  property: '@import',
+                  location: mediaPrefix ? `${mediaPrefix} > @import` : '@import',
+                  detail: prelude.slice(0, 120),
+                });
+              }
+              continue;
+            }
+
+            const bodyStart = i + 1;
+            let depth = 1;
+            i += 1;
+            quote = null;
+            while (i < clean.length && depth > 0) {
+              const ch = clean[i];
+              if (quote) {
+                if (ch === '\\' && i + 1 < clean.length) {
+                  i += 2;
+                  continue;
+                }
+                if (ch === quote) quote = null;
+                i += 1;
+                continue;
+              }
+              if (ch === '"' || ch === "'") {
+                quote = ch;
+                i += 1;
+                continue;
+              }
+              if (ch === '{') depth += 1;
+              else if (ch === '}') depth -= 1;
+              i += 1;
+            }
+            const blockBody = clean.slice(bodyStart, depth === 0 ? i - 1 : i);
+            if (!prelude) continue;
+
+            if (prelude.startsWith('@')) {
+              if (/^@(?:media|supports|layer|container)\b/i.test(prelude)) {
+                const nextPfx = mediaPrefix ? `${mediaPrefix} > ${prelude.slice(0, 60)}` : prelude.slice(0, 60);
+                walkRawCssForAudit(blockBody, nextPfx);
+              } else if (/^@(?:-(?:webkit|moz|o)-)?keyframes\b/i.test(prelude)) {
+                // Walk keyframe step blocks (from / to / 0% / 50% ...)
+                const kfLabel = prelude.replace(/\s+/g, ' ').slice(0, 72);
+                walkRawCssForAudit(blockBody, kfLabel);
+              } else if (/^@font-face\b/i.test(prelude)) {
+                auditDeclBlock(blockBody, '@font-face');
+              }
+              continue;
+            }
+
+            const shortPrelude = prelude.replace(/\s+/g, ' ').slice(0, 80);
+            const loc = mediaPrefix ? `${mediaPrefix} ${shortPrelude}` : shortPrelude;
+            auditDeclBlock(blockBody, loc);
+          }
+        };
+
+        const sourceAuditedStyleNodes = new Set();
+        for (const stEl of document.querySelectorAll('style')) {
+          if (stEl.textContent) {
+            walkRawCssForAudit(stEl.textContent);
+          }
+          sourceAuditedStyleNodes.add(stEl);
+        }
+
+        const sanitizeDeclText = (cssText, loc, recordRemovals) => {
+          const decls = parseDecls(cssText);
+          const kept = [];
+          for (const d of decls) {
+            const propLower = d.prop.toLowerCase();
+            if (DANGEROUS_CSS_PROPS.has(propLower)) {
+              if (recordRemovals) {
+                recordRemovedActive({
+                  kind: 'dangerous_css_prop',
+                  action: 'removed',
+                  property: propLower,
+                  location: loc,
+                  detail: `${propLower}: ${d.val.slice(0, 80)}`,
+                });
+              }
+              continue;
+            }
+            const urlCheck = inspectCssValueUrls(d.val);
+            if (!urlCheck.safe) {
+              if (recordRemovals) {
+                recordRemovedActive({
+                  kind: 'dangerous_css_url',
+                  action: 'removed',
+                  property: propLower,
+                  location: loc,
+                  detail: urlCheck.reasons.join(', '),
+                });
+              }
+              continue;
+            }
+            kept.push(d);
+          }
+          return formatDecls(kept);
+        };
+
+        const sanitizeKeyframesRule = (kfRule, isSourceAudited) => {
+          const steps = [];
+          for (const step of kfRule.cssRules || []) {
+            const keyText = (step.keyText || '').trim();
+            if (!keyText) continue;
+            const loc = `@keyframes ${kfRule.name} ${keyText}`;
+            const cleaned = sanitizeDeclText(step.style ? step.style.cssText : '', loc, !isSourceAudited);
+            if (cleaned) {
+              steps.push(`  ${keyText} { ${cleaned} }`);
+            }
+          }
+          if (steps.length === 0) return '';
+          return `@keyframes ${kfRule.name} {\n${steps.join('\n')}\n}`;
+        };
+
+        const walkRules = (ruleList, mediaConds, isSourceAudited) => {
+          const mediaLabel = mediaConds.length ? `@media ${mediaConds.join(' and ')}` : '';
           for (const r of ruleList) {
             if (r instanceof CSSStyleRule) {
               for (let i = 0; i < r.style.length; i += 1) {
                 if (r.style[i].startsWith('--tw-')) hasTwVars = true;
               }
-              allStyleRules.push({ rule: r, mediaConds });
+              const loc = mediaLabel ? `${mediaLabel} ${r.selectorText.slice(0, 80)}` : r.selectorText.slice(0, 80);
+              const sanitizedCssText = sanitizeDeclText(r.style.cssText, loc, !isSourceAudited);
+              allStyleRules.push({ rule: r, mediaConds, sanitizedCssText });
             } else if (r instanceof CSSMediaRule) {
               const cond = (r.conditionText || (r.media && r.media.mediaText) || '').trim();
               if (/min-width/i.test(cond)) hasMinWidthMedia = true;
-              walkRules(r.cssRules, [...mediaConds, cond]);
+              walkRules(r.cssRules, [...mediaConds, cond], isSourceAudited);
             } else if (typeof CSSLayerBlockRule !== 'undefined' && r instanceof CSSLayerBlockRule) {
-              walkRules(r.cssRules, mediaConds);
+              walkRules(r.cssRules, mediaConds, isSourceAudited);
             } else if (typeof CSSSupportsRule !== 'undefined' && r instanceof CSSSupportsRule) {
               let supported = true;
               try {
@@ -1081,14 +1281,25 @@ async function convertHtmlToOxygen(opts) {
               } catch {
                 supported = true;
               }
-              if (supported) walkRules(r.cssRules, mediaConds);
+              if (supported) walkRules(r.cssRules, mediaConds, isSourceAudited);
               else droppedAtRules.push(`@supports ${r.conditionText}`);
             } else if (typeof CSSKeyframesRule !== 'undefined' && r instanceof CSSKeyframesRule) {
-              keyframesCss.push(r.cssText);
+              const cleanKf = sanitizeKeyframesRule(r, isSourceAudited);
+              if (cleanKf) keyframesCss.push(cleanKf);
             } else if (r instanceof CSSFontFaceRule) {
-              // Availability already verified via document.fonts / document.fonts.check()
+              if (!isSourceAudited && r.style) {
+                auditDeclBlock(r.style.cssText, '@font-face');
+              }
             } else if (r instanceof CSSImportRule) {
-              // Ignored (Google Fonts are auto-loaded by Oxygen via font-family)
+              if (!isSourceAudited) {
+                recordRemovedActive({
+                  kind: 'css_import',
+                  action: 'removed',
+                  property: '@import',
+                  location: mediaLabel ? `${mediaLabel} > @import` : '@import',
+                  detail: (r.href || r.cssText || '@import').slice(0, 120),
+                });
+              }
             } else if (typeof CSSLayerStatementRule !== 'undefined' && r instanceof CSSLayerStatementRule) {
               // Layer order declaration
             } else {
@@ -1098,13 +1309,18 @@ async function convertHtmlToOxygen(opts) {
         };
 
         for (const sheet of document.styleSheets) {
+          // Do not import CSS from <link> elements injected inside <body> (they are removed below)
+          if (sheet.ownerNode && body && body.contains(sheet.ownerNode) && (sheet.ownerNode.tagName || '').toLowerCase() === 'link') {
+            continue;
+          }
           let rulesList;
           try {
             rulesList = sheet.cssRules;
           } catch {
             continue;
           }
-          if (rulesList) walkRules(rulesList, []);
+          const isSourceAudited = Boolean(sheet.ownerNode && sourceAuditedStyleNodes.has(sheet.ownerNode));
+          if (rulesList) walkRules(rulesList, [], isSourceAudited);
         }
 
         // Detect Tailwind & choose mode
@@ -1121,9 +1337,12 @@ async function convertHtmlToOxygen(opts) {
             : REQUESTED_MODE;
 
         // Collect static limitations & sanitize hostile/active content across the entire document
-        const body = document.body;
-        const htmlEl = document.documentElement;
-        const ACTIVE_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'base', 'template']);
+        const ACTIVE_TAGS = new Set(['script', 'iframe', 'object', 'embed', 'portal', 'base', 'template']);
+        const SMIL_ANIM_TAGS = new Set(['set', 'animate', 'animatetransform', 'animatemotion']);
+        const SMIL_VALUE_ATTRS = new Set(['to', 'from', 'by', 'values']);
+        const BODY_LINK_ACTIVE_RELS = new Set([
+          'stylesheet', 'import', 'preload', 'modulepreload', 'prefetch', 'prerender', 'manifest', 'dns-prefetch', 'preconnect',
+        ]);
         const URL_ATTRS = new Set([
           'href', 'src', 'action', 'formaction', 'xlink:href', 'poster', 'data', 'srcset', 'ping', 'background',
         ]);
@@ -1132,6 +1351,40 @@ async function convertHtmlToOxygen(opts) {
         let scriptCount = 0;
         let noscriptCount = 0;
         let strippedEventHandlers = 0;
+
+        const shortElementPath = (el, rootLabel = 'body') => {
+          const parts = [];
+          let cur = el;
+          let depth = 0;
+          while (cur && cur.nodeType === 1 && depth < 4) {
+            const tag = (cur.localName || cur.tagName || '').toLowerCase();
+            if (cur === body || cur === document.head) {
+              parts.unshift(tag);
+              break;
+            }
+            let seg = tag;
+            if (cur.id && /^[A-Za-z0-9_-]{1,32}$/.test(cur.id)) {
+              seg += `#${cur.id}`;
+            } else {
+              const clsAttr = typeof cur.getAttribute === 'function' ? (cur.getAttribute('class') || '').trim() : '';
+              const firstCls = clsAttr.split(/\s+/).find((c) => /^[A-Za-z0-9_-]{1,24}$/.test(c));
+              if (firstCls) {
+                seg += `.${firstCls}`;
+              } else if (cur.parentElement) {
+                const sibs = [...cur.parentElement.children].filter(
+                  (x) => (x.localName || x.tagName || '').toLowerCase() === tag
+                );
+                if (sibs.length > 1) seg += `:nth-of-type(${sibs.indexOf(cur) + 1})`;
+              }
+            }
+            parts.unshift(seg);
+            cur = cur.parentElement;
+            depth += 1;
+          }
+          if (parts.length === 0) return rootLabel;
+          if (parts[0] !== rootLabel && rootLabel === 'template') parts.unshift('template');
+          return parts.join(' > ').slice(0, 96);
+        };
 
         // Parse srcset candidates safely (handling commas inside data: URIs)
         const parseSrcsetCandidates = (raw) => {
@@ -1163,13 +1416,62 @@ async function convertHtmlToOxygen(opts) {
           return out;
         };
 
+        const sanitizeInlineStyleAttr = (el, tag, elLoc, mutate) => {
+          const rawStyle = el.getAttribute('style');
+          if (!rawStyle || !rawStyle.trim()) return;
+          const decls = parseDecls(rawStyle);
+          if (!decls.length) return;
+          const kept = [];
+          let changed = false;
+          for (const d of decls) {
+            const propLower = d.prop.toLowerCase();
+            if (DANGEROUS_CSS_PROPS.has(propLower)) {
+              changed = true;
+              recordRemovedActive({
+                kind: 'dangerous_css_prop',
+                action: 'removed',
+                element: tag,
+                attr: 'style',
+                property: propLower,
+                location: `${elLoc}[style]`,
+                detail: `${propLower}: ${d.val.slice(0, 80)}`,
+              });
+              continue;
+            }
+            const urlCheck = inspectCssValueUrls(d.val);
+            if (!urlCheck.safe) {
+              changed = true;
+              recordRemovedActive({
+                kind: 'dangerous_css_url',
+                action: 'removed',
+                element: tag,
+                attr: 'style',
+                property: propLower,
+                location: `${elLoc}[style]`,
+                detail: urlCheck.reasons.join(', '),
+              });
+              continue;
+            }
+            kept.push(d);
+          }
+          if (mutate && changed) {
+            if (kept.length > 0) el.setAttribute('style', formatDecls(kept));
+            else el.removeAttribute('style');
+          }
+        };
+
         const auditAndSanitizeNode = (rootNode, { mutate, location }) => {
           const toRemove = [];
           const walkDom = (node) => {
             if (!node || !node.childNodes) return;
             for (const child of [...node.childNodes]) {
+              if (child.nodeType === 8) {
+                if (mutate) toRemove.push(child);
+                continue;
+              }
               if (child.nodeType !== 1) continue;
               const tag = (child.localName || child.tagName || '').toLowerCase();
+              const elLoc = shortElementPath(child, location);
 
               if (tag === 'script') {
                 scriptCount += 1;
@@ -1177,6 +1479,7 @@ async function convertHtmlToOxygen(opts) {
                   kind: 'script',
                   action: 'removed',
                   element: 'script',
+                  location: elLoc,
                   detail: location === 'template' ? '<script> inside <template>' : `<script> in <${location}>`,
                 });
                 if (mutate) toRemove.push(child);
@@ -1187,12 +1490,13 @@ async function convertHtmlToOxygen(opts) {
                 if (mutate) toRemove.push(child);
                 continue;
               }
-              if (tag === 'iframe' || tag === 'object' || tag === 'embed' || tag === 'base') {
+              if (tag === 'iframe' || tag === 'object' || tag === 'embed' || tag === 'portal' || tag === 'base') {
                 const detailAttr = child.getAttribute('src') || child.getAttribute('data') || child.getAttribute('href') || '';
                 recordRemovedActive({
                   kind: tag,
                   action: 'removed',
                   element: tag,
+                  location: elLoc,
                   detail: detailAttr ? `<${tag}> (${detailAttr.slice(0, 80)})` : `<${tag}>`,
                 });
                 if (mutate) toRemove.push(child);
@@ -1206,6 +1510,7 @@ async function convertHtmlToOxygen(opts) {
                   action: 'removed',
                   element: 'meta',
                   attr: 'http-equiv',
+                  location: elLoc,
                   detail: `${eqVal}${contentVal ? `: ${contentVal.slice(0, 60)}` : ''}`,
                 });
                 if (mutate) toRemove.push(child);
@@ -1219,7 +1524,8 @@ async function convertHtmlToOxygen(opts) {
                   kind: 'template',
                   action: 'removed',
                   element: 'template',
-                  detail: '<template> removed',
+                  location: elLoc,
+                  detail: '<template>',
                 });
                 if (mutate) toRemove.push(child);
                 continue;
@@ -1227,6 +1533,59 @@ async function convertHtmlToOxygen(opts) {
               if (tag === 'style' && location === 'body') {
                 if (mutate) toRemove.push(child);
                 continue;
+              }
+              if (tag === 'link' && location === 'body') {
+                const relRaw = (child.getAttribute('rel') || '').trim().toLowerCase();
+                const relTokens = relRaw.split(/\s+/).filter(Boolean);
+                const hrefVal = (child.getAttribute('href') || '').trim();
+                const isExternalHost = /^(?:https?:)?\/\//i.test(hrefVal);
+                const isDangerousHref = checkUrlSafety(hrefVal, 'link').dangerous;
+                const isActiveRel = relTokens.some((rt) => BODY_LINK_ACTIVE_RELS.has(rt));
+                if (isActiveRel || isExternalHost || isDangerousHref) {
+                  recordRemovedActive({
+                    kind: 'link_element',
+                    action: 'removed',
+                    element: 'link',
+                    attr: 'href',
+                    location: elLoc,
+                    detail: `<link${relRaw ? ` rel="${relRaw}"` : ''}${hrefVal ? ` href="${hrefVal.slice(0, 80)}"` : ''}>`,
+                  });
+                  if (mutate) toRemove.push(child);
+                  continue;
+                }
+              }
+
+              // SVG SMIL animation elements targeting href / xlink:href / on* attributes
+              if (SMIL_ANIM_TAGS.has(tag)) {
+                let targetAttrName = '';
+                for (const a of [...child.attributes]) {
+                  if (a.name.toLowerCase() === 'attributename') {
+                    targetAttrName = String(a.value || '');
+                    break;
+                  }
+                }
+                const normTarget = stripControlAndWs(decodeHtmlEntities(targetAttrName)).toLowerCase();
+                if (
+                  normTarget === 'href' ||
+                  normTarget.endsWith(':href') ||
+                  /^on[a-z]+$/i.test(normTarget)
+                ) {
+                  recordRemovedActive({
+                    kind: 'svg_animation',
+                    action: 'removed',
+                    element: tag,
+                    attr: 'attributeName',
+                    location: elLoc,
+                    detail: `<${tag} attributeName="${targetAttrName.trim().slice(0, 60)}">`,
+                  });
+                  if (mutate) toRemove.push(child);
+                  continue;
+                }
+              }
+
+              // Sanitize inline style="" ONCE before mode branching
+              if (location === 'body' && child.hasAttribute('style')) {
+                sanitizeInlineStyleAttr(child, tag, elLoc, mutate);
               }
 
               // Sanitize attributes on EVERY element (including inside <svg> and <math>)
@@ -1239,11 +1598,54 @@ async function convertHtmlToOxygen(opts) {
                     action: 'removed',
                     element: tag,
                     attr: attrLower,
+                    location: elLoc,
                     detail: `${tag}[${attrLower}]`,
                   });
                   if (mutate) child.removeAttribute(attr.name);
                   continue;
                 }
+
+                // SMIL animation value attributes (to, from, by, values) carrying dangerous URL schemes
+                if (SMIL_VALUE_ATTRS.has(attrLower)) {
+                  const rawVal = (attr.value || '').trim();
+                  if (!rawVal) continue;
+                  if (attrLower === 'values') {
+                    const segs = rawVal.split(';');
+                    const badReasons = [];
+                    for (const seg of segs) {
+                      const chk = checkUrlSafety(seg, 'link');
+                      if (chk.dangerous && !badReasons.includes(chk.reason)) {
+                        badReasons.push(chk.reason);
+                      }
+                    }
+                    if (badReasons.length > 0) {
+                      recordRemovedActive({
+                        kind: 'dangerous_url_attr',
+                        action: 'removed',
+                        element: tag,
+                        attr: 'values',
+                        location: elLoc,
+                        detail: `${tag}[values]: ${badReasons.join(', ')}`,
+                      });
+                      if (mutate) child.removeAttribute(attr.name);
+                    }
+                  } else {
+                    const chk = checkUrlSafety(rawVal, 'link');
+                    if (chk.dangerous) {
+                      recordRemovedActive({
+                        kind: 'dangerous_url_attr',
+                        action: 'removed',
+                        element: tag,
+                        attr: attrLower,
+                        location: elLoc,
+                        detail: `${tag}[${attrLower}]: ${chk.reason}`,
+                      });
+                      if (mutate) child.removeAttribute(attr.name);
+                    }
+                  }
+                  continue;
+                }
+
                 const localLower = (attr.localName || attrLower).toLowerCase();
                 const isUrlAttr = URL_ATTRS.has(attrLower) || (attrLower.endsWith(':href') && localLower === 'href');
                 if (!isUrlAttr) continue;
@@ -1264,6 +1666,7 @@ async function convertHtmlToOxygen(opts) {
                         action: 'removed',
                         element: tag,
                         attr: 'srcset',
+                        location: elLoc,
                         detail: `${tag}[srcset]: ${chk.reason}`,
                       });
                     } else {
@@ -1293,6 +1696,7 @@ async function convertHtmlToOxygen(opts) {
                         action: 'removed',
                         element: tag,
                         attr: 'ping',
+                        location: elLoc,
                         detail: `${tag}[ping]: ${chk.reason}`,
                       });
                     } else {
@@ -1318,6 +1722,7 @@ async function convertHtmlToOxygen(opts) {
                     action: 'removed',
                     element: tag,
                     attr: attrLower,
+                    location: elLoc,
                     detail: `${tag}[${attrLower}]: ${chk.reason}`,
                   });
                   if (mutate) {
@@ -1335,6 +1740,7 @@ async function convertHtmlToOxygen(opts) {
                       action: 'flagged',
                       element: tag,
                       attr: attrLower,
+                      location: elLoc,
                       detail: rawVal.slice(0, 120),
                     });
                   }
@@ -1353,21 +1759,24 @@ async function convertHtmlToOxygen(opts) {
           for (const rem of toRemove) rem.remove();
         };
 
-        // Audit <head> active elements (base, meta http-equiv, script, iframe/object/embed/template)
+        // Audit <head> active elements (base, meta http-equiv, script, iframe/object/embed/portal/template)
         if (document.head) {
           auditAndSanitizeNode(document.head, { mutate: false, location: 'head' });
         }
-        // Sanitize <body> attributes (on*, background) and remove/neutralise active content inside <body>
+        // Sanitize <body> attributes (on*, background, inline style) and remove/neutralise active content inside <body>
+        if (body.hasAttribute('style')) {
+          sanitizeInlineStyleAttr(body, 'body', 'body', true);
+        }
         for (const attr of [...body.attributes]) {
           const al = attr.name.toLowerCase();
           if (/^on[a-z]+$/i.test(al)) {
             strippedEventHandlers += 1;
-            recordRemovedActive({ kind: 'event_handler', action: 'removed', element: 'body', attr: al, detail: `body[${al}]` });
+            recordRemovedActive({ kind: 'event_handler', action: 'removed', element: 'body', attr: al, location: 'body', detail: `body[${al}]` });
             body.removeAttribute(attr.name);
           } else if (al === 'background') {
             const chk = checkUrlSafety(attr.value, 'image');
             if (chk.dangerous) {
-              recordRemovedActive({ kind: 'dangerous_url_attr', action: 'removed', element: 'body', attr: al, detail: `body[${al}]: ${chk.reason}` });
+              recordRemovedActive({ kind: 'dangerous_url_attr', action: 'removed', element: 'body', attr: al, location: 'body', detail: `body[${al}]: ${chk.reason}` });
               body.removeAttribute(attr.name);
             }
           }
@@ -1770,13 +2179,13 @@ async function convertHtmlToOxygen(opts) {
             }
           };
 
-          for (const { rule, mediaConds } of allStyleRules) {
+          for (const { rule, mediaConds, sanitizedCssText } of allStyleRules) {
             const range = parseMediaRange(mediaConds);
             if (!range) {
               if (mediaConds.length) droppedMedia.push(mediaConds.join(' and '));
               continue;
             }
-            const decls = parseDecls(rule.style.cssText);
+            const decls = parseDecls(sanitizedCssText);
             if (!decls.length) continue;
             let matchedAnyEl = false;
 
@@ -1992,7 +2401,6 @@ async function convertHtmlToOxygen(opts) {
               for (const d of r.decls) {
                 if (d.prop.startsWith('--')) continue;
                 if (DANGEROUS_CSS_PROPS.has(d.prop.toLowerCase())) {
-                  recordRemovedActive({ kind: 'dangerous_css_prop', action: 'removed', attr: d.prop.toLowerCase(), detail: `${d.prop}: ${d.val.slice(0, 80)}` });
                   continue;
                 }
                 if (r.star) {
@@ -2010,7 +2418,6 @@ async function convertHtmlToOxygen(opts) {
                 if (el === body && r.spec >= 0 && r.spec < 100 && d.val === 'inherit') continue;
                 const urlCheck = inspectCssValueUrls(v);
                 if (!urlCheck.safe) {
-                  recordRemovedActive({ kind: 'dangerous_css_url', action: 'removed', attr: d.prop.toLowerCase(), detail: urlCheck.reasons.join(', ') });
                   continue;
                 }
                 for (const u of urlCheck.urls) {
@@ -2193,7 +2600,7 @@ async function convertHtmlToOxygen(opts) {
 
           // Serialize clean HTML fragment
           const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
-          const escAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+          const escAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           const escText = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           const BOOL_ATTRS = new Set(['hidden', 'open', 'disabled', 'checked', 'selected', 'required', 'readonly', 'multiple', 'novalidate']);
 
@@ -2226,14 +2633,14 @@ async function convertHtmlToOxygen(opts) {
             for (const n of el.childNodes) {
               if (n.nodeType === 3) {
                 s += wrapDirectText && n.textContent.trim() ? `<span>${escText(n.textContent)}</span>` : escText(n.textContent);
-              } else if (n.nodeType === 1 && !['SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'BASE', 'TEMPLATE'].includes(n.tagName)) s += serialize(n);
+              } else if (n.nodeType === 1 && !['SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'PORTAL', 'BASE', 'TEMPLATE'].includes(n.tagName)) s += serialize(n);
             }
             return `${s}</${tag}>`;
           };
 
           let inner = '';
           for (const n of body.childNodes) {
-            if (n.nodeType === 1 && !['SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'BASE', 'TEMPLATE'].includes(n.tagName)) inner += serialize(n);
+            if (n.nodeType === 1 && !['SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'PORTAL', 'BASE', 'TEMPLATE'].includes(n.tagName)) inner += serialize(n);
             else if (n.nodeType === 3 && n.textContent.trim()) inner += escText(n.textContent);
           }
 
@@ -2244,7 +2651,7 @@ async function convertHtmlToOxygen(opts) {
             (wrapLang ? ` lang="${escAttr(wrapLang)}"` : '');
           const wrapCls = classOf.get(body) || WRAP;
           const htmlFrag = `<div class="${wrapCls}"${wrapAttrs}>${inner}</div>`;
-          const cssOut = cssChunks.join('\n');
+          const cssOut = escapeCssForStyleTag(cssChunks.join('\n'));
 
           return {
             mode: 'merged',
@@ -2392,7 +2799,7 @@ async function convertHtmlToOxygen(opts) {
         const recs = []; // stateless emitted rules for cascade-order check
         let srcOrder = 0;
 
-        for (const { rule, mediaConds } of allStyleRules) {
+        for (const { rule, mediaConds, sanitizedCssText } of allStyleRules) {
           const bpInfo = bpInfoForCond(mediaConds);
           const bpIdx = bpInfo.bpIdx;
           if (bpIdx < 0) {
@@ -2416,12 +2823,6 @@ async function convertHtmlToOxygen(opts) {
                 if (p.startsWith('--')) {
                   const varUrlCheck = inspectCssValueUrls(v);
                   if (!varUrlCheck.safe) {
-                    recordRemovedActive({
-                      kind: 'dangerous_css_url',
-                      action: 'removed',
-                      attr: p,
-                      detail: varUrlCheck.reasons.join(', '),
-                    });
                     continue;
                   }
                   for (const u of varUrlCheck.urls) {
@@ -2459,7 +2860,7 @@ async function convertHtmlToOxygen(opts) {
             if (/^(\*|::)/.test(sel)) continue;
 
             if (sel === 'body') {
-              const norm = normalizeDeclarations(rule.style.cssText, body, htmlPx, renameVars);
+              const norm = normalizeDeclarations(sanitizedCssText, body, htmlPx, renameVars);
               addRule('.' + WRAP, bpIdx, norm, true);
               continue;
             }
@@ -2473,7 +2874,7 @@ async function convertHtmlToOxygen(opts) {
               } catch {
                 el0 = null;
               }
-              const norm = normalizeDeclarations(rule.style.cssText, el0, htmlPx, renameVars);
+              const norm = normalizeDeclarations(sanitizedCssText, el0, htmlPx, renameVars);
               const prefixed = sel.replace(/^\./, '.' + P);
               addRule(prefixed, bpIdx, norm, false);
               if (!/:/.test(sel)) {
@@ -2514,7 +2915,7 @@ async function convertHtmlToOxygen(opts) {
             if (!els.length) continue;
 
             if (els.length === 1 && els[0] === wrapper) {
-              const norm = normalizeDeclarations(rule.style.cssText, body, htmlPx, renameVars);
+              const norm = normalizeDeclarations(sanitizedCssText, body, htmlPx, renameVars);
               addRule('.' + WRAP + state, bpIdx, norm, true);
               continue;
             }
@@ -2525,7 +2926,7 @@ async function convertHtmlToOxygen(opts) {
               synthByKey.set(matchClean, cls);
               for (const el of els) pendingClasses.push([el, cls]);
             }
-            const norm = normalizeDeclarations(rule.style.cssText, els[0], htmlPx, renameVars);
+            const norm = normalizeDeclarations(sanitizedCssText, els[0], htmlPx, renameVars);
             addRule(`${ancState}.${cls}${state}`, bpIdx, norm, false);
             if (!state && !ancState) {
               recs.push({ key: '.' + cls, bpIdx, text: norm, spec: specOf(sel), order: srcOrder++, els });
@@ -2830,14 +3231,14 @@ async function convertHtmlToOxygen(opts) {
           cssOut.push(`${BANDS[bi].mediaQuery} {\n${rs.map((r) => '  ' + emit(r)).join('\n')}\n}`);
         }
 
-        const escAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+        const escAttr = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         const wrapAttrs =
           ` ${MARKER_PREFIX_ATTR}="${escAttr(P)}"` +
           ` ${MARKER_COLLECTION_ATTR}="${escAttr(COLLECTION)}"` +
           (wrapDir ? ` dir="${escAttr(wrapDir)}"` : '') +
           (wrapLang ? ` lang="${escAttr(wrapLang)}"` : '');
         const htmlFrag = `<div class="${WRAP}"${wrapAttrs}>${wrapper.innerHTML}</div>`.replace(/\n\s*\n/g, '\n');
-        const cssText = cssOut.join('\n');
+        const cssText = escapeCssForStyleTag(cssOut.join('\n'));
 
         return {
           mode: 'preserve',
@@ -2890,6 +3291,9 @@ async function convertHtmlToOxygen(opts) {
         cssHelpersSrc: createCssAndSecurityHelpers.toString(),
       }
     );
+
+    // Final hard assertion guard: refuse to emit any </style breakout, raw '<' in CSS, or <script anywhere.
+    assertSafeFragment(result.fragment, { cssText: result.css });
 
     const removedActive = Array.isArray(result.removed_active_content) ? result.removed_active_content : [];
     const localAssets = Array.isArray(result.local_assets) ? result.local_assets : [];

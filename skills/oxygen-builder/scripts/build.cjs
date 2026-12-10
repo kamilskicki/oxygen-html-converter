@@ -10,6 +10,9 @@ const {
   extractSkillMarkerFromTree,
   selectorMatchesPrefix,
   detectPrefixCollisions,
+  escapeCssForStyleTag,
+  stripCssImports,
+  assertSafeFragment,
 } = require('./shared.cjs');
 
 function usage() {
@@ -150,15 +153,17 @@ function parseArgs(argv) {
 }
 
 function applyCssPatch(fragmentHtml, cssText) {
-  const patch = String(cssText || '').trim();
-  if (!patch) return String(fragmentHtml || '');
+  const { css: noImports } = stripCssImports(String(cssText || ''));
+  const patch = escapeCssForStyleTag(noImports).trim();
+  if (!patch) return assertSafeFragment(String(fragmentHtml || ''));
   const html = String(fragmentHtml || '');
   const lower = html.toLowerCase();
   const closeIdx = lower.lastIndexOf('</style>');
-  if (closeIdx !== -1) {
-    return `${html.slice(0, closeIdx)}\n${patch}\n${html.slice(closeIdx)}`;
-  }
-  return `<style>\n${patch}\n</style>\n${html}`;
+  const out =
+    closeIdx !== -1
+      ? `${html.slice(0, closeIdx)}\n${patch}\n${html.slice(closeIdx)}`
+      : `<style>\n${patch}\n</style>\n${html}`;
+  return assertSafeFragment(out);
 }
 
 function loadConvertArtifact(inputPath) {
@@ -587,6 +592,7 @@ async function buildPage(opts) {
     html = applyCssPatch(html, fs.readFileSync(absPatch, 'utf8'));
     appliedPatches.push(absPatch);
   }
+  assertSafeFragment(html);
 
   const rawPrefix = opts.prefix || (report && report.prefix) || null;
   let prefix = rawPrefix ? validateStrictPrefix(rawPrefix, '--prefix') : null;
