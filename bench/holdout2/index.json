@@ -1,0 +1,28 @@
+{
+  "pages": [
+    {
+      "id": "21-tw-museum",
+      "file": "pages/21-tw-museum.html",
+      "kind": "tw",
+      "notes": "Light Tailwind Play CDN museum with exhibition cards and admissions table."
+    },
+    {
+      "id": "22-tw-saas-dark",
+      "file": "pages/22-tw-saas-dark.html",
+      "kind": "tw",
+      "notes": "Dark Tailwind Play CDN SaaS with arbitrary widths and grid tracks, responsive variants, gradients, rings and group hover."
+    },
+    {
+      "id": "23-css-hotel",
+      "file": "pages/23-css-hotel.html",
+      "kind": "css",
+      "notes": "Boutique hotel with sticky navigation, named grid areas and breakpoints at 1180px, 860px and 540px."
+    },
+    {
+      "id": "24-css-conference",
+      "file": "pages/24-css-conference.html",
+      "kind": "css",
+      "notes": "Conference with speaker cards, schedule table, separate pricing, disclosure FAQ and four-column footer."
+    }
+  ]
+}

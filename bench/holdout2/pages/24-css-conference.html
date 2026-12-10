@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2236%22%20height%3D%2236%22%20viewBox%3D%220%200%2036%2036%22%3E%3Crect%20width%3D%2236%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%23174e62%22%2F%3E%3Ctext%20x%3D%2218%22%20y%3D%2226%22%20text-anchor%3D%22middle%22%20fill%3D%22white%22%20font-size%3D%2224%22%20font-family%3D%22Georgia%22%3ES%3C%2Ftext%3E%3C%2Fsvg%3E">
+  <title>Systems Assembly | Build systems your team can run</title>
+  <style>
+:root { --paper: #edf4f3; --ink: #172f3a; --accent: #174e62; --surface: #fbfdf8; --line: color-mix(in srgb, var(--ink) 24%, transparent); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.6 system-ui, sans-serif; }
+a { color: inherit; text-underline-offset: .25em; }
+img { display: block; max-width: 100%; }
+h1, h2, h3, p, figure, blockquote { margin: 0; }
+h1, h2 { font-family: Georgia, serif; line-height: 1.03; font-weight: 500; }
+h1 { font-size: clamp(2.7rem, 6vw, 6rem); letter-spacing: -.05em; }
+h2 { font-size: clamp(2rem, 4vw, 3.75rem); margin-block-end: 1.4rem; }
+h3 { line-height: 1.25; }
+.wrap { width: min(100% - 3rem, 76rem); margin-inline: auto; }
+header { position: sticky; inset-block-start: 0; z-index: 1; background: var(--paper); border-block-end: 1px solid var(--line); }
+.bar, .brand, .nav, .navlinks { display: flex; align-items: center; }
+.bar { justify-content: space-between; min-height: 4.5rem; gap: 1rem; }
+.brand { gap: .65rem; font-weight: 750; text-decoration: none; }
+.navlinks { gap: 1.35rem; }
+.menu { display: none; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: .4rem; padding: .3rem .66rem; font-size: 1.4rem; }
+.hero { display: grid; grid-template-areas: "copy image"; grid-template-columns: 1fr 1.1fr; align-items: center; gap: clamp(1.5rem, 5vw, 5rem); padding-block: clamp(2rem, 7vw, 6rem); }
+.hero-copy { grid-area: copy; display: grid; gap: 1rem; justify-items: start; }
+.hero-art { grid-area: image; }
+.eyebrow { color: var(--accent); font-weight: 700; }
+.button { display: inline-block; background: var(--accent); color: white; text-decoration: none; font-weight: 700; padding: .65rem 1rem; border-radius: .35rem; }
+.hero-art img, .card img { width: 100%; aspect-ratio: 12 / 7; height: auto; object-fit: cover; border-radius: .5rem; }
+.band { padding-block: clamp(2rem, 5vw, 4rem); border-block-start: 1px solid var(--line); scroll-margin-top: 5rem; }
+.tiles, .quotes, .prices, .footer-grid { display: grid; gap: 1rem; }
+.tiles, .prices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.quotes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.card, blockquote, .price { background: var(--surface); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem; }
+.card img { margin-block-end: .85rem; }
+:is(.card, .price) p { margin-block-start: .45rem; }
+.facts { padding-inline-start: 1.2rem; margin-block: .5rem; }
+cite { display: block; margin-block-start: .65rem; font-style: normal; font-size: .9rem; }
+table { width: 100%; border-collapse: collapse; background: var(--surface); }
+th, td { padding: .75rem; text-align: start; border-block-end: 1px solid var(--line); }
+th { color: var(--accent); }
+details { border-block-end: 1px solid var(--line); padding-block: .75rem; }
+details p { margin-block-start: .5rem; }
+summary { font-weight: 700; cursor: pointer; }
+footer { border-block-start: 1px solid var(--line); background: var(--surface); padding-block: max(2rem, 4vw); }
+.footer-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.footer-grid :where(h3, p) { margin-block-end: .4rem; }
+.footer-grid a { display: block; }
+.legal { margin-block-start: 1.5rem; }
+@media (max-width: 1180px) { .wrap { width: min(100% - 2.5rem, 68rem); } }
+@media (max-width: 860px) { .hero { grid-template-columns: 1fr 1fr; gap: 1.25rem; } }
+@media (max-width: 767px) { .navlinks { display: none; } .menu { display: block; } .hero { grid-template-areas: "copy" "image"; grid-template-columns: 1fr; } .tiles, .prices { grid-template-columns: 1fr; } }
+@media (max-width: 540px) { .wrap { width: calc(100% - 2rem); } .quotes { grid-template-columns: 1fr; } .footer-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } th, td { padding: .55rem .4rem; } }
+
+.card img { aspect-ratio: 4 / 3; object-position: center 38%; }
+</style>
+</head>
+<body>
+  <header id="top">
+    <div class="wrap">
+      <div class="bar">
+        <a href="#top" class="brand"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2236%22%20height%3D%2236%22%20viewBox%3D%220%200%2036%2036%22%3E%3Crect%20width%3D%2236%22%20height%3D%2236%22%20rx%3D%228%22%20fill%3D%22%23174e62%22%2F%3E%3Ctext%20x%3D%2218%22%20y%3D%2226%22%20text-anchor%3D%22middle%22%20fill%3D%22white%22%20font-size%3D%2224%22%20font-family%3D%22Georgia%22%3ES%3C%2Ftext%3E%3C%2Fsvg%3E" width="36" height="36" alt=""><span>Systems Assembly</span></a>
+        <nav aria-label="Main navigation" class="nav">
+          <div class="navlinks"><a href="#explore">Explore</a>
+<a href="#rates">Thursday schedule</a>
+<a href="#faq">FAQ</a></div>
+          <button type="button" aria-label="Menu" class="menu">☰</button>
+        </nav>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section>
+      <div class="wrap">
+        <div class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">17 September · Manchester Central</p>
+            <h1>Build systems your team can run</h1>
+            <p>A one-day conference on keeping software reliable through growth, migrations and handovers. Bring the questions you are still working through.</p>
+            <a href="#tickets" class="button">See ticket prices</a>
+          </div>
+          <figure class="hero-art">
+            <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23b8dbd4%22%2F%3E%3Cpath%20d%3D%22M0%200h720v125L0%20420z%22%20fill%3D%22%23143d50%22%2F%3E%3Cpath%20d%3D%22M0%20420%20720%20125v295z%22%20fill%3D%22%23226779%22%2F%3E%3Cpath%20d%3D%22m0%20397%20720-294m-720%20258%20720-294m-720%20258%20720-294%22%20stroke%3D%22%2391cfbb%22%20stroke-width%3D%223%22%2F%3E%3Ccircle%20cx%3D%22558%22%20cy%3D%22270%22%20r%3D%2276%22%20fill%3D%22%23f7dc9e%22%2F%3E%3C%2Fsvg%3E" alt="Geometric conference artwork" width="720" height="420">
+          </figure>
+        </div>
+      </div>
+    </section>
+    <section id="explore" class="band">
+      <div class="wrap">
+        <h2>Meet the speakers</h2>
+        <div class="tiles">
+          <article class="card">
+          <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23bbd7cb%22%2F%3E%3Ccircle%20cx%3D%22360%22%20cy%3D%22170%22%20r%3D%22152%22%20fill%3D%22%23fff%22%20opacity%3D%22.22%22%2F%3E%3Cpath%20d%3D%22M166%20420q21-137%20194-139%20157%200%20194%20139%22%20fill%3D%22%23674456%22%2F%3E%3Crect%20x%3D%22331%22%20y%3D%22224%22%20width%3D%2257%22%20height%3D%2274%22%20rx%3D%2219%22%20fill%3D%22%23ac6950%22%2F%3E%3Cellipse%20cx%3D%22360%22%20cy%3D%22177%22%20rx%3D%2272%22%20ry%3D%2292%22%20fill%3D%22%2331232d%22%2F%3E%3Cellipse%20cx%3D%22360%22%20cy%3D%22199%22%20rx%3D%2257%22%20ry%3D%2268%22%20fill%3D%22%23ac6950%22%2F%3E%3Cpath%20d%3D%22M306%20164q34%201%2074-34%2011%2022%2035%2033-5-67-58-65-43%200-51%2066%22%20fill%3D%22%2331232d%22%2F%3E%3Cpath%20d%3D%22M331%20192h8m42%200h8m-43%2031q14%209%2028%200%22%20fill%3D%22none%22%20stroke%3D%22%23342733%22%20stroke-width%3D%224%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E" alt="Illustrated portrait of Priya Desai" width="720" height="420">
+          <div>
+            <h3>Priya Desai</h3>
+            <p>Staff engineer at Moorline. Priya walks through replacing a queue while customer traffic keeps flowing.</p>
+          </div>
+        </article>
+<article class="card">
+          <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23c6d9e3%22%2F%3E%3Ccircle%20cx%3D%22360%22%20cy%3D%22170%22%20r%3D%22152%22%20fill%3D%22%23fff%22%20opacity%3D%22.22%22%2F%3E%3Cpath%20d%3D%22M166%20420q21-137%20194-139%20157%200%20194%20139%22%20fill%3D%22%23294f66%22%2F%3E%3Crect%20x%3D%22331%22%20y%3D%22224%22%20width%3D%2257%22%20height%3D%2274%22%20rx%3D%2219%22%20fill%3D%22%23d3a07e%22%2F%3E%3Cellipse%20cx%3D%22360%22%20cy%3D%22177%22%20rx%3D%2272%22%20ry%3D%2292%22%20fill%3D%22%23645047%22%2F%3E%3Cellipse%20cx%3D%22360%22%20cy%3D%22199%22%20rx%3D%2257%22%20ry%3D%2268%22%20fill%3D%22%23d3a07e%22%2F%3E%3Cpath%20d%3D%22M306%20164q34%201%2074-34%2011%2022%2035%2033-5-67-58-65-43%200-51%2066%22%20fill%3D%22%23645047%22%2F%3E%3Cpath%20d%3D%22M331%20192h8m42%200h8m-43%2031q14%209%2028%200%22%20fill%3D%22none%22%20stroke%3D%22%23342733%22%20stroke-width%3D%224%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E" alt="Illustrated portrait of Jonas Bell" width="720" height="420">
+          <div>
+            <h3>Jonas Bell</h3>
+            <p>Platform lead at Estuary. Jonas shares how a six-person on-call team cut noisy pages.</p>
+          </div>
+        </article>
+<article class="card">
+          <img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22720%22%20height%3D%22420%22%20viewBox%3D%220%200%20720%20420%22%3E%3Crect%20width%3D%22720%22%20height%3D%22420%22%20fill%3D%22%23ddd1bd%22%2F%3E%3Ccircle%20cx%3D%22360%22%20cy%3D%22170%22%20r%3D%22152%22%20fill%3D%22%23fff%22%20opacity%3D%22.22%22%2F%3E%3Cpath%20d%3D%22M166%20420q21-137%20194-139%20157%200%20194%20139%22%20fill%3D%22%23365d50%22%2F%3E%3Crect%20x%3D%22331%22%20y%3D%22224%22%20width%3D%2257%22%20height%3D%2274%22%20rx%3D%2219%22%20fill%3D%22%23935937%22%2F%3E%3Cellipse%20cx%3D%22360%22%20cy%3D%22177%22%20rx%3D%2272%22%20ry%3D%2292%22%20fill%3D%22%23352329%22%2F%3E%3Cellipse%20cx%3D%22360%22%20cy%3D%22199%22%20rx%3D%2257%22%20ry%3D%2268%22%20fill%3D%22%23935937%22%2F%3E%3Cpath%20d%3D%22M306%20164q34%201%2074-34%2011%2022%2035%2033-5-67-58-65-43%200-51%2066%22%20fill%3D%22%23352329%22%2F%3E%3Cpath%20d%3D%22M331%20192h8m42%200h8m-43%2031q14%209%2028%200%22%20fill%3D%22none%22%20stroke%3D%22%23342733%22%20stroke-width%3D%224%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E" alt="Illustrated portrait of Maya Okafor" width="720" height="420">
+          <div>
+            <h3>Maya Okafor</h3>
+            <p>Engineering manager at Glasshouse. Maya explains how her team made incident reviews worth attending.</p>
+          </div>
+        </article>
+        </div>
+      </div>
+    </section>
+    <section id="rates" class="band">
+      <div class="wrap">
+        <h2 id="rates-title">Thursday schedule</h2>
+        <div>
+          <table aria-labelledby="rates-title">
+            <thead><tr><th scope="col">Time</th><th scope="col">Session</th><th scope="col">Room</th></tr></thead>
+            <tbody><tr><td>09:30</td><td>Queues in flight</td><td>Main Hall</td></tr>
+<tr><td>11:15</td><td>Making on-call sustainable</td><td>Main Hall</td></tr>
+<tr><td>14:00</td><td>Incident reviews that work</td><td>Studio</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <section class="band" id="tickets">
+      <div class="wrap">
+        <h2>Tickets</h2>
+        <div class="prices">
+          <article class="price"><h3>Community</h3><p><strong>£65</strong> per person</p><p>For students and people between jobs.</p></article>
+          <article class="price"><h3>Standard</h3><p><strong>£145</strong> per person</p><p>All talks, lunch and recordings.</p></article>
+          <article class="price"><h3>Team</h3><p><strong>£120</strong> per person</p><p>For groups of four or more.</p></article>
+        </div>
+      </div>
+    </section>
+    <section class="band">
+      <div class="wrap">
+        <h2>At the venue</h2>
+        <div class="tiles">
+          <article class="card">
+          <div>
+            <h3>Arrival</h3>
+            <ul class="facts"><li>Badge pickup opens at 8:30 am in the main foyer.</li><li>Coffee is available before the opening talk.</li></ul>
+            <p><a href="#rates">See the schedule</a></p>
+          </div>
+        </article>
+<article class="card">
+          <div>
+            <h3>Access</h3>
+            <ul class="facts"><li>The foyer, Main Hall and Studio are connected by step-free routes.</li><li>Leave access requests with your registration.</li></ul>
+            <p><a href="#tickets">See ticket options</a></p>
+          </div>
+        </article>
+<article class="card">
+          <div>
+            <h3>Between talks</h3>
+            <ul class="facts"><li>The foyer has seating and tables for conversations between sessions.</li><li>A quiet room is available throughout the day.</li></ul>
+            <p><a href="#faq">Read attendee questions</a></p>
+          </div>
+        </article>
+        </div>
+      </div>
+    </section>
+    <section id="reviews" class="band">
+      <div class="wrap">
+        <h2>What people say</h2>
+        <div class="quotes"><blockquote>
+          <p>“I took the incident review format straight back to our team.”</p>
+          <cite>Seth Walsh · 2025 attendee</cite>
+        </blockquote>
+<blockquote>
+          <p>“The speakers talked about the tradeoffs they were actually living with.”</p>
+          <cite>Nadia P. · 2025 attendee</cite>
+        </blockquote></div>
+      </div>
+    </section>
+    <section id="faq" class="band">
+      <div class="wrap">
+        <h2>Frequently asked questions</h2>
+        <div><details>
+          <summary>Will talks be recorded?</summary>
+          <p>Main Hall talks will be shared with attendees after the conference.</p>
+        </details>
+<details>
+          <summary>Is lunch included?</summary>
+          <p>All tickets include lunch and refreshments. Dietary requirements can be added during registration.</p>
+        </details>
+<details>
+          <summary>Can my team sit together?</summary>
+          <p>The main hall has open seating. Groups can arrive early to find seats together.</p>
+        </details></div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="footer-grid"><div><h3>Systems Assembly</h3><p>17 September · Manchester Central</p><a href="#top">Overview</a><a href="#explore">Highlights</a></div>
+<div><h3>Explore</h3><div><a href="#explore">Explore</a>
+<a href="#rates">Thursday schedule</a>
+<a href="#reviews">Testimonials</a></div></div>
+<div><h3>Plan</h3><div><a href="#top">Overview</a>
+<a href="#tickets">See ticket prices</a>
+<a href="#faq">Questions</a></div></div>
+<div><h3>On this page</h3><div><a href="#explore">Highlights</a>
+<a href="#reviews">What people say</a>
+<a href="#top">Back to top</a></div></div></div>
+      <p class="legal"><small>© 2026 Systems Assembly</small></p>
+    </div>
+  </footer>
+</body>
+</html>
