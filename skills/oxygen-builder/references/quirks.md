@@ -67,14 +67,22 @@ Empirical quirks observed when building pages with `oxygen/html-to-page` and `ox
 
 ## 5. Font stack: Oxygen keeps only the FIRST family
 
-**Observed**: Oxygen inspects only the first family in `font-family` (and in `:root` font variables) to decide whether to auto-load a Google Font and what to emit. Stacks beginning with `ui-sans-serif`, `ui-monospace`, `-apple-system`, `BlinkMacSystemFont`, `"Segoe UI"`, `Menlo`, `Monaco`, or `Consolas` produce wrong fallbacks. Conversely, aggressively stripping stacks down to bare `system-ui` caused a 5–8% pixel diff on one benchmark page.
+**Observed**: Oxygen inspects only the first family in `font-family` (and in `:root` font variables): if that name matches a Google Font, Oxygen auto-loads it; otherwise Oxygen emits only that bare first name. Three traps arise:
+1. Stacks starting with `ui-sans-serif`, `-apple-system`, or `"Segoe UI"` fail to auto-load a linked webfont further down the stack.
+2. Promoting an emoji/symbol fallback (`"Apple Color Emoji"`, `"Segoe UI Emoji"`) ahead of `system-ui` makes Oxygen drop `system-ui` and render the wrong fallback font.
+3. Promoting a named font like `Roboto` from a system stack (`-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`) when the reference never loaded Roboto causes Oxygen to fetch Google Font Roboto while the reference rendered OS `sans-serif`.
+
+**Rule**: Promote the first family in the stack that the reference actually loaded as a webfont (`@font-face` / Google Fonts). If no webfont matches, never emit an unloaded named family or emoji/symbol font—resolve to a safe generic keyword (`system-ui`, `sans-serif`, `serif`, `monospace`).
 
 ```css
-/* Before (Oxygen keeps only ui-sans-serif) */
-.p-body { font-family: ui-sans-serif, -apple-system, "Inter", sans-serif; }
-
-/* After (real webfont promoted first; Oxygen auto-loads Inter) */
+/* Loaded webfont (Google Fonts / @font-face): promote first */
 .p-body { font-family: "Inter", ui-sans-serif, -apple-system, sans-serif; }
+
+/* Tailwind default stack (no webfont loaded): keep system-ui, never promote emoji fonts */
+.p-tw { font-family: system-ui, sans-serif; }
+
+/* System stack without loaded Roboto: emit generic so Oxygen does not load Google Font Roboto */
+.p-sys { font-family: sans-serif; }
 ```
 
 ---
@@ -83,15 +91,18 @@ Empirical quirks observed when building pages with `oxygen/html-to-page` and `ox
 
 **Observed**:
 - Oxygen's base styles set `h1, h2, h3, h4, h5, h6 { line-height: 1.2 }`. Headings relying on inherited body `line-height` (e.g. `1.5`) tighten vertically unless `line-height` is stated explicitly.
-- When Modern Normalize is enabled, browser default margins/padding/font-weights on `h1–h6`, `p`, `ul`, `ol`, `blockquote`, `dl`, `dd`, `hr`, and form controls are zeroed—authored pages that relied on UA defaults lose spacing unless restated.
+- Oxygen's Modern Normalize stylesheet runs `*, ::before, ::after { margin: 0; padding: 0; }` and `button, input, optgroup, select, textarea { font-family: inherit; font-size: 100%; line-height: 1.15; margin: 0; }`. That zeroes browser UA padding on `<button>` (`1px 6px`), `<input>` (`1px 2px`), `<textarea>` (`2px`), `<td>`/`<th>` (`1px`), `<fieldset>`/`<legend>`, and margins on `h1–h6`, `p`, `ul`, `ol`, `blockquote`, `figure`, `dl`, `dd`, `pre`, and `hr`.
 - Modern Normalize does **not** strip list markers (`list-style-type`), so Tailwind/reset lists that expect no bullets need explicit `list-style-type: none`.
+- `convert.cjs` derives any relied-on, un-authored UA defaults (padding, margin, border, background, colour, typography, `text-align`) directly from the reference's computed styles in both `preserve` and `merged` modes.
 
 ```css
-/* Before (Oxygen forces 1.2 on h2 and leaves bullets on nav ul) */
+/* Before (Oxygen forces 1.2 on h2, leaves bullets on nav ul, zeroes button padding) */
 .p-nav-list { display: flex; gap: 24px; }
 .p-heading { font-size: 24px; }
+.p-menu-btn { background: none; border: none; }
 
 /* After */
+.p-ua-button { padding-top: 1px; padding-right: 6px; padding-bottom: 1px; padding-left: 6px; font-family: sans-serif; font-size: 13.3333px; line-height: normal; }
 .p-nav-list { display: flex; gap: 24px; list-style-type: none; }
 .p-heading { font-size: 24px; line-height: inherit; }
 ```
@@ -133,9 +144,9 @@ Empirical quirks observed when building pages with `oxygen/html-to-page` and `ox
 
 ---
 
-## 9. Non-verbatim `@media` queries are silently dropped
+## 9. Non-verbatim `@media` queries are dropped or remapped
 
-**Observed**: `oxygen/html-to-page` and `oxygen/insert-stylesheet` only import `@media` blocks whose condition string matches a registered breakpoint from `oxygen/get-breakpoints` verbatim (on default sites: `@media (max-width: 1119px)`, `@media (max-width: 1023px)`, `@media (max-width: 767px)`, `@media (max-width: 479px)`). A query like `@media (max-width: 768px)` or `@media (min-width: 1024px)` is silently dropped.
+**Observed**: `oxygen/html-to-page` and `oxygen/insert-stylesheet` only import `@media` blocks whose condition string matches a registered breakpoint from `oxygen/get-breakpoints` verbatim (on default sites: `@media (max-width: 1119px)`, `@media (max-width: 1023px)`, `@media (max-width: 767px)`, `@media (max-width: 479px)`). Any unmatched query (e.g. `@media (max-width: 860px)` or Tailwind `sm:` `@media (min-width: 640px)`) is mapped onto Oxygen's nearest registered breakpoint; `convert.cjs` records every shift in `report.json` → `breakpoint_remaps` (with the affected width range and probe width) and prints a warning to stderr. Pass `--report report.json` to `verify.cjs` to surface the impact as a `breakpoint_shift` finding.
 
 ---
 
@@ -179,7 +190,7 @@ Empirical quirks observed when building pages with `oxygen/html-to-page` and `ox
 ## 13. `<button>`, `<form>`, and `<script>` limitations
 
 **Observed**:
-- `<button>` converts to an Oxygen TextLink element (no `href`).
+- `<button>` converts to an Oxygen TextLink (text-only; emits an API warning) or ContainerLink (when wrapping child elements like icons; no API warning) without `href` or click handler.
 - `<form>` converts to a plain Container and `<input>`/`<select>`/`<textarea>` convert to plain HTML elements with no submission backend (Oxygen Form Builder requires `edit-post` + `set-element-form`).
 - Inline `style="..."` and `on*` event attributes are dropped/forbidden by `html-to-page`. Lift inline styles into prefixed classes and strip `<script>`/`on*`.
 

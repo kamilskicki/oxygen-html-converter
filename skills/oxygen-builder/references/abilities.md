@@ -7,8 +7,8 @@
 Never guess input fields—inspect live schemas from the site:
 
 ```bash
-node scripts/oxy.cjs list --env-file /path/to/site.env
-node scripts/oxy.cjs schema oxygen/html-to-page --env-file /path/to/site.env
+node scripts/oxy.cjs list --env-file /path/to/site.env [--insecure]
+node scripts/oxy.cjs schema oxygen/html-to-page --env-file /path/to/site.env [--insecure]
 ```
 
 ### HTTP method selection (handled automatically by `oxy.cjs`)
@@ -45,12 +45,12 @@ node scripts/oxy.cjs schema oxygen/html-to-page --env-file /path/to/site.env
 
 ```bash
 # Run from a JSON input file (recommended for large html-to-page payloads)
-node scripts/oxy.cjs run oxygen/html-to-page --input-file /tmp/payload.json --env-file /path/to/site.env
+node scripts/oxy.cjs run oxygen/html-to-page --input-file /tmp/payload.json --env-file /path/to/site.env [--insecure]
 
 # Log every API call (timestamps, byte sizes, latency, ok/fail)
-node scripts/oxy.cjs run oxygen/site-info '{}' --env-file /path/to/site.env --call-log /tmp/calls.jsonl
+node scripts/oxy.cjs run oxygen/site-info '{}' --env-file /path/to/site.env [--insecure] --call-log /tmp/calls.jsonl
 
 # Targeted element edit (e.g. update node 104 found by verify.cjs)
-node scripts/oxy.cjs schema oxygen/edit-post --env-file /path/to/site.env
-node scripts/oxy.cjs run oxygen/get-post-tree '{"post_id":1234}' --env-file /path/to/site.env
+node scripts/oxy.cjs schema oxygen/edit-post --env-file /path/to/site.env [--insecure]
+node scripts/oxy.cjs run oxygen/get-post-tree '{"post_id":1234}' --env-file /path/to/site.env [--insecure]
 ```

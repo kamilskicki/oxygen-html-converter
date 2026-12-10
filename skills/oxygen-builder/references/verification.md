@@ -12,9 +12,11 @@ node scripts/verify.cjs /path/to/reference.html https://example.com/my-page/
 node scripts/verify.cjs /path/to/reference.html https://example.com/my-page/ \
   --full --out /tmp/verify-out
 
-# Custom widths or thresholds; --insecure ONLY for self-signed staging TLS
+# Custom widths, extra widths, convert report remap probing, or --insecure (self-signed staging TLS only)
 node scripts/verify.cjs /path/to/reference.html https://staging.local/my-page/ \
-  --widths 1440,1100,900,600,390 --pixel-threshold 2.0 --height-threshold 2.0 --insecure
+  --widths 1440,1100,900,600,390 --extra-widths 814 \
+  --report /tmp/lp-home/report.json \
+  --pixel-threshold 2.0 --height-threshold 2.0 --insecure
 ```
 
 ## Determinism Controls
@@ -37,7 +39,8 @@ Before capturing screenshots or DOM metrics on either side, `verify.cjs`:
    - Falls back to URL equivalence for cross-origin tainted images.
 6. **Text content** (`text_mismatch`, blocker): aligns text-bearing elements and flags missing or altered visible text (e.g. price/heading typos).
 7. **Links (`href`)** (`href_mismatch`, `missing_link`, blocker): compares `href` attributes on matched `<a>` elements (including dropped `href`) and checks that `#anchor` targets exist in the live DOM.
-8. **Visibility & computed styles** (`visibility_mismatch` blocker; `style_mismatch` visual): compares matched text/control/ID'd elements on visibility (`display`/`opacity`), `color`, `background-color`, `font-family` (primary family), `font-size` (>1.5px), `font-weight` (>=100), `text-align`, `text-transform`, borders, padding (>4px), and grid column count.
+8. **Visibility & computed styles** (`visibility_mismatch` blocker; `style_mismatch` visual): compares matched text/control/ID'd elements on visibility (`display`/`opacity`), `color`, `background-color`, **effective rendered font** (loaded `@font-face` family + 72px canvas glyph metrics probe so pixel-identical system stacks pass while genuinely different rendered faces fail), `font-size` (>1.5px), `font-weight` (>=100), `text-align`, `text-transform`, borders, padding (>4px), and grid column count.
+9. **Breakpoint shifts** (`breakpoint_shift`, informational/expected): when `--report <report.json>` is provided, `verify.cjs` automatically probes a width inside each `breakpoint_remaps` affected range. Layout differences inside those remapped ranges are reported with `sev: "breakpoint_shift", kind: "breakpoint_shift"` (and marked `breakpoint_shift: true` in `widths`) without failing the standard verified widths, so you can decide whether to accept the shift or ask the site owner to register a custom breakpoint in Oxygen.
 
 ## Reading Findings & Locating Oxygen Nodes
 
