@@ -4,6 +4,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { launchBrowser, compileHtmlWithBrowser, assertDialectClean } = require('./helper.cjs');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 
@@ -141,6 +142,83 @@ async function run() {
     assert.strictEqual(internals.evalWidthFeatureAtPx(advMedia2, 800), false);
     const dt = Date.now() - t0;
     assert.ok(dt < 1000, `evalWidthFeatureAtPx exceeded 1s (${dt}ms) on adversarial input`);
+  }
+
+  // 3. CodeQL #15/#17 (js/incomplete-url-scheme-check): allowlist-based data: policy
+  {
+    // Safe schemes and allowlisted raster/font data URIs
+    assert.strictEqual(internals.isUnsafeUrl('https://example.com/a'), false);
+    assert.strictEqual(internals.isUnsafeUrl('/relative/path.png'), false);
+    assert.strictEqual(internals.isUnsafeUrl('#anchor'), false);
+    assert.strictEqual(internals.isUnsafeUrl('mailto:hi@example.com'), false);
+    for (const mime of ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/avif']) {
+      assert.strictEqual(internals.isUnsafeUrl(`data:${mime};base64,AA==`), false, `Expected safe ${mime}`);
+    }
+    assert.strictEqual(internals.isUnsafeUrl('data:font/woff2;base64,AA=='), false, 'Expected safe font/woff2');
+    assert.strictEqual(internals.isUnsafeUrl('data:application/font-woff2;base64,AA=='), false, 'Expected safe application/font-woff2');
+
+    // SVG data URI allowed ONLY when allowSvgImage is true (HTML <img src>)
+    const svgData = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg"%3E%3C/svg%3E';
+    assert.strictEqual(internals.isUnsafeUrl(svgData), true, 'data:image/svg+xml must be unsafe on generic attributes');
+    assert.strictEqual(internals.isUnsafeUrl(svgData, { allowSvgImage: true }), false, 'data:image/svg+xml must be allowed on <img src>');
+    assert.strictEqual(internals.isUnsafeUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=', { allowSvgImage: true }), false);
+
+    // Unsafe schemes and non-allowlisted data: types
+    for (const bad of [
+      'javascript:alert(1)',
+      '  JaVa\tScRiPt:alert(1)',
+      'vbscript:msgbox(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'data:text/html;base64,PHNjcmlwdD4=',
+      'data:application/xhtml+xml,<svg/>',
+      'data:text/javascript,alert(1)',
+      'data:application/javascript,alert(1)',
+      'data:text/plain,hello',
+      'data:application/pdf;base64,AA==',
+      'data:font/svg+xml,<svg/>',
+      'data:;base64,PHNjcmlwdD4=',
+      'data:image/png', // missing comma
+      '  d\na\tt\ra:text/html,<svg>'
+    ]) {
+      assert.strictEqual(internals.isUnsafeUrl(bad), true, `Expected unsafe URL: ${bad}`);
+      assert.strictEqual(internals.isUnsafeUrl(bad, { allowSvgImage: true }), true, `Expected unsafe URL even on img src: ${bad}`);
+    }
+  }
+
+  // End-to-end browser verification: data-uri-svg-img fixture + CSS url() + blocked data: links
+  const browser = await launchBrowser();
+  try {
+    const svgFixtureHtml = fs.readFileSync(path.join(ROOT, 'fixtures', 'html', 'regressions', 'data-uri-svg-img.html'), 'utf8');
+    const svgRes = await compileHtmlWithBrowser(browser, svgFixtureHtml, { scripts: 'none', offline: true });
+    assertDialectClean(svgRes.dialectHtml, 'data-uri-svg-img');
+    assert.ok(svgRes.html.includes('data:image/svg+xml,%3Csvg'), 'UTF-8 data:image/svg+xml <img src> must survive');
+    assert.ok(svgRes.html.includes('data:image/svg+xml;base64,'), 'Base64 data:image/svg+xml <img src> must survive');
+
+    const mixedDataHtml = `<!doctype html><html><head><style>
+      .bg { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10'%3E%3C/svg%3E"); }
+    </style></head><body>
+      <div class="bg">
+        <img id="ok-png" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" alt="ok">
+        <img id="ok-svg" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect width='10' height='10'/%3E%3C/svg%3E" alt="svg">
+        <img id="bad-img" src="data:text/plain,nope" alt="bad">
+        <a id="bad-svg-link" href="data:image/svg+xml,<svg onload=alert(1)>">bad svg link</a>
+        <a id="bad-txt-link" href="data:text/plain,phish">bad txt link</a>
+        <a id="bad-vb-link" href="vbscript:msgbox(1)">bad vb</a>
+      </div>
+    </body></html>`;
+    const mixRes = await compileHtmlWithBrowser(browser, mixedDataHtml, { scripts: 'none', offline: true });
+    assertDialectClean(mixRes.dialectHtml, 'mixed-data-urls');
+    assert.ok(mixRes.html.includes('id="ok-png"') && mixRes.html.includes('data:image/png;base64,'), 'PNG data URI on img must survive');
+    assert.ok(mixRes.html.includes('id="ok-svg"') && mixRes.html.includes('data:image/svg+xml,'), 'SVG data URI on img must survive');
+    assert.ok(!mixRes.html.includes('data:text/plain'), 'Non-allowlisted data:text/plain must be stripped/neutralized');
+    assert.ok(!mixRes.html.includes('vbscript:'), 'vbscript: must be neutralized');
+    assert.ok(mixRes.html.includes('id="bad-svg-link" href="#"'), 'data:image/svg+xml on <a href> must be neutralized to #');
+    assert.ok(
+      mixRes.css.includes('data:image/svg+xml') || mixRes.leftoverCss.includes('data:image/svg+xml'),
+      'CSS url(data:image/svg+xml,...) must remain intact'
+    );
+  } finally {
+    await browser.close();
   }
 
   console.log('PASS 13-codeql-security');

@@ -9599,16 +9599,38 @@ function escapeHtmlAttr(str) {
     .replace(/>/g, '&gt;');
 }
 
-function isUnsafeUrl(val) {
+const ALLOWED_RASTER_DATA_MIMES = new Set([
+  'image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/avif'
+]);
+
+function isAllowedDataUrl(compactLower, allowSvgImage) {
+  const commaIdx = compactLower.indexOf(',');
+  if (commaIdx === -1) return false;
+  const meta = compactLower.slice(5, commaIdx);
+  const semiIdx = meta.indexOf(';');
+  const mime = semiIdx === -1 ? meta : meta.slice(0, semiIdx);
+  if (ALLOWED_RASTER_DATA_MIMES.has(mime)) {
+    return true;
+  }
+  if (allowSvgImage && mime === 'image/svg+xml') {
+    return true;
+  }
+  return (
+    /^(?:font\/|application\/font-)[a-z0-9._-]+$/.test(mime) &&
+    mime.indexOf('svg') === -1 &&
+    mime.indexOf('xml') === -1 &&
+    mime.indexOf('html') === -1
+  );
+}
+
+function isUnsafeUrl(val, opts) {
   if (!val) return false;
   const compact = String(val).replace(/[\x00-\x20]+/g, '').toLowerCase();
+  const allowSvgImage = Boolean(opts && opts.allowSvgImage);
   return (
     compact.startsWith('javascript:') ||
     compact.startsWith('vbscript:') ||
-    compact.startsWith('data:text/html') ||
-    compact.startsWith('data:application/xhtml') ||
-    compact.startsWith('data:text/javascript') ||
-    compact.startsWith('data:application/javascript')
+    (compact.startsWith('data:') && !isAllowedDataUrl(compact, allowSvgImage))
   );
 }
 
@@ -10022,7 +10044,7 @@ function emitBodyHtml(rootClass, finByEl, elToClass, options, reportData, svgBox
       if (lower === 'srcset') {
         val = normalizeSrcsetAttr(val, explicitBaseUrl, urlTracker);
       } else if (URL_ATTRS.has(lower)) {
-        if (isUnsafeUrl(val)) {
+        if (isUnsafeUrl(val, { allowSvgImage: tagLower === 'img' && lower === 'src' })) {
           val = '#';
         } else {
           const info = classifyAndNormalizeUrl(val, explicitBaseUrl);
