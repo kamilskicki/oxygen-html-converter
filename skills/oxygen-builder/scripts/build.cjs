@@ -20,6 +20,7 @@ function usage() {
     '  --collection <name>             Oxygen CSS selector collection name',
     '  --variables-collection <name>   Oxygen CSS variables collection name',
     '  --prefix <prefix>               Class prefix (auto-read from report.json if present; used for stale pruning on rebuild)',
+    '  --patch <file.css>              Append CSS file into fragment <style> at build time (repeatable)',
     '  --no-prune-stale                Do not delete unused prefixed selectors on --post-id rebuild',
     '  --out <path>                    Write build result JSON to file',
     '  --env-file <path>               Oxygen env file (OXY_URL, OXY_USER, OXY_APP_PASSWORD)',
@@ -39,6 +40,7 @@ function parseArgs(argv) {
     collection: null,
     variablesCollection: null,
     prefix: null,
+    patchFiles: [],
     pruneStale: true,
     outPath: null,
     envFile: null,
@@ -114,6 +116,9 @@ function parseArgs(argv) {
       case '--prefix':
         opts.prefix = val;
         break;
+      case '--patch':
+        opts.patchFiles.push(val);
+        break;
       case '--out':
         opts.outPath = val;
         break;
@@ -131,6 +136,18 @@ function parseArgs(argv) {
   return opts;
 }
 
+function applyCssPatch(fragmentHtml, cssText) {
+  const patch = String(cssText || '').trim();
+  if (!patch) return String(fragmentHtml || '');
+  const html = String(fragmentHtml || '');
+  const lower = html.toLowerCase();
+  const closeIdx = lower.lastIndexOf('</style>');
+  if (closeIdx !== -1) {
+    return `${html.slice(0, closeIdx)}\n${patch}\n${html.slice(closeIdx)}`;
+  }
+  return `<style>\n${patch}\n</style>\n${html}`;
+}
+
 function loadConvertArtifact(inputPath) {
   const resolved = path.resolve(inputPath);
   if (!fs.existsSync(resolved)) {
@@ -140,6 +157,8 @@ function loadConvertArtifact(inputPath) {
   let html = '';
   let report = null;
   let payloadMeta = null;
+  let sourceFile = resolved;
+  let ignoredStalePayload = false;
 
   if (stat.isDirectory()) {
     const fragPath = path.join(resolved, 'fragment.html');
@@ -150,13 +169,20 @@ function loadConvertArtifact(inputPath) {
     }
     if (fs.existsSync(payloadPath)) {
       payloadMeta = JSON.parse(fs.readFileSync(payloadPath, 'utf8'));
-      if (typeof payloadMeta.html === 'string') html = payloadMeta.html;
     }
-    if (!html && fs.existsSync(fragPath)) {
+    // Single source of truth: fragment.html always wins over payload.json.html.
+    if (fs.existsSync(fragPath)) {
       html = fs.readFileSync(fragPath, 'utf8');
+      sourceFile = fragPath;
+      if (payloadMeta && typeof payloadMeta.html === 'string' && payloadMeta.html !== html) {
+        ignoredStalePayload = true;
+      }
+    } else if (payloadMeta && typeof payloadMeta.html === 'string') {
+      html = payloadMeta.html;
+      sourceFile = payloadPath;
     }
     if (!html) {
-      throw new Error(`Directory ${resolved} must contain fragment.html or payload.json`);
+      throw new Error(`Directory ${resolved} must contain fragment.html (or payload.json)`);
     }
   } else if (resolved.endsWith('.json')) {
     payloadMeta = JSON.parse(fs.readFileSync(resolved, 'utf8'));
@@ -164,15 +190,29 @@ function loadConvertArtifact(inputPath) {
       throw new Error(`JSON file ${resolved} does not contain an "html" string`);
     }
     html = payloadMeta.html;
-  } else {
-    html = fs.readFileSync(resolved, 'utf8');
-    const siblingReport = resolved.replace(/\.html?$/i, '.report.json');
+    const siblingReport = path.join(path.dirname(resolved), 'report.json');
     if (fs.existsSync(siblingReport)) {
       report = JSON.parse(fs.readFileSync(siblingReport, 'utf8'));
     }
+  } else {
+    html = fs.readFileSync(resolved, 'utf8');
+    const namedReport = resolved.replace(/\.html?$/i, '.report.json');
+    const dirReport = path.join(path.dirname(resolved), 'report.json');
+    if (fs.existsSync(namedReport)) {
+      report = JSON.parse(fs.readFileSync(namedReport, 'utf8'));
+    } else if (fs.existsSync(dirReport)) {
+      report = JSON.parse(fs.readFileSync(dirReport, 'utf8'));
+    }
+    const namedPayload = resolved.replace(/\.html?$/i, '.payload.json');
+    const dirPayload = path.join(path.dirname(resolved), 'payload.json');
+    if (fs.existsSync(namedPayload)) {
+      payloadMeta = JSON.parse(fs.readFileSync(namedPayload, 'utf8'));
+    } else if (fs.existsSync(dirPayload)) {
+      payloadMeta = JSON.parse(fs.readFileSync(dirPayload, 'utf8'));
+    }
   }
 
-  return { html, report, payloadMeta };
+  return { html, report, payloadMeta, sourceFile, ignoredStalePayload };
 }
 
 function extractRootChildIds(tree) {
@@ -223,7 +263,21 @@ async function buildPage(opts) {
   }
 
   const cfg = loadConfig(opts);
-  const { html, report, payloadMeta } = loadConvertArtifact(opts.inputPath);
+  const loaded = loadConvertArtifact(opts.inputPath);
+  let html = loaded.html;
+  const { report, payloadMeta, sourceFile, ignoredStalePayload } = loaded;
+  if (ignoredStalePayload) {
+    console.error('Note: building from fragment.html (ignoring stale payload.json).');
+  }
+  const appliedPatches = [];
+  for (const patchPath of opts.patchFiles || []) {
+    const absPatch = path.resolve(patchPath);
+    if (!fs.existsSync(absPatch)) {
+      throw new Error(`Patch CSS file does not exist: ${absPatch}`);
+    }
+    html = applyCssPatch(html, fs.readFileSync(absPatch, 'utf8'));
+    appliedPatches.push(absPatch);
+  }
   const prefix = opts.prefix || (report && report.prefix) || null;
   const collection =
     opts.collection ||
@@ -299,12 +353,19 @@ async function buildPage(opts) {
     title: opts.title || null,
     prefix,
     collection: collection || 'Default',
+    source_file: sourceFile,
+    ...(ignoredStalePayload ? { ignored_stale_payload: true } : {}),
+    ...(appliedPatches.length ? { applied_patches: appliedPatches } : {}),
     inserted_element_ids: imported.inserted_element_ids,
     deleted_previous_ids: deletedPreviousIds,
     created_selectors: imported.created_selectors || 0,
     created_variables: imported.created_variables || 0,
     pruned_stale_selectors: prunedSelectors.length,
     warnings: Array.isArray(imported.warnings) ? imported.warnings : [],
+    non_native_notes: Array.isArray(report && report.non_native_notes) ? report.non_native_notes : [],
+    ...(Array.isArray(report && report.breakpoint_remaps) && report.breakpoint_remaps.length > 0
+      ? { breakpoint_remaps: report.breakpoint_remaps }
+      : {}),
   };
 
   if (opts.outPath) {
@@ -328,6 +389,7 @@ async function main(argv = process.argv.slice(2)) {
 
 module.exports = {
   parseArgs,
+  applyCssPatch,
   loadConvertArtifact,
   extractRootChildIds,
   buildPage,
