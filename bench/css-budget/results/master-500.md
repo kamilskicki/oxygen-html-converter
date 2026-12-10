@@ -1,4 +1,4 @@
-# CSS Budget Scoreboard — master
+# CSS Budget Scoreboard — master (Live-Calibrated to Oxygen 6.2.3)
 
 **Target (at 500 imported pages):** CSS bytes shipped per page view **≤ 1.00×** original HTML page's own CSS, and Chromium unused-CSS share **≤ 20.0%**.
 
@@ -6,7 +6,7 @@
 
 | Label / Branch | Commit | Pages (N) | `selectors.css` (raw / gz) | Mean `post-*.css` | Per-View CSS (raw / gz) | Source CSS (mean) | Ratio vs Source (target ≤ 1.00×) | Unused CSS % (target ≤ 20%) | Global Selectors (`.ohc-*` cls) | Blocking CSS | FCP local / 4G | Fidelity (offline / visual) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| `master` | `1833679` | 500 | 2.91 MB / 403.1 KB | 680 B | 2.91 MB / 403.4 KB | 15.4 KB | 192.99× (FAIL) | 99.6% (FAIL) | 11,979 (11,954) | 2.96 | 196.0 ms / 488.0 ms | not run |
+| `master` | `1833679` | 500 | 2.91 MB / 403.1 KB | 680 B | 2.91 MB / 403.4 KB | 15.4 KB | 192.99× (FAIL) | 99.6% (FAIL) | 11,979 (11,954) | 2.96 | 196.0 ms / 488.0 ms | comp 39/42, vis 37/42 |
 
 ## 2. Scale Curve — `master` (`1833679`, engine: `oxygen-formatCss`)
 
@@ -32,23 +32,35 @@ N=250    | ████████████████████░░░
 N=500    | ████████████████████████████████████ 2.91 MB
 ```
 
+## 3. Live Oxygen 6.2.3 Calibration (`oxytest.lab`)
+
+| Metric | Offline Simulated | Live Oxygen 6.2.3 | Ratio (Live / Offline) |
+|---|---:|---:|---:|
+| Pages imported | 58 | 58 | — |
+| `selectors.css` bytes | 630.0 KB | 718.5 KB | 1.14× |
+| Mean `post-*.css` bytes | 919 B | 919 B | 1.00× |
+| Global Oxygen selectors | 2,677 | 2,678 | 1.00× |
+| Chromium unused CSS % (mean) | 98.4% | 98.3% | — |
+| Render-blocking stylesheets | 2.71 | 2.92 | — |
+| Live median FCP | 72.0 ms | 320.0 ms | — |
+
 ## 4. Calibrated Cost Model — Bytes per Page View vs Page Count
 
-Fitted parameters: Oxygen 6.2.3 expansion factor = **1×**, mean original page CSS = **15.4 KB**, mean compiled single-page CSS = **18.0 KB**, active desktop CSS = **12.0 KB** (66.6% of page CSS).
+Fitted parameters: Oxygen 6.2.3 expansion factor = **1.1405×**, mean original page CSS = **15.4 KB**, mean compiled single-page CSS = **20.6 KB**, active desktop CSS = **15.8 KB** (76.7% of page CSS).
 
-- **master:** `selectors.css(N) = 27407.2697 * N^0.758` (R² = 0.9944)
-- **shared (CSS-A canonical dedup):** `selectors.css(N) = 25598.716 * N^0.761` (R² = 0.9929)
-- **local (CSS-B pure per-page):** `selectors.css(N) = 0 B`, `post(N) = 18.0 KB` (O(1) per page view)
-- **combined (placement contract refcount≥2):** `selectors.css(N) = 1191.9485 * N^1` (R² = 0.7873) + `post = 5.1 KB`
+- **master:** `selectors.css(N) = 31257.991 * N^0.758` (R² = 0.9944)
+- **shared (CSS-A canonical dedup):** `selectors.css(N) = 29195.3356 * N^0.761` (R² = 0.9929)
+- **local (CSS-B pure per-page):** `selectors.css(N) = 0 B`, `post(N) = 20.6 KB` (O(1) per page view)
+- **combined (placement contract refcount≥2):** `selectors.css(N) = 1359.4173 * N^1` (R² = 0.7873) + `post = 5.8 KB`
 - **combined-promoted (selective site-wide chrome promotion):** bounded global design-system core + page-local `post-<id>.css`
 
 | Strategy | N=1 | N=10 | N=50 | N=100 | N=250 | N=500 | N=500 Ratio vs Source | N=500 Unused % |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `master` | 27.4 KB | 154.0 KB | 519.9 KB | 878.8 KB | 1.72 MB | 2.91 MB | 192.92× (FAIL) | 99.6% (FAIL) |
-| `shared` | 25.7 KB | 144.8 KB | 491.4 KB | 832.3 KB | 1.63 MB | 2.76 MB | 183.58× (FAIL) | 99.6% (FAIL) |
-| `local` | 18.0 KB | 18.0 KB | 18.0 KB | 18.0 KB | 18.0 KB | 18.0 KB | 1.17× (FAIL) | 33.4% (FAIL) |
-| `combined` | 18.0 KB | 16.7 KB | 63.3 KB | 121.5 KB | 296.1 KB | 587.1 KB | 38.07× (FAIL) | 98.0% (FAIL) |
-| `combined-promoted` | 18.0 KB | 19.4 KB | 19.4 KB | 19.4 KB | 19.4 KB | 19.4 KB | 1.26× (FAIL) | 38.1% (FAIL) |
+| `master` | 31.2 KB | 175.5 KB | 592.9 KB | 1002.2 KB | 1.96 MB | 3.31 MB | 220.02× (FAIL) | 99.5% (FAIL) |
+| `shared` | 29.2 KB | 165.1 KB | 560.3 KB | 949.1 KB | 1.86 MB | 3.15 MB | 209.37× (FAIL) | 99.5% (FAIL) |
+| `local` | 20.6 KB | 20.6 KB | 20.6 KB | 20.6 KB | 20.6 KB | 20.6 KB | 1.33× (FAIL) | 23.3% (FAIL) |
+| `combined` | 20.6 KB | 19.0 KB | 72.2 KB | 138.5 KB | 337.7 KB | 669.6 KB | 43.42× (FAIL) | 97.6% (FAIL) |
+| `combined-promoted` | 20.6 KB | 22.1 KB | 22.1 KB | 22.1 KB | 22.1 KB | 22.1 KB | 1.43× (FAIL) | 28.6% (FAIL) |
 
 ### Crossover Points
 

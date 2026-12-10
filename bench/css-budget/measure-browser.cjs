@@ -82,14 +82,18 @@ function mean(values) {
  * @param {{ simDir: string, checkpointN: number, hostResetCss: string }} opts
  * @returns {Promise<{ server: http.Server, baseUrl: string, close: () => Promise<void> }>}
  */
+function readOptionalFile(filePath) {
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
 function startSimulatedSiteServer({ simDir, checkpointN, hostResetCss }) {
   const cpDir = path.join(simDir, 'checkpoints', `N-${checkpointN}`);
-  const selectorsCss = fs.existsSync(path.join(cpDir, 'selectors.css'))
-    ? fs.readFileSync(path.join(cpDir, 'selectors.css'), 'utf8')
-    : '';
-  const variablesCss = fs.existsSync(path.join(cpDir, 'variables.css'))
-    ? fs.readFileSync(path.join(cpDir, 'variables.css'), 'utf8')
-    : '';
+  const selectorsCss = readOptionalFile(path.join(cpDir, 'selectors.css'));
+  const variablesCss = readOptionalFile(path.join(cpDir, 'variables.css'));
   const normalizeCss = hostResetCss || '';
 
   const selectorsGz = zlib.gzipSync(Buffer.from(selectorsCss, 'utf8'), { level: 6 });
@@ -128,19 +132,17 @@ function startSimulatedSiteServer({ simDir, checkpointN, hostResetCss }) {
     }
     const postCssMatch = /^\/css\/post-([^/]+)\.css$/.exec(reqUrl.pathname);
     if (postCssMatch) {
-      const id = decodeURIComponent(postCssMatch[1]);
-      const pFile = path.join(simDir, 'pages', id, 'post.css');
-      const css = fs.existsSync(pFile) ? fs.readFileSync(pFile, 'utf8') : '';
+      const id = path.basename(decodeURIComponent(postCssMatch[1]));
+      const css = readOptionalFile(path.join(simDir, 'pages', id, 'post.css'));
       return sendCss(css, zlib.gzipSync(Buffer.from(css, 'utf8'), { level: 6 }));
     }
 
     const pageMatch = /^\/page\/([^/]+)$/.exec(reqUrl.pathname);
     if (pageMatch) {
-      const id = decodeURIComponent(pageMatch[1]);
-      const bodyFile = path.join(simDir, 'pages', id, 'body.html');
-      const postFile = path.join(simDir, 'pages', id, 'post.css');
-      const bodyHtml = fs.existsSync(bodyFile) ? fs.readFileSync(bodyFile, 'utf8') : '';
-      const hasPostCss = fs.existsSync(postFile) && fs.statSync(postFile).size > 0;
+      const id = path.basename(decodeURIComponent(pageMatch[1]));
+      const bodyHtml = readOptionalFile(path.join(simDir, 'pages', id, 'body.html'));
+      const postCssText = readOptionalFile(path.join(simDir, 'pages', id, 'post.css'));
+      const hasPostCss = postCssText.length > 0;
       const links = [];
       if (normalizeCss.length > 0) {
         links.push('<link rel="stylesheet" href="/css/normalize.css">');

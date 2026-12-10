@@ -177,7 +177,7 @@ function extractDocumentParts(html) {
     styleParts.push(m[1] || '');
   }
   const bodyMatch = /<body\b[^>]*>([\s\S]*?)<\/body>/i.exec(src);
-  const body = bodyMatch ? bodyMatch[1] : src.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+  const body = bodyMatch ? bodyMatch[1] : '';
   const langMatch = /<html\b[^>]*\blang\s*=\s*["']([^"']+)["']/i.exec(src);
   const dirMatch = /<html\b[^>]*\bdir\s*=\s*["']([^"']+)["']/i.exec(src);
   return {

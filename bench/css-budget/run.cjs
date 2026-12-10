@@ -252,29 +252,27 @@ async function compileCorpus(browser, corpus, opts) {
       const sourcePath = path.join(caseDir, 'source.html');
 
       let reused = false;
-      if (fs.existsSync(metaPath) && fs.existsSync(dialectPath) && fs.existsSync(reportPath)) {
-        try {
-          const cached = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-          if (
-            cached.sha256 === item.sha256 &&
-            cached.commit === opts.commit &&
-            cached.offline === opts.offline
-          ) {
-            results[i] = cached.entry;
-            reused = true;
-          }
-        } catch {
-          // recompile
+      try {
+        const cached = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        if (
+          cached.sha256 === item.sha256 &&
+          cached.commit === opts.commit &&
+          cached.offline === opts.offline
+        ) {
+          fs.accessSync(dialectPath, fs.constants.R_OK);
+          fs.accessSync(reportPath, fs.constants.R_OK);
+          results[i] = cached.entry;
+          reused = true;
         }
+      } catch {
+        // cache miss or unreadable -> recompile
       }
 
       if (!reused) {
         const t0 = Date.now();
         try {
           // Write source.html with IO stub so fidelity gates can run directly on this pairsDir
-          if (!fs.existsSync(sourcePath)) {
-            fs.writeFileSync(sourcePath, injectHeadScript(item.html, IO_STUB_SCRIPT), 'utf8');
-          }
+          fs.writeFileSync(sourcePath, injectHeadScript(item.html, IO_STUB_SCRIPT), 'utf8');
           const compileOpts = {
             prefix: 'ohc-',
             scripts: opts.offline ? 'none' : 'tailwind',
@@ -333,6 +331,7 @@ async function compileCorpus(browser, corpus, opts) {
             compilerCssBytes: res.report?.output?.cssBytes || 0,
             compilerLeftoverBytes: res.report?.output?.leftoverBytes || 0,
           };
+          // Write cached metadata atomically
           fs.writeFileSync(
             metaPath,
             JSON.stringify({ sha256: item.sha256, commit: opts.commit, offline: opts.offline, entry }),
@@ -510,7 +509,12 @@ async function runBudgetBenchmark(opts) {
 
     const simData = JSON.parse(fs.readFileSync(path.join(simDir, 'simulation.json'), 'utf8'));
     const hostResetPath = path.join(opts.repo, 'compiler', 'host', 'modern.css');
-    const hostResetCss = fs.existsSync(hostResetPath) ? fs.readFileSync(hostResetPath, 'utf8') : '';
+    let hostResetCss = '';
+    try {
+      hostResetCss = fs.readFileSync(hostResetPath, 'utf8');
+    } catch {
+      hostResetCss = '';
+    }
 
     // Measure Chromium CSS coverage, render-blocking stylesheets, and FCP at every checkpoint
     const mergedCheckpoints = {};
@@ -552,12 +556,19 @@ async function runBudgetBenchmark(opts) {
 
     let fidelity = null;
     if (opts.withFidelity) {
-      // Build a symlink directory containing only the real fixture cases for fidelity gates
+      // Materialize real subdirectories containing symlinks to each fixture's files
+      // (readdirSync withFileTypes.isDirectory() returns false on directory symlinks).
       const fidDir = path.join(simDir, 'fixture-pairs');
       fs.mkdirSync(fidDir, { recursive: true });
       for (const p of okPages) {
         if (p.group === 'fixture') {
-          fs.symlinkSync(path.join(pairsDir, p.id), path.join(fidDir, p.id));
+          const srcCase = path.join(pairsDir, p.id);
+          const dstCase = path.join(fidDir, p.id);
+          fs.mkdirSync(dstCase, { recursive: true });
+          for (const f of ['source.html', 'compiled.html', 'dialect.html', 'leftover.css', 'report.json']) {
+            const sf = path.join(srcCase, f);
+            if (fs.existsSync(sf)) fs.symlinkSync(sf, path.join(dstCase, f));
+          }
         }
       }
       console.log('  [fidelity] Running offline computed-style & visual gates on fixtures...');

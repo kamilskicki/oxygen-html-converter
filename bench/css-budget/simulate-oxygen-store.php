@@ -66,8 +66,52 @@ if ($outDir === null || trim($outDir) === '') {
 
 $repoDir = rtrim((string) realpath($repoDir) ?: $repoDir, '/');
 $bootstrap = $repoDir . '/tests/bootstrap.php';
-if (!is_file($bootstrap)) {
-    // Fallback to direct PSR-4 autoloader for src/Import when vendor/tests differ
+$vendorAutoload = $repoDir . '/vendor/autoload.php';
+if (is_file($bootstrap) && is_file($vendorAutoload)) {
+    require_once $bootstrap;
+} else {
+    // Minimal WordPress function stubs so this CLI works both with and without Composer vendor/
+    // (mirrors tests/sanitizer/sanitize-batch.php for GitHub Actions compiler-tests job).
+    if (!function_exists('__')) {
+        function __(string $text, ?string $domain = null): string
+        {
+            unset($domain);
+            return $text;
+        }
+    }
+    if (!function_exists('_n')) {
+        function _n(string $single, string $plural, int $number, ?string $domain = null): string
+        {
+            unset($domain);
+            return $number === 1 ? $single : $plural;
+        }
+    }
+    if (!function_exists('esc_html')) {
+        function esc_html(string $text): string
+        {
+            return htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+        }
+    }
+    if (!function_exists('esc_html__')) {
+        function esc_html__(string $text, ?string $domain = null): string
+        {
+            unset($domain);
+            return htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+        }
+    }
+    if (!function_exists('apply_filters')) {
+        function apply_filters(string $tag, mixed $value, mixed ...$args): mixed
+        {
+            unset($tag, $args);
+            return $value;
+        }
+    }
+    if (!function_exists('wp_json_encode')) {
+        function wp_json_encode(mixed $value, int $flags = 0, int $depth = 512): string|false
+        {
+            return json_encode($value, $flags, $depth);
+        }
+    }
     spl_autoload_register(static function (string $class) use ($repoDir): void {
         $ns = 'OxyHtmlConverter\\';
         if (!str_starts_with($class, $ns)) {
@@ -79,8 +123,6 @@ if (!is_file($bootstrap)) {
             require_once $file;
         }
     });
-} else {
-    require_once $bootstrap;
 }
 
 use OxyHtmlConverter\Import\CssTokenizer;

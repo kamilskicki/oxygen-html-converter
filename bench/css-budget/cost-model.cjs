@@ -121,11 +121,29 @@ function fitStrategyParameters(scaleReport, opts = {}) {
   const meanPlacementLocalBytes =
     (last.counterfactual?.placementLocalMeanBytes || meanLeftoverPostBytes) * expansion;
 
-  // Estimate mean active/used CSS bytes on a single desktop viewport from Chromium coverage
+  // Compute intrinsic active CSS share apples-to-apples on the exact browser-sampled pages
+  // (avoids sampling skew between a 24-page sample mean and the 500-page population mean).
   const lastBrowser = last.browser || null;
-  const meanUsedCssBytes = lastBrowser && lastBrowser.importedCssUsedBytesMean > 0
-    ? lastBrowser.importedCssUsedBytesMean * expansion
-    : meanPageOwnCompiledBytes * 0.82;
+  let intrinsicActiveShare = 0.80;
+  if (lastBrowser && Array.isArray(lastBrowser.perPage) && Array.isArray(scaleReport.pagesSummary)) {
+    const byId = new Map(scaleReport.pagesSummary.map((p) => [p.id, p]));
+    let sumUsed = 0;
+    let sumOwn = 0;
+    for (const pp of lastBrowser.perPage) {
+      const ps = byId.get(pp.id);
+      if (!ps) continue;
+      // Use Oxygen-minified page selector + post bytes when available; fallback to dialect + post
+      const own = (ps.dialectCssBytes || 0) + (ps.postCssBytes || 0);
+      if (own > 0 && pp.usedBytes > 0) {
+        sumUsed += Math.min(pp.usedBytes, own);
+        sumOwn += own;
+      }
+    }
+    if (sumOwn > 0) {
+      intrinsicActiveShare = Math.min(0.98, Math.max(0.5, sumUsed / sumOwn));
+    }
+  }
+  const meanUsedCssBytes = meanPageOwnCompiledBytes * intrinsicActiveShare;
 
   // Empirical gzip compression ratio
   const gzipRatioSelectors = last.selectorsCssBytes > 0
