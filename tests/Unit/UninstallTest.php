@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OxyHtmlConverter\Tests\Unit;
 
+use OxyHtmlConverter\Css\PageCssIndex;
 use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Import\ImportService;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
@@ -21,6 +22,8 @@ final class UninstallTest extends TestCase
         $this->assertContains(ImportJournal::SELECTOR_REGISTRY_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::VARIABLE_REGISTRY_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::CLEANUP_SNAPSHOT_OPTION_KEY, PluginStorage::OPTIONS);
+        $this->assertContains(PageCssIndex::INDEX_OPTION_KEY, PluginStorage::OPTIONS);
+        $this->assertContains(PageCssIndex::REV_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::LEGACY_SNAPSHOT_OPTION_PREFIX, PluginStorage::OPTION_PREFIXES);
         $this->assertContains(ImportJournal::META_KEY, PluginStorage::POST_META_KEYS);
         $this->assertContains(LegacyStyleEmitter::DISMISSED_NOTICE_USER_META, PluginStorage::USER_META_KEYS);
@@ -119,6 +122,16 @@ final class UninstallTest extends TestCase
             }
         };
 
+        $tmpUploads = sys_get_temp_dir() . '/ohc-uninstall-css-' . bin2hex(random_bytes(4));
+        $cssBucket = $tmpUploads . '/oxygen/css';
+        mkdir($cssBucket, 0775, true);
+        file_put_contents($cssBucket . '/selectors.css', '.site-keep{color:#000;}');
+        file_put_contents($cssBucket . '/oxy-selectors.json', '[{"id":"u1","css":".site-keep{color:#000;}"}]');
+        file_put_contents($cssBucket . '/ohc-site.css', '/*ohc:' . str_repeat('a', 32) . '*/.site-keep{color:#000;}');
+        file_put_contents($cssBucket . '/ohc-post-42.css', '/*ohc:' . str_repeat('b', 32) . '*/.ohc-x{}');
+        file_put_contents($cssBucket . '/ohc-posts-10-42.css', '/*ohc:' . str_repeat('c', 32) . '*/.ohc-x{}');
+        $GLOBALS['__wp_upload_basedir'] = $tmpUploads;
+
         define('WP_UNINSTALL_PLUGIN', true);
         require dirname(__DIR__, 2) . '/uninstall.php';
 
@@ -145,5 +158,17 @@ final class UninstallTest extends TestCase
         $this->assertSame('{"selectors":[{"id":"s1"}]}', $GLOBALS['__wp_options']['breakdance_global_settings_json']);
         $this->assertSame('{"keep":true}', $GLOBALS['__wp_options']['oxygen_selectors_custom']);
         $this->assertSame('admin', $GLOBALS['__wp_user_meta'][1]['nickname']);
+
+        // Plugin-owned CSS bundle files are removed while Oxygen's selectors.css and oxy-selectors.json survive.
+        $this->assertFileDoesNotExist($cssBucket . '/ohc-site.css');
+        $this->assertFileDoesNotExist($cssBucket . '/ohc-post-42.css');
+        $this->assertFileDoesNotExist($cssBucket . '/ohc-posts-10-42.css');
+        $this->assertFileExists($cssBucket . '/selectors.css');
+        $this->assertFileExists($cssBucket . '/oxy-selectors.json');
+        @unlink($cssBucket . '/selectors.css');
+        @unlink($cssBucket . '/oxy-selectors.json');
+        @rmdir($cssBucket);
+        @rmdir($tmpUploads . '/oxygen');
+        @rmdir($tmpUploads);
     }
 }

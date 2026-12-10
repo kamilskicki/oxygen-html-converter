@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OxyHtmlConverter\Tests\Unit;
 
 use OxyHtmlConverter\Admin\ToolPage;
+use OxyHtmlConverter\Css\PageCssIndex;
 use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 use OxyHtmlConverter\Plugin;
@@ -55,6 +56,13 @@ final class PluginTest extends TestCase
         $this->assertArrayHasKey('wp_ajax_oxy_html_unused_selectors_restore', $GLOBALS['__test_wp_filters']);
         $this->assertArrayHasKey('wp_abilities_api_categories_init', $GLOBALS['__test_wp_filters']);
         $this->assertArrayHasKey('wp_abilities_api_init', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayHasKey('breakdance_oxy_selectors_css', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayHasKey('update_option_' . PageCssIndex::OXYGEN_SELECTORS_OPTION_KEY, $GLOBALS['__test_wp_filters']);
+        $this->assertArrayHasKey('add_option_' . PageCssIndex::OXYGEN_SELECTORS_OPTION_KEY, $GLOBALS['__test_wp_filters']);
+        $this->assertArrayNotHasKey('added_post_meta', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayNotHasKey('updated_post_meta', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayNotHasKey('deleted_post_meta', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayNotHasKey('ohc_style_placement_transitions', $GLOBALS['__test_wp_filters']);
 
         // Only LegacyStyleEmitter registers an admin_notices callback; no unsupported-runtime notice emitted.
         ob_start();
@@ -169,6 +177,7 @@ final class PluginTest extends TestCase
         $this->assertSame(ToolPage::MENU_SLUG, $pluginRef->getConstant('TOOL_MENU_SLUG'));
         $this->assertSame(ToolPage::OXYGEN_SUBMENU_SLUG, $pluginRef->getConstant('TOOL_OXYGEN_SUBMENU_SLUG'));
         $this->assertSame(ToolPage::LEGACY_MENU_SLUG, $pluginRef->getConstant('TOOL_LEGACY_MENU_SLUG'));
+        $this->assertSame(PageCssIndex::OXYGEN_SELECTORS_OPTION_KEY, $pluginRef->getConstant('OXYGEN_SELECTORS_OPTION_KEY'));
     }
 
     public function testBeforeDeletePostHookCleansUpJournalThroughPlugin(): void
@@ -268,6 +277,126 @@ final class PluginTest extends TestCase
         $this->assertSame('', $result['output']);
         $this->assertSame([], $result['enqueuedStyles']);
         $this->assertSame([], $result['enqueuedScripts']);
+    }
+
+    public function testFrontendBootAndPageCssFilterHitAndMissDoNotLoadImportAdminAjaxAbilitiesOrLegacyFiles(): void
+    {
+        $result = $this->runIsolatedPluginScript(<<<'PHP'
+            $tmpUploads = sys_get_temp_dir() . '/ohc-boot-css-' . bin2hex(random_bytes(4));
+            $cssBucket = $tmpUploads . '/oxygen/css';
+            mkdir($cssBucket, 0775, true);
+            $GLOBALS['__wp_upload_basedir'] = $tmpUploads;
+
+            $index = [
+                'v' => 1,
+                'rev' => 'abcdef123456',
+                'managed' => ['m-hero', 'm-other'],
+                'classes' => ['ohc-hero' => 'm-hero', 'ohc-other' => 'm-other'],
+                'custom' => [],
+                'keyframes' => [],
+            ];
+            $GLOBALS['__wp_options']['ohc_page_css_index'] = wp_json_encode($index);
+            $GLOBALS['__wp_options_autoload']['ohc_page_css_index'] = false;
+            $GLOBALS['__wp_options']['ohc_page_css_rev'] = 'abcdef123456';
+            $GLOBALS['__wp_options_autoload']['ohc_page_css_rev'] = true;
+
+            file_put_contents($cssBucket . '/oxy-selectors.json', (string) json_encode([
+                ['id' => 'u-site', 'css' => '.site-nav{display:flex;}'],
+                ['id' => 'm-hero', 'css' => '.ohc-hero{padding:24px;}'],
+                ['id' => 'm-other', 'css' => '.ohc-other{margin:40px;}'],
+            ]));
+
+            $tree42 = [
+                'root' => [
+                    'id' => 1,
+                    'data' => ['type' => 'root', 'properties' => []],
+                    'children' => [[
+                        'id' => 2,
+                        'data' => ['type' => 'OxygenElements\\Container', 'properties' => ['meta' => ['classes' => ['m-hero']]]],
+                        'children' => [],
+                    ]],
+                ],
+            ];
+            $GLOBALS['__wp_post_meta'][42]['_oxygen_data'] = (string) json_encode(['tree_json_string' => (string) json_encode($tree42)]);
+            $GLOBALS['__wp_post_meta'][42]['_ohc_import_journal'] = (string) json_encode([
+                'version' => 2,
+                'status' => 'completed',
+                'usedSelectors' => [['id' => 'm-hero', 'name' => 'ohc-hero']],
+            ]);
+
+            $GLOBALS['__wp_is_admin'] = false;
+            $GLOBALS['__wp_is_singular'] = true;
+            $GLOBALS['__wp_queried_object_id'] = 42;
+
+            require $pluginRoot . '/oxygen-html-converter.php';
+            do_action('plugins_loaded');
+            do_action('init');
+            do_action('wp');
+            do_action('wp_enqueue_scripts');
+            ob_start();
+            do_action('wp_head');
+            do_action('wp_footer');
+            ob_end_clean();
+            $filesAfterBoot = $relativePluginFiles();
+
+            $origTag = '<link rel="stylesheet" href="http://example.test/wp-content/uploads/oxygen/css/selectors.css?v=111122223333" />';
+
+            $missOptionLookups = [];
+            $GLOBALS['__wp_on_get_option'] = static function (string $key) use (&$missOptionLookups): void {
+                $missOptionLookups[] = $key;
+            };
+            $missTag = apply_filters('breakdance_oxy_selectors_css', $origTag);
+            $filesAfterMiss = $relativePluginFiles();
+            $bundleCss = is_file($cssBucket . '/ohc-post-42.css') ? (string) file_get_contents($cssBucket . '/ohc-post-42.css') : '';
+
+            $hitOptionLookups = [];
+            $GLOBALS['__wp_on_get_option'] = static function (string $key) use (&$hitOptionLookups): void {
+                $hitOptionLookups[] = $key;
+            };
+            @json_decode('{sentinel-invalid');
+            $hitTag = apply_filters('breakdance_oxy_selectors_css', $origTag);
+            $hitJsonErr = json_last_error();
+            $filesAfterHit = $relativePluginFiles();
+
+            foreach (glob($cssBucket . '/*') ?: [] as $f) {
+                @unlink($f);
+            }
+            @rmdir($cssBucket);
+            @rmdir($tmpUploads . '/oxygen');
+            @rmdir($tmpUploads);
+
+            echo json_encode([
+                'filesAfterBoot' => $filesAfterBoot,
+                'filesAfterMiss' => $filesAfterMiss,
+                'filesAfterHit' => $filesAfterHit,
+                'missOptionLookups' => $missOptionLookups,
+                'hitOptionLookups' => $hitOptionLookups,
+                'hitJsonErr' => $hitJsonErr,
+                'missTag' => $missTag,
+                'hitTag' => $hitTag,
+                'bundleCss' => $bundleCss,
+            ], JSON_UNESCAPED_SLASHES);
+        PHP);
+
+        $this->assertNotContains('src/Css/PageCssDelivery.php', $result['filesAfterBoot'], 'Delivery class must stay lazy until Oxygen calls the filter.');
+        $this->assertStringContainsString('/ohc-post-42.css?v=', $result['missTag']);
+        $this->assertSame($result['missTag'], $result['hitTag']);
+        $this->assertStringEndsWith('.site-nav{display:flex;}.ohc-hero{padding:24px;}', $result['bundleCss']);
+        $this->assertStringNotContainsString('.ohc-other', $result['bundleCss']);
+
+        $this->assertSame(['ohc_page_css_index'], $result['missOptionLookups'], 'Miss may read only ohc_page_css_index.');
+        $this->assertSame([], $result['hitOptionLookups'], 'Hit must perform zero get_option() calls.');
+        $this->assertSame(JSON_ERROR_SYNTAX, $result['hitJsonErr'], 'Hit must perform zero json_decode() calls.');
+
+        foreach (['filesAfterBoot', 'filesAfterMiss', 'filesAfterHit'] as $stage) {
+            foreach ($result[$stage] as $file) {
+                $this->assertDoesNotMatchRegularExpression(
+                    '#^src/(Import|Admin|Ajax|Abilities|Legacy)/#',
+                    $file,
+                    "Front-end {$stage} must not load heavy plugin class: {$file}"
+                );
+            }
+        }
     }
 
     public function testFrontendBootLoadsLegacyEmitterOnlyWhenLegacyPageOrGlobalStylesExist(): void
@@ -600,6 +729,8 @@ function apply_filters(string \$tag, mixed \$value, mixed ...\$args): mixed {
     return \$value;
 }
 function is_admin(): bool { return !empty(\$GLOBALS['__wp_is_admin']); }
+function is_singular(): bool { return !empty(\$GLOBALS['__wp_is_singular']); }
+function wp_upload_dir(): array { return ['basedir' => (string) (\$GLOBALS['__wp_upload_basedir'] ?? '')]; }
 function current_user_can(string \$cap, mixed ...\$args): bool { return (bool) \$GLOBALS['__wp_current_user_can']; }
 function get_current_user_id(): int { return (int) \$GLOBALS['__wp_current_user_id']; }
 function get_queried_object_id(): int { return (int) \$GLOBALS['__wp_queried_object_id']; }

@@ -1106,3 +1106,16 @@ if (!function_exists('get_posts')) {
         return $matched;
     }
 }
+
+if (!function_exists('wp_upload_dir')) {
+    /**
+     * @return array<string, mixed>
+     */
+    function wp_upload_dir(): array
+    {
+        return [
+            'basedir' => is_string($GLOBALS['__wp_upload_basedir'] ?? null) ? $GLOBALS['__wp_upload_basedir'] : '',
+            'baseurl' => 'http://example.test/wp-content/uploads',
+        ];
+    }
+}
