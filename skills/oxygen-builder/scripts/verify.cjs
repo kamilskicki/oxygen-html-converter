@@ -207,6 +207,10 @@ function diffImages(src, cmp, channelTolerance = CHANNEL_TOLERANCE, buildDiff = 
   const totalPixels = width * height;
   const diffRgba = buildDiff ? Buffer.allocUnsafe(totalPixels * 4) : null;
   let mismatchedPixels = 0;
+  let topBandStart = -1;
+  let topBandEnd = -1;
+  let cleanStreak = 0;
+  let topBandClosed = false;
 
   for (let y = 0; y < height; y += 1) {
     const inSrcY = y < src.height;
@@ -214,6 +218,7 @@ function diffImages(src, cmp, channelTolerance = CHANNEL_TOLERANCE, buildDiff = 
     const sRow = y * src.width * 4;
     const cRow = y * cmp.width * 4;
     const dRow = y * width * 4;
+    let rowMismatches = 0;
     for (let x = 0; x < width; x += 1) {
       const inSrc = inSrcY && x < src.width;
       const inCmp = inCmpY && x < cmp.width;
@@ -239,6 +244,7 @@ function diffImages(src, cmp, channelTolerance = CHANNEL_TOLERANCE, buildDiff = 
       }
       if (mismatch) {
         mismatchedPixels += 1;
+        rowMismatches += 1;
         if (diffRgba) {
           const di = dRow + x * 4;
           diffRgba[di] = 255;
@@ -254,6 +260,16 @@ function diffImages(src, cmp, channelTolerance = CHANNEL_TOLERANCE, buildDiff = 
         diffRgba[di + 3] = 255;
       }
     }
+    if (rowMismatches > 0) {
+      if (!topBandClosed) {
+        if (topBandStart === -1) topBandStart = y;
+        topBandEnd = y;
+        cleanStreak = 0;
+      }
+    } else if (topBandStart !== -1 && !topBandClosed) {
+      cleanStreak += 1;
+      if (cleanStreak >= 16) topBandClosed = true;
+    }
   }
 
   return {
@@ -262,6 +278,7 @@ function diffImages(src, cmp, channelTolerance = CHANNEL_TOLERANCE, buildDiff = 
     totalPixels,
     mismatchedPixels,
     mismatchRatio: totalPixels > 0 ? mismatchedPixels / totalPixels : 0,
+    topDiffBand: topBandStart !== -1 ? [topBandStart, topBandEnd] : null,
     diffRgba,
   };
 }
@@ -270,6 +287,24 @@ function diffImages(src, cmp, channelTolerance = CHANNEL_TOLERANCE, buildDiff = 
 
 function isUrl(target) {
   return /^https?:\/\//i.test(String(target || '').trim());
+}
+
+function extractUrlHost(rawHref) {
+  const s = String(rawHref || '').trim();
+  if (!s || s === '(none)' || s.startsWith('#') || /^(?:mailto|tel|javascript|vbscript|data|blob):/i.test(s)) {
+    return null;
+  }
+  try {
+    if (s.startsWith('//')) {
+      return new URL(`https:${s}`).host.toLowerCase() || null;
+    }
+    if (/^https?:\/\//i.test(s)) {
+      return new URL(s).host.toLowerCase() || null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 function isOxygenPlaceholderSrc(src) {
@@ -1139,12 +1174,17 @@ async function captureSideAtWidth(browser, target, width, options) {
 
             if (tag === 'a') {
               const rawHref = el.hasAttribute('href') ? el.getAttribute('href') : '(none)';
+              const hasHref = el.hasAttribute('href') && String(el.getAttribute('href') || '').trim() !== '';
+              const firstImg = el.querySelector('img');
               links.push({
                 selector: sel,
                 oxyNodeId: oxyInfo ? oxyInfo.nodeId : null,
                 id: el.id || '',
                 text: fullText || ownText || el.getAttribute('aria-label') || el.getAttribute('title') || '',
+                imgAlt: firstImg ? (firstImg.getAttribute('alt') || '').trim() : '',
+                containsImg: Boolean(firstImg),
                 href: rawHref,
+                hasHref,
                 shown,
                 anchorValid: rawHref && rawHref.startsWith('#') && rawHref.length > 1 ? anchorIds.has(rawHref.slice(1)) : true,
               });
@@ -1154,6 +1194,19 @@ async function captureSideAtWidth(browser, target, width, options) {
               const complete = Boolean(el.complete);
               const naturalWidth = Number(el.naturalWidth) || 0;
               const naturalHeight = Number(el.naturalHeight) || 0;
+              // Detect enclosing <a href="..."> (ignoring href-less Oxygen button wrappers)
+              let linkHref = null;
+              let curAnc = el.parentElement;
+              while (curAnc && curAnc !== root && curAnc !== body) {
+                if (curAnc.tagName && curAnc.tagName.toLowerCase() === 'a') {
+                  const ah = (curAnc.getAttribute('href') || '').trim();
+                  if (ah) {
+                    linkHref = ah;
+                    break;
+                  }
+                }
+                curAnc = curAnc.parentElement;
+              }
               let rgbaBase64 = null;
               let canvasTainted = false;
               if (complete && naturalWidth > 0 && naturalHeight > 0) {
@@ -1186,6 +1239,7 @@ async function captureSideAtWidth(browser, target, width, options) {
                 ariaLabel: el.getAttribute('aria-label') || '',
                 rawSrc: el.getAttribute('src') || '',
                 resolvedSrc: el.currentSrc || el.src || '',
+                linkHref,
                 complete,
                 naturalWidth,
                 naturalHeight,
@@ -1385,10 +1439,38 @@ function compareImages(refImgs, liveImgs, width, addFinding) {
         live: 'oxygen_placeholder',
         message: `Live image ${lImg.selector} is Oxygen's grey placeholder SVG (${OXYGEN_PLACEHOLDER_MARKER}).`,
       });
+    } else if (lImg.shown) {
+      addFinding({
+        severity: 'blocker',
+        kind: 'extra_image',
+        width,
+        selector: lImg.selector,
+        live_selector: lImg.selector,
+        oxygen_node_id: lImg.oxyNodeId,
+        property: 'img',
+        ref: '(none)',
+        live: truncate(lImg.alt || lImg.rawSrc || '<img>', 60),
+        message: `Unexpected extra visible image found on live page at ${lImg.selector}.`,
+      });
     }
   }
 
   for (const [rImg, lImg] of pairs) {
+    if (!rImg.linkHref && lImg.linkHref) {
+      addFinding({
+        severity: 'blocker',
+        kind: 'extra_link',
+        width,
+        selector: rImg.selector,
+        live_selector: lImg.selector,
+        oxygen_node_id: lImg.oxyNodeId,
+        property: 'img.link',
+        ref: '(unlinked)',
+        live: truncate(lImg.linkHref, 60),
+        message: `Image ${rImg.selector} is newly wrapped in a link (${truncate(lImg.linkHref, 50)}) on live page.`,
+      });
+    }
+
     if (lImg.isOxygenPlaceholder && !rImg.isOxygenPlaceholder) {
       addFinding({
         severity: 'blocker',
@@ -1540,31 +1622,46 @@ function compareImages(refImgs, liveImgs, width, addFinding) {
   }
 }
 
-function compareLinks(refLinks, liveLinks, width, addFinding) {
-  const { pairs, unmatchedRef } = alignByScore(refLinks, liveLinks, (r, l) => {
+function compareLinks(refLinks, liveLinks, width, addFinding, { refUrlHost = null } = {}) {
+  const { pairs, unmatchedRef, unmatchedLive } = alignByScore(refLinks, liveLinks, (r, l) => {
     if (r.id && l.id && r.id === l.id) return 20;
     if (r.text && l.text && r.text === l.text) return r.href === l.href ? 16 : 12;
     const ov = tokenOverlap(r.text, l.text);
     if (ov >= 0.5) return 6 * ov;
-    if (!r.text && !l.text && r.href === l.href) return 8;
+    if (!r.text && !l.text) {
+      if (r.href === l.href) return 8;
+      if (r.imgAlt && l.imgAlt && r.imgAlt === l.imgAlt) return 8;
+    }
     return 0;
   });
+
+  const refHosts = new Set();
+  if (refUrlHost) refHosts.add(refUrlHost.toLowerCase());
+  for (const rL of refLinks) {
+    const h = extractUrlHost(rL.href);
+    if (h) refHosts.add(h);
+  }
 
   for (const [rL, lL] of pairs) {
     const rHref = String(rL.href || '').trim();
     const lHref = String(lL.href || '').trim();
     if (rHref !== lHref) {
+      const rHost = extractUrlHost(rHref);
+      const lHost = extractUrlHost(lHref);
+      const hostDiffers = rHost !== lHost && (rHost !== null || lHost !== null);
       addFinding({
         severity: 'blocker',
-        kind: 'href_mismatch',
+        kind: hostDiffers ? 'link_host_mismatch' : 'href_mismatch',
         width,
         selector: rL.selector,
         live_selector: lL.selector,
         oxygen_node_id: lL.oxyNodeId,
-        property: 'href',
+        property: hostDiffers ? 'href.host' : 'href',
         ref: truncate(rHref, 60),
         live: truncate(lHref, 60),
-        message: `Link "${truncate(rL.text, 30)}" href changed from "${truncate(rHref, 40)}" to "${truncate(lHref, 40)}".`,
+        message: hostDiffers
+          ? `Link "${truncate(rL.text || rL.imgAlt, 30)}" host changed from "${rHost || '(relative)'}" to "${lHost || '(relative)'}" (${truncate(lHref, 40)}).`
+          : `Link "${truncate(rL.text || rL.imgAlt, 30)}" href changed from "${truncate(rHref, 40)}" to "${truncate(lHref, 40)}".`,
       });
     } else if (rL.anchorValid && !lL.anchorValid) {
       addFinding({
@@ -1596,6 +1693,26 @@ function compareLinks(refLinks, liveLinks, width, addFinding) {
       live: '(missing)',
       message: `Link "${truncate(rL.text, 30)}" (${truncate(rL.href, 40)}) missing on live page.`,
     });
+  }
+
+  // Flag unmatched live links that point to a host absent from the reference (ignoring href-less Oxygen button wrappers)
+  for (const lL of unmatchedLive) {
+    if (!lL.hasHref) continue;
+    const lHost = extractUrlHost(lL.href);
+    if (lHost && !refHosts.has(lHost)) {
+      addFinding({
+        severity: 'blocker',
+        kind: 'link_host_mismatch',
+        width,
+        selector: lL.selector,
+        live_selector: lL.selector,
+        oxygen_node_id: lL.oxyNodeId,
+        property: 'href.host',
+        ref: refHosts.size > 0 ? [...refHosts].join(', ') : '(no external host)',
+        live: `${lHost} (${truncate(lL.href, 48)})`,
+        message: `Live link ${lL.selector} points to unexpected host "${lHost}" (${truncate(lL.href, 50)}).`,
+      });
+    }
   }
 }
 
@@ -2012,7 +2129,9 @@ function compareTextAndStyles(refEls, liveEls, width, addFinding) {
 function aggregateFindings(rawFindings) {
   const map = new Map();
   for (const f of rawFindings) {
-    const key = [f.severity, f.kind, f.selector, f.property, f.ref, f.live].join('|');
+    const keyParts = [f.severity, f.kind, f.selector, f.property, f.ref, f.live];
+    if (f.kind === 'pixel_mismatch') keyParts.push(String(f.width));
+    const key = keyParts.join('|');
     if (!map.has(key)) {
       map.set(key, {
         severity: f.severity,
@@ -2024,6 +2143,8 @@ function aggregateFindings(rawFindings) {
         property: f.property,
         ref: f.ref,
         live: f.live,
+        ...(f.diff_path ? { diff_path: f.diff_path } : {}),
+        ...(f.top_diff_band_px ? { top_diff_band_px: f.top_diff_band_px } : {}),
         message: f.message,
       });
     } else {
@@ -2143,6 +2264,19 @@ function buildCompactVerdict(fullReport, maxBytes = COMPACT_BYTE_LIMIT) {
 
 function formatFirstFailure(finding) {
   if (!finding) return null;
+  if (finding.kind === 'pixel_mismatch') {
+    const w = Array.isArray(finding.widths) && finding.widths.length ? finding.widths[0] : null;
+    const wPart = w !== null ? ` @ ${w}px` : '';
+    const bandPart = Array.isArray(finding.top_diff_band_px)
+      ? `, top diff y=${finding.top_diff_band_px[0]}-${finding.top_diff_band_px[1]}px`
+      : '';
+    const diffPart = finding.diff_path
+      ? `, diff: ${finding.diff_path}`
+      : w !== null
+        ? `, diff: diff-${w}.png (pass --out <dir> to save)`
+        : '';
+    return `pixel_mismatch${wPart}: ${finding.property} (${finding.ref} vs ${finding.live}${bandPart}${diffPart})`;
+  }
   const [refSnip, liveSnip] = diffSnippetPair(finding.ref, finding.live, 32, 32);
   const loc = finding.selector && finding.selector !== 'page' ? ` at ${truncate(finding.selector, 36)}` : '';
   return `${finding.kind}: ${finding.property}${loc} (${refSnip} vs ${liveSnip})`;
@@ -2248,19 +2382,32 @@ async function verifyPages(opts) {
           ? 0
           : 100;
 
+    let diffPath = null;
     if (savePngs && opts.outDir) {
       fs.writeFileSync(path.join(opts.outDir, `ref-${width}.png`), refSnap.pngBuffer);
       fs.writeFileSync(path.join(opts.outDir, `live-${width}.png`), liveSnap.pngBuffer);
       if (diff.diffRgba) {
-        fs.writeFileSync(path.join(opts.outDir, `diff-${width}.png`), encodePng(diff.width, diff.height, diff.diffRgba));
+        diffPath = path.join(opts.outDir, `diff-${width}.png`);
+        fs.writeFileSync(diffPath, encodePng(diff.width, diff.height, diff.diffRgba));
       }
     }
 
     const overflowIntroduced = liveSnap.overflowPx > 1 && liveSnap.overflowPx > refSnap.overflowPx + 2;
     const widthPxPass = pxPct <= opts.pixelThresholdPct;
     const widthHtPass = htPct <= opts.heightThresholdPct;
-    return { pxPct, htDiffPx, htPct, overflowIntroduced, widthPxPass, widthHtPass };
+    return {
+      pxPct,
+      htDiffPx,
+      htPct,
+      overflowIntroduced,
+      widthPxPass,
+      widthHtPass,
+      diffPath,
+      topDiffBand: diff.topDiffBand,
+    };
   };
+
+  const refUrlHost = refIsUrl ? extractUrlHost(opts.reference) : null;
 
   try {
     // 1. Verify all gate widths (extract reference CSS @media boundaries on the first capture)
@@ -2279,7 +2426,7 @@ async function verifyPages(opts) {
         refMediaBoundaries = refSnap.mediaBoundaries;
       }
 
-      const { pxPct, htDiffPx, htPct, overflowIntroduced, widthPxPass, widthHtPass } = evaluatePairMetrics(
+      const { pxPct, htDiffPx, htPct, overflowIntroduced, widthPxPass, widthHtPass, diffPath, topDiffBand } = evaluatePairMetrics(
         width,
         refSnap,
         liveSnap,
@@ -2306,7 +2453,7 @@ async function verifyPages(opts) {
       }
 
       compareImages(refSnap.imgs, liveSnap.imgs, width, addFinding);
-      compareLinks(refSnap.links, liveSnap.links, width, addFinding);
+      compareLinks(refSnap.links, liveSnap.links, width, addFinding, { refUrlHost });
       compareTextAndStyles(refSnap.elements, liveSnap.elements, width, addFinding);
 
       if (!widthPxPass) {
@@ -2320,7 +2467,11 @@ async function verifyPages(opts) {
           property: 'pixels',
           ref: `<=${opts.pixelThresholdPct}%`,
           live: `${pxPct}%`,
-          message: `Pixel mismatch ${pxPct}% exceeds threshold ${opts.pixelThresholdPct}% at ${width}px.`,
+          diff_path: diffPath,
+          top_diff_band_px: topDiffBand,
+          message: `Pixel mismatch ${pxPct}% exceeds threshold ${opts.pixelThresholdPct}% at ${width}px${
+            topDiffBand ? ` (top diff y=${topDiffBand[0]}-${topDiffBand[1]}px)` : ''
+          }${diffPath ? ` (diff: ${diffPath})` : ''}.`,
         });
       }
       if (!widthHtPass) {
@@ -2603,6 +2754,8 @@ module.exports = {
   COMPACT_BYTE_LIMIT,
   parseArgs,
   parseOxygenNodeId,
+  extractUrlHost,
+  formatFirstFailure,
   isOxygenPlaceholderSrc,
   colorsEqual,
   fontMetricsClose,

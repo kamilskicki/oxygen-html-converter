@@ -2555,6 +2555,128 @@ async function runAll() {
         await new Promise((resolve) => srv.close(resolve));
       }
     });
+
+    await test('M3 regression: extra visible image, image newly wrapped in link, and differing link host are blockers (Oxygen synthetic wrappers do not false-positive)', async () => {
+      const m3Ref = writeHtml(tmp, 'm3-ref.html', `<!doctype html><html><head><style>
+        body { margin: 0; font-family: sans-serif; }
+        .w { padding: 40px; }
+      </style></head><body><div class="w">
+        <h1>Pricing</h1>
+        <p>Simple plans for every team.</p>
+        <img src="${SVG_LOGO_BLUE}" alt="logo" width="40" height="40">
+        <p>Contact <a href="/contact">us</a> or visit <a href="https://good.example/docs">docs</a>.</p>
+        <button>Sign Up</button>
+      </div></body></html>`);
+
+      // 1. Extra visible image -> blocker extra_image
+      const m3ExtraImg = writeHtml(tmp, 'm3-extra-img.html', `<!doctype html><html><head><style>
+        body { margin: 0; font-family: sans-serif; }
+        .w { padding: 40px; }
+      </style></head><body><main id="oxy-main"><div class="w">
+        <h1>Pricing</h1>
+        <p>Simple plans for every team.</p>
+        <div class="oxy-image"><img src="${SVG_LOGO_BLUE}" alt="logo" width="40" height="40"></div>
+        <p>Contact <a href="/contact">us</a> or visit <a href="https://good.example/docs">docs</a>.</p>
+        <button>Sign Up</button>
+        <img src="${SVG_LOGO_RED}" alt="" width="40" height="40" style="position:absolute;top:0;right:0">
+      </div></main></body></html>`);
+      const rExtraImg = await verify.verifyPages({ reference: m3Ref, live: m3ExtraImg, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rExtraImg.verdict, 'fail', 'extra visible image must fail');
+      assert(rExtraImg.findings.some((f) => f.severity === 'blocker' && f.kind === 'extra_image'), `expected blocker extra_image: ${JSON.stringify(rExtraImg.findings)}`);
+
+      // 2. Image newly wrapped in link (relative and external host) -> blocker extra_link (and link_host_mismatch for foreign host)
+      const m3ImgLinkExt = writeHtml(tmp, 'm3-img-link-ext.html', `<!doctype html><html><head><style>
+        body { margin: 0; font-family: sans-serif; }
+        .w { padding: 40px; }
+      </style></head><body><main id="oxy-main"><div class="w">
+        <h1>Pricing</h1>
+        <p>Simple plans for every team.</p>
+        <a href="https://evil.example/"><img src="${SVG_LOGO_BLUE}" alt="logo" width="40" height="40"></a>
+        <p>Contact <a href="/contact">us</a> or visit <a href="https://good.example/docs">docs</a>.</p>
+        <button>Sign Up</button>
+      </div></main></body></html>`);
+      const rImgLinkExt = await verify.verifyPages({ reference: m3Ref, live: m3ImgLinkExt, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rImgLinkExt.verdict, 'fail', 'image newly wrapped in external link must fail');
+      assert(rImgLinkExt.findings.some((f) => f.severity === 'blocker' && f.kind === 'extra_link'), `expected blocker extra_link: ${JSON.stringify(rImgLinkExt.findings)}`);
+      assert(rImgLinkExt.findings.some((f) => f.severity === 'blocker' && f.kind === 'link_host_mismatch'), `expected blocker link_host_mismatch: ${JSON.stringify(rImgLinkExt.findings)}`);
+
+      const m3ImgLinkRel = writeHtml(tmp, 'm3-img-link-rel.html', `<!doctype html><html><head><style>
+        body { margin: 0; font-family: sans-serif; }
+        .w { padding: 40px; }
+      </style></head><body><main id="oxy-main"><div class="w">
+        <h1>Pricing</h1>
+        <p>Simple plans for every team.</p>
+        <a href="/promo"><img src="${SVG_LOGO_BLUE}" alt="logo" width="40" height="40"></a>
+        <p>Contact <a href="/contact">us</a> or visit <a href="https://good.example/docs">docs</a>.</p>
+        <button>Sign Up</button>
+      </div></main></body></html>`);
+      const rImgLinkRel = await verify.verifyPages({ reference: m3Ref, live: m3ImgLinkRel, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rImgLinkRel.verdict, 'fail', 'image newly wrapped in relative link must fail');
+      assert(rImgLinkRel.findings.some((f) => f.severity === 'blocker' && f.kind === 'extra_link'));
+
+      // 3. Link whose host differs from reference -> blocker link_host_mismatch
+      const m3HostDiff = writeHtml(tmp, 'm3-host-diff.html', `<!doctype html><html><head><style>
+        body { margin: 0; font-family: sans-serif; }
+        .w { padding: 40px; }
+      </style></head><body><main id="oxy-main"><div class="w">
+        <h1>Pricing</h1>
+        <p>Simple plans for every team.</p>
+        <img src="${SVG_LOGO_BLUE}" alt="logo" width="40" height="40">
+        <p>Contact <a href="/contact">us</a> or visit <a href="https://evil.example/docs">docs</a>.</p>
+        <button>Sign Up</button>
+      </div></main></body></html>`);
+      const rHostDiff = await verify.verifyPages({ reference: m3Ref, live: m3HostDiff, widths: [1440], pixelThresholdPct: 2, heightThresholdPct: 2, hideSelectors: [], offline: true });
+      assert.strictEqual(rHostDiff.verdict, 'fail');
+      assert(rHostDiff.findings.some((f) => f.severity === 'blocker' && f.kind === 'link_host_mismatch'));
+
+      // 4. Oxygen synthetic wrappers (.oxy-image, href-less .oxy-text-link for <button>) MUST NOT false-positive
+      const m3OxyClean = writeHtml(tmp, 'm3-oxy-clean.html', `<!doctype html><html><head><style>
+        body { margin: 0; font-family: sans-serif; }
+        .w { padding: 40px; }
+        .oxy-text-link { display: inline-block; padding: 1px 6px; border: 2px outset buttonborder; background: rgb(239, 239, 239); color: buttontext; font: 400 13.3333px Arial; }
+      </style></head><body><main id="oxy-main"><div class="w">
+        <h1>Pricing</h1>
+        <p>Simple plans for every team.</p>
+        <div class="oxy-image"><img src="${SVG_LOGO_BLUE}" alt="logo" width="40" height="40"></div>
+        <p>Contact <a class="oxy-text-link" href="/contact">us</a> or visit <a class="oxy-text-link" href="https://good.example/docs">docs</a>.</p>
+        <a class="oxy-text-link">Sign Up</a>
+      </div></main></body></html>`);
+      const rOxyClean = await verify.verifyPages({ reference: m3Ref, live: m3OxyClean, widths: [1440], pixelThresholdPct: 5, heightThresholdPct: 5, hideSelectors: [], offline: true });
+      assert.strictEqual(
+        rOxyClean.findings.filter((f) => f.severity === 'blocker').length,
+        0,
+        `Oxygen synthetic wrappers must not emit blockers: ${JSON.stringify(rOxyClean.findings)}`
+      );
+    });
+
+    await test('Item 10 regression: pixel_mismatch summary.first_failure names width, diff image path, and topmost differing vertical band', async () => {
+      const pxRef = writeHtml(tmp, 'px10-ref.html', `<!doctype html><html><body style="margin:0;background:#ffffff">
+        <div style="height:240px;background:#ffffff"></div>
+      </body></html>`);
+      const pxLive = writeHtml(tmp, 'px10-live.html', `<!doctype html><html><body style="margin:0;background:#ffffff">
+        <div style="margin-top:80px;height:160px;background:#ef4444"></div>
+      </body></html>`);
+      const outDir = path.join(tmp, 'px10-verify');
+      const r = await verify.verifyPages({
+        reference: pxRef,
+        live: pxLive,
+        widths: [900],
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 50.0,
+        hideSelectors: [],
+        offline: true,
+        outDir,
+      });
+      assert.strictEqual(r.verdict, 'fail');
+      const expectedDiffPath = path.join(outDir, 'diff-900.png');
+      assert(fs.existsSync(expectedDiffPath), `expected diff image at ${expectedDiffPath}`);
+      assert(r.summary.first_failure && r.summary.first_failure.includes('900px'), `first_failure must name width: ${r.summary.first_failure}`);
+      assert(r.summary.first_failure.includes(expectedDiffPath), `first_failure must name diff path: ${r.summary.first_failure}`);
+      assert(r.summary.first_failure.includes('y=80-239px'), `first_failure must name topmost differing vertical band: ${r.summary.first_failure}`);
+      const compact = verify.buildCompactVerdict(r);
+      assert(Buffer.byteLength(JSON.stringify(compact), 'utf8') <= verify.COMPACT_BYTE_LIMIT);
+      assert(compact.summary.first_failure.includes('900px') && compact.summary.first_failure.includes(expectedDiffPath));
+    });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
