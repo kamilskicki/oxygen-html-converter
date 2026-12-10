@@ -72,63 +72,30 @@ final class ImportService
     }
 
     /**
-     * Remove unreferenced, unmodified selectors and variables created by a permanently
-     * deleted post's completed import journal, then drop the journal.
+     * Remove unreferenced, unmodified selectors and variables created by a batch of
+     * confirmed-deleted posts in a single locked pass (one lock, one journal read,
+     * one tree scan, one selector/variable save, one CSS regeneration).
      *
-     * Never throws: on any error, busy design lock, or unsupported runtime, falls back
-     * to dropping the post's journal so manual unused-class cleanup can recover later.
+     * Never throws: on any error, busy design lock, or unsupported runtime, leaves
+     * the design store untouched so manual unused-class cleanup can recover later.
      *
-     * @param array<string, mixed>|null $record Pre-loaded journal record (optional).
+     * @param array<int, array<string, mixed>> $deletedDiffsByPostId Map of confirmed-deleted post ID => created-only diff.
      */
-    public function cleanupDeletedPost(int $postId, ?array $record = null, mixed $post = null): void
+    public function cleanupDeletedPosts(array $deletedDiffsByPostId): void
     {
-        if ($postId < 1) {
+        if ($deletedDiffsByPostId === []) {
             return;
         }
 
         try {
-            if (ImportJournal::isRevisionOrAutoDraft($postId, $post)) {
+            $combinedDiff = $this->mergeDeleteDiffs($deletedDiffsByPostId);
+            if (!ImportJournal::hasCreatedDesignRecords($combinedDiff) || !$this->runtime->isSupported()) {
                 return;
             }
 
-            if ($record === null) {
-                $record = $this->journal->read($postId);
-                if ($record === null) {
-                    return;
-                }
-            }
+            $excludePostIds = array_values(array_filter(array_map('intval', array_keys($deletedDiffsByPostId)), static fn (int $id): bool => $id > 0));
 
-            if (($record['status'] ?? '') !== ImportJournal::STATUS_COMPLETED) {
-                $this->journal->delete($postId);
-                return;
-            }
-
-            $recordPostId = isset($record['postId']) && is_numeric($record['postId']) ? (int) $record['postId'] : 0;
-            if ($recordPostId > 0 && $recordPostId !== $postId) {
-                $this->journal->delete($postId);
-                return;
-            }
-
-            if (!ImportJournal::hasCreatedDesignRecords($record)) {
-                $this->journal->delete($postId);
-                return;
-            }
-
-            if (!$this->runtime->isSupported()) {
-                $this->journal->delete($postId);
-                return;
-            }
-
-            $deleteDiff = [
-                'createdSelectors' => is_array($record['createdSelectors'] ?? null) ? $record['createdSelectors'] : [],
-                'overwrittenSelectors' => [],
-                'createdSelectorCollections' => is_array($record['createdSelectorCollections'] ?? null) ? $record['createdSelectorCollections'] : [],
-                'createdVariables' => is_array($record['createdVariables'] ?? null) ? $record['createdVariables'] : [],
-                'overwrittenVariables' => [],
-                'createdVariableCollections' => is_array($record['createdVariableCollections'] ?? null) ? $record['createdVariableCollections'] : [],
-            ];
-
-            $this->runtime->withDesignLock(function () use ($postId, $deleteDiff): void {
+            $this->runtime->withDesignLock(function () use ($combinedDiff, $excludePostIds): void {
                 $notices = [];
                 /** @var list<string> $removedSelectorNames */
                 $removedSelectorNames = [];
@@ -137,36 +104,62 @@ final class ImportService
                 $storeChanged = false;
 
                 $this->revertDesignStoreDiff(
-                    $deleteDiff,
+                    $combinedDiff,
                     $notices,
-                    $postId,
+                    0,
                     null,
                     true,
                     $removedSelectorNames,
                     $removedVariableNames,
-                    $storeChanged
+                    $storeChanged,
+                    $excludePostIds
                 );
 
                 if ($removedSelectorNames !== []) {
-                    $this->journal->removeSelectorsFromRegistry($removedSelectorNames);
+                    $this->journal->removeSelectorsFromRegistry(array_values(array_unique($removedSelectorNames)));
                 }
                 if ($removedVariableNames !== []) {
-                    $this->journal->removeVariablesFromRegistry($removedVariableNames);
+                    $this->journal->removeVariablesFromRegistry(array_values(array_unique($removedVariableNames)));
                 }
                 if ($storeChanged) {
                     $this->pruneRegistriesAgainstStore($this->runtime->readDesignStore());
                     $this->runtime->regenerateCss(0);
                 }
-
-                $this->journal->delete($postId);
             });
         } catch (Throwable) {
-            try {
-                $this->journal->delete($postId);
-            } catch (Throwable) {
-                // Never throw into WordPress's post deletion path.
+            // Never throw during shutdown; selectors remain for manual unused-class cleanup.
+        }
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $deletedDiffsByPostId
+     * @return array<string, list<mixed>>
+     */
+    private function mergeDeleteDiffs(array $deletedDiffsByPostId): array
+    {
+        $merged = [
+            'createdSelectors' => [], 'overwrittenSelectors' => [], 'createdSelectorCollections' => [],
+            'createdVariables' => [], 'overwrittenVariables' => [], 'createdVariableCollections' => [],
+        ];
+
+        foreach ($deletedDiffsByPostId as $diff) {
+            foreach (['createdSelectors', 'createdVariables'] as $field) {
+                foreach (is_array($diff[$field] ?? null) ? $diff[$field] : [] as $entry) {
+                    if (is_array($entry) && is_string($entry['id'] ?? null) && $entry['id'] !== '' && isset($entry['hash'])) {
+                        $merged[$field][$entry['id']] = $entry;
+                    }
+                }
+            }
+            foreach (['createdSelectorCollections', 'createdVariableCollections'] as $field) {
+                foreach (is_array($diff[$field] ?? null) ? $diff[$field] : [] as $col) {
+                    if (is_string($col) && $col !== '') {
+                        $merged[$field][$col] = $col;
+                    }
+                }
             }
         }
+
+        return array_map('array_values', $merged);
     }
 
     /**
@@ -2362,6 +2355,8 @@ final class ImportService
      * @param bool                      $checkCrossPostRefs
      * @param list<string>|null         $removedSelectorNamesOut
      * @param list<string>|null         $removedVariableNamesOut
+     * @param bool|null                 $storeChangedOut
+     * @param list<int>                 $excludePostIds
      * @return array<string, int>
      */
     private function revertDesignStoreDiff(
@@ -2372,7 +2367,8 @@ final class ImportService
         bool $checkCrossPostRefs = false,
         ?array &$removedSelectorNamesOut = null,
         ?array &$removedVariableNamesOut = null,
-        ?bool &$storeChangedOut = null
+        ?bool &$storeChangedOut = null,
+        array $excludePostIds = []
     ): array {
         $createdSel = is_array($diff['createdSelectors'] ?? null) ? $diff['createdSelectors'] : [];
         $overwrittenSel = is_array($diff['overwrittenSelectors'] ?? null) ? $diff['overwrittenSelectors'] : [];
@@ -2404,8 +2400,11 @@ final class ImportService
         $unusedBackups = [];
 
         if ($checkCrossPostRefs) {
+            $excludedIds = $excludePostIds !== []
+                ? $excludePostIds
+                : ($postId > 0 ? [$postId] : []);
             $allJournals = $this->journal->readAllCompleted();
-            $otherUsers = $this->indexOtherPostJournalUsers($postId, $allJournals);
+            $otherUsers = $this->indexOtherPostJournalUsers($excludedIds, $allJournals);
 
             if (is_array($remainingPostTree) && is_array($remainingPostTree['root'] ?? null)) {
                 $samePostRefs = $this->extractTreeSelectorAndVariableRefs($remainingPostTree['root']);
@@ -2434,8 +2433,9 @@ final class ImportService
                 }
             }
             if ($selNeedles !== [] || $varNeedles !== []) {
+                $treeExcludePostId = count($excludedIds) === 1 ? $excludedIds[0] : $postId;
                 $otherTreeRefs = $this->runtime->findReferencedDesignTokensInOtherTrees(
-                    $postId,
+                    $treeExcludePostId,
                     array_values(array_unique($selNeedles)),
                     array_values(array_unique($varNeedles))
                 );
@@ -3228,18 +3228,24 @@ final class ImportService
 
     /**
      * Index every selector/variable ID and name used or owned by any completed journal
-     * other than `$excludePostId`.
+     * other than `$excludePostId` (a single post ID or list of post IDs).
      *
+     * @param int|list<int>                    $excludePostId
      * @param array<int, array<string, mixed>> $allJournals
      * @return array{selectors: array<string, list<int>>, variables: array<string, list<int>>}
      */
-    private function indexOtherPostJournalUsers(int $excludePostId, array $allJournals): array
+    private function indexOtherPostJournalUsers(int|array $excludePostId, array $allJournals): array
     {
+        $excluded = array_fill_keys(
+            array_filter(is_array($excludePostId) ? $excludePostId : [$excludePostId], static fn (int $pid): bool => $pid > 0),
+            true
+        );
+
         $selUsers = [];
         $varUsers = [];
 
         foreach ($allJournals as $otherPostId => $record) {
-            if ($otherPostId === $excludePostId) {
+            if (isset($excluded[$otherPostId])) {
                 continue;
             }
             foreach (['createdSelectors', 'usedSelectors'] as $field) {
