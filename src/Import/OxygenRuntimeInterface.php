@@ -63,6 +63,12 @@ interface OxygenRuntimeInterface
     public function allowedTargetPostTypes(): array;
 
     /**
+     * Whether the current user has Oxygen's global design-store capability
+     * (Full Access in Oxygen permissions or WordPress `manage_options`).
+     */
+    public function canManageDesignStore(): bool;
+
+    /**
      * Execute `$callback` while holding Oxygen's re-entrant site-wide design lock.
      *
      * @template T

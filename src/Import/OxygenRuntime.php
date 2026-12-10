@@ -325,6 +325,17 @@ final class OxygenRuntime implements OxygenRuntimeInterface
         return $allowed !== [] ? $allowed : ['page', 'post'];
     }
 
+    public function canManageDesignStore(): bool
+    {
+        if (function_exists('\Breakdance\Permissions\hasMinimumPermission')) {
+            return (bool) \Breakdance\Permissions\hasMinimumPermission('full');
+        }
+        if (function_exists('current_user_can')) {
+            return current_user_can('manage_options');
+        }
+        return false;
+    }
+
     /**
      * Acquire Oxygen's re-entrant design lock (`breakdance_mcp_with_design_lock`,
      * verified re-entrant via static `$depth` in `plugin/mcp/design/design-lock.php:49-73`).
@@ -624,8 +635,17 @@ final class OxygenRuntime implements OxygenRuntimeInterface
 
         if (isset($GLOBALS['__wp_post_meta']) && is_array($GLOBALS['__wp_post_meta'])) {
             foreach ($GLOBALS['__wp_post_meta'] as $rawPostId => $meta) {
-                if (!is_numeric($rawPostId) || (int) $rawPostId === $excludePostId || !is_array($meta)) {
+                $pid = is_numeric($rawPostId) ? (int) $rawPostId : 0;
+                if ($pid < 1 || $pid === $excludePostId || !is_array($meta)) {
                     continue;
+                }
+                if (isset($GLOBALS['__wp_posts'][$pid]) && is_object($GLOBALS['__wp_posts'][$pid])) {
+                    $postObj = $GLOBALS['__wp_posts'][$pid];
+                    $postType = is_string($postObj->post_type ?? null) ? $postObj->post_type : '';
+                    $postStatus = is_string($postObj->post_status ?? null) ? $postObj->post_status : '';
+                    if ($postType === 'revision' || $postStatus === 'auto-draft') {
+                        continue;
+                    }
                 }
                 $rawTree = $meta[$metaKey] ?? null;
                 if (is_array($rawTree)) {

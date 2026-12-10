@@ -19,6 +19,8 @@ final class UninstallTest extends TestCase
         // 1.0+ keys.
         $this->assertContains(ImportJournal::PENDING_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::SELECTOR_REGISTRY_OPTION_KEY, PluginStorage::OPTIONS);
+        $this->assertContains(ImportJournal::VARIABLE_REGISTRY_OPTION_KEY, PluginStorage::OPTIONS);
+        $this->assertContains(ImportJournal::CLEANUP_SNAPSHOT_OPTION_KEY, PluginStorage::OPTIONS);
         $this->assertContains(ImportJournal::LEGACY_SNAPSHOT_OPTION_PREFIX, PluginStorage::OPTION_PREFIXES);
         $this->assertContains(ImportJournal::META_KEY, PluginStorage::POST_META_KEYS);
         $this->assertContains(LegacyStyleEmitter::DISMISSED_NOTICE_USER_META, PluginStorage::USER_META_KEYS);
