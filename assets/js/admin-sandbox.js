@@ -306,6 +306,40 @@
         return classifyTailwindModeScriptSrc(src) !== null;
     }
 
+    function isTailwindMetadataSrc(src) {
+        var cls = classifyTailwindModeScriptSrc(src);
+        if (cls !== null && cls.kind === 'tailwind') {
+            return true;
+        }
+        var trimmed = normalizeProtocolRelativeUrl(src);
+        if (!trimmed) {
+            return false;
+        }
+        try {
+            var u = new URL(trimmed, PLACEHOLDER_BASE);
+            var host = u.hostname.toLowerCase();
+            var pathname = u.pathname || '/';
+            if (pathname.indexOf('..') !== -1 || pathname.indexOf('%') !== -1 || pathname.indexOf('\\') !== -1) {
+                return false;
+            }
+            if (host === 'cdn.tailwindcss.com') {
+                return PLAY_CDN_PATH_RE.test(pathname);
+            }
+            if (host === 'cdn.jsdelivr.net') {
+                return JSDELIVR_TW_BROWSER_RE.test(pathname);
+            }
+            if (host === 'unpkg.com') {
+                return UNPKG_TW_BROWSER_RE.test(pathname);
+            }
+            if (host === 'ohc-placeholder.invalid') {
+                return /(?:^|\/)tailwindcss(?:\.min)?\.js$/i.test(pathname);
+            }
+            return false;
+        } catch (e) {
+            return false;
+        }
+    }
+
     /**
      * Strict recursive-descent pure-data parser for `tailwind.config = { ... };`.
      * Accepts ONLY object/array/string/number/boolean/null literals (JSON5 subset
@@ -705,7 +739,7 @@
             scriptsKept = scripts.length;
             for (var a = 0; a < scripts.length; a++) {
                 var aSrc = normalizeProtocolRelativeUrl(SAFE_DOM.getAttr(scripts[a], 'src') || '');
-                if (aSrc && /cdn\.tailwindcss\.com|@tailwindcss\/browser|tailwindcss/i.test(aSrc)) {
+                if (aSrc && isTailwindMetadataSrc(aSrc)) {
                     tailwindExpected = true;
                     tailwindScriptUrl = aSrc;
                 }

@@ -9,12 +9,13 @@ const { launchBrowser, compileHtmlWithBrowser, assertDialectClean } = require('.
 const ROOT = path.resolve(__dirname, '..', '..');
 
 function loadCompilerInternals() {
-  const ctx = vm.createContext({
+    const ctx = vm.createContext({
     URL,
     TextEncoder,
-    CSS: { escape: (s) => String(s) }
+    CSS: { escape: (s) => String(s) },
+    global: {}
   });
-  for (const mod of ['utils.js', 'selectors.js', 'media-bands.js', 'collect-rules.js', 'optimize-decls.js', 'emit-css.js', 'emit-html.js']) {
+  for (const mod of ['utils.js', 'selectors.js', 'media-bands.js', 'collect-rules.js', 'optimize-decls.js', 'emit-css.js', 'emit-html.js', 'index.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, 'compiler', 'src', mod), 'utf8'), ctx, { filename: mod });
   }
   return ctx;
@@ -235,6 +236,17 @@ async function run() {
       'url("foo\\\\bar\\"baz\\a qux.png")',
       'normalizeAndTrackCssValueUrls must escape \\, ", and newline'
     );
+  }
+
+  // 5. CodeQL #30: compiler Tailwind CDN URL detector uses URL parsing + exact hostname check
+  {
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('https://cdn.tailwindcss.com'), true);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('https://cdn.tailwindcss.com/3.4.17'), true);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4'), true);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('https://unpkg.com/@tailwindcss/browser@4'), true);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('https://evil.example/cdn.tailwindcss.com'), false);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('https://notcdn.tailwindcss.com/'), false);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('https://cdn.tailwindcss.com.evil.example/'), false);
   }
 
   // End-to-end browser verification: data-uri-svg-img fixture + CSS url() + blocked data: links + CSS @import parse check

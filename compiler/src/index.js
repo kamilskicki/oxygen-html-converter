@@ -210,6 +210,34 @@ function inspectAndFlattenShadowDom(reportData) {
   };
 }
 
+function isTailwindCdnScriptUrl(rawSrc) {
+  const norm = normalizeProtocolRelativeUrl(rawSrc);
+  if (!norm) return false;
+  try {
+    const u = new URL(norm, 'https://ohc-placeholder.invalid/');
+    const host = u.hostname.toLowerCase();
+    const pathname = u.pathname || '/';
+    if (pathname.indexOf('..') !== -1 || pathname.indexOf('%') !== -1 || pathname.indexOf('\\') !== -1) {
+      return false;
+    }
+    if (host === 'cdn.tailwindcss.com') {
+      return /^\/(?:[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?)?$/.test(pathname);
+    }
+    if (host === 'cdn.jsdelivr.net') {
+      return /^\/npm\/@tailwindcss\/browser@[0-9a-zA-Z._-]+(?:\/dist\/[a-zA-Z0-9._-]+\.js)?$/.test(pathname);
+    }
+    if (host === 'unpkg.com') {
+      return /^\/@tailwindcss\/browser@[0-9a-zA-Z._-]+(?:\/dist\/[a-zA-Z0-9._-]+\.js)?$/.test(pathname);
+    }
+    if (host === 'ohc-placeholder.invalid') {
+      return /(?:^|\/)tailwindcss(?:\.min)?\.js$/i.test(pathname);
+    }
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
 function detectFailedTailwindCdn(options, collected, reportData) {
   if (options && options.scriptsPolicy === 'none') return;
   let twUrl = (options && typeof options.tailwindScriptUrl === 'string') ? options.tailwindScriptUrl : '';
@@ -217,7 +245,7 @@ function detectFailedTailwindCdn(options, collected, reportData) {
     const scripts = SAFE_DOM.docQSA(document, 'script[src]');
     for (let i = 0; i < scripts.length; i++) {
       const src = SAFE_DOM.getAttr(scripts[i], 'src') || '';
-      if (/cdn\.tailwindcss\.com|@tailwindcss\/browser|tailwindcss/i.test(src)) {
+      if (isTailwindCdnScriptUrl(src)) {
         twUrl = normalizeProtocolRelativeUrl(src);
         break;
       }

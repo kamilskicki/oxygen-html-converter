@@ -9,6 +9,7 @@ const { captureImagesInPage, compareImageLists } = require('../tests/visual/imag
 const ROOT = path.resolve(__dirname, '..');
 const COMPILER_BUNDLE = path.join(ROOT, 'compiler', 'ohc-compiler.js');
 const ADMIN_SANDBOX_PATH = path.join(ROOT, 'assets', 'js', 'admin-sandbox.js');
+const adminSandbox = require(ADMIN_SANDBOX_PATH);
 const HOST_MODERN_PATH = path.join(ROOT, 'compiler', 'host', 'modern.css');
 const HOST_CLASSIC_PATH = path.join(ROOT, 'compiler', 'host', 'classic.css');
 const SVG_HOST_RULE = '';
@@ -224,19 +225,45 @@ function loadHostResetCss(mode) {
   return fs.readFileSync(HOST_MODERN_PATH, 'utf8');
 }
 
+const CLI_EXTRA_ICON_HOST_PATTERNS = {
+  'cdnjs.cloudflare.com': [
+    /^\/ajax\/libs\/(?:lucide|feather-icons)\/[0-9a-zA-Z._-]+\/[a-zA-Z0-9._-]+\.js$/i
+  ],
+  'code.iconify.design': [
+    /^\/(?:iconify-icon\/)?[0-9a-zA-Z._-]+\/[a-zA-Z0-9._-]+\.js$/i
+  ],
+  'kit.fontawesome.com': [
+    /^\/[a-zA-Z0-9_-]+\.js$/i
+  ]
+};
+
 function isTailwindLoaderSrc(src) {
-  if (!src) return false;
-  return /cdn\.tailwindcss\.com|@tailwindcss\/browser|tailwindcss/i.test(src);
+  const cls = adminSandbox.classifyTailwindModeScriptSrc(src);
+  return cls !== null && cls.kind === 'tailwind';
 }
 
 function isIconHydrationLoaderSrc(src) {
-  if (!src) return false;
-  return (
-    /(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)\/[^"'\s]*\blucide\b|(?:^|\/)lucide(?:\.min)?\.js(?:[?#]|$)/i.test(src) ||
-    /(?:unpkg\.com|cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com)\/[^"'\s]*\bfeather-icons\b|(?:^|\/)feather(?:\.min)?\.js(?:[?#]|$)/i.test(src) ||
-    /code\.iconify\.design|\biconify-icon\b/i.test(src) ||
-    /kit\.fontawesome\.com/i.test(src)
-  );
+  if (!src || typeof src !== 'string') return false;
+  const cls = adminSandbox.classifyTailwindModeScriptSrc(src);
+  if (cls !== null && cls.kind === 'icon') return true;
+  const trimmed = normalizeCliUrl(src);
+  if (!trimmed) return false;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port || u.search) {
+      return false;
+    }
+    const host = u.hostname.toLowerCase();
+    const pathname = u.pathname || '/';
+    if (pathname.includes('..') || pathname.includes('%') || pathname.includes('\\')) {
+      return false;
+    }
+    const patterns = CLI_EXTRA_ICON_HOST_PATTERNS[host];
+    if (!patterns) return false;
+    return patterns.some((re) => re.test(pathname));
+  } catch (e) {
+    return false;
+  }
 }
 
 function isIconInitInlineScript(body) {
@@ -247,12 +274,80 @@ function isIconInitInlineScript(body) {
 }
 
 function isTailwindConfigInlineScript(body) {
-  if (!body || !body.trim()) return false;
-  const trimmed = body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').trim();
-  if (!trimmed) return false;
-  // Allow only tailwind.config assignment (with optional window. prefix)
-  return /^(?:window\.)?tailwind\.config\s*=\s*[\s\S]+;?$/.test(trimmed) &&
-    !/\b(?:document|fetch|XMLHttpRequest|eval|Function|addEventListener|querySelector|classList)\b/.test(trimmed);
+  return adminSandbox.isTailwindConfigInlineScript(body);
+}
+
+function parseOpenTagAttrs(attrsSlice) {
+  const attrs = [];
+  let selfClosing = false;
+  let pos = 0;
+  const len = attrsSlice.length;
+
+  while (pos < len) {
+    while (pos < len && /\s/.test(attrsSlice[pos])) pos++;
+    if (pos >= len) break;
+
+    if (attrsSlice[pos] === '/') {
+      let look = pos + 1;
+      while (look < len && /\s/.test(attrsSlice[look])) look++;
+      if (look >= len) {
+        selfClosing = true;
+        break;
+      }
+      // HTML5 treats '/' outside attribute values as an attribute separator (e.g. <img/onerror=...>)
+      pos++;
+      continue;
+    }
+
+    const attrStart = pos;
+    while (pos < len && !/[\s=/>]/.test(attrsSlice[pos])) pos++;
+    if (pos === attrStart) {
+      pos++;
+      continue;
+    }
+    const name = attrsSlice.slice(attrStart, pos);
+    const nameLower = name.toLowerCase();
+
+    while (pos < len && /\s/.test(attrsSlice[pos])) pos++;
+    let value = '';
+    if (pos < len && attrsSlice[pos] === '=') {
+      pos++;
+      while (pos < len && /\s/.test(attrsSlice[pos])) pos++;
+      if (pos < len && (attrsSlice[pos] === '"' || attrsSlice[pos] === "'")) {
+        const q = attrsSlice[pos++];
+        const valStart = pos;
+        while (pos < len && attrsSlice[pos] !== q) pos++;
+        value = attrsSlice.slice(valStart, pos);
+        if (pos < len) pos++;
+      } else {
+        const valStart = pos;
+        while (pos < len && !/[\s>]/.test(attrsSlice[pos])) pos++;
+        value = attrsSlice.slice(valStart, pos);
+      }
+    }
+
+    attrs.push({
+      name,
+      nameLower,
+      value,
+      raw: attrsSlice.slice(attrStart, pos).trim()
+    });
+  }
+
+  return { attrs, selfClosing };
+}
+
+function stripUnsafeAttrsFromOpenTag(rawTagName, attrsSlice, hasCloseBracket) {
+  const { attrs, selfClosing } = parseOpenTagAttrs(attrsSlice);
+  const kept = [];
+  for (let idx = 0; idx < attrs.length; idx++) {
+    const lower = attrs[idx].nameLower;
+    if (lower.startsWith('on') || lower === 'srcdoc') continue;
+    kept.push(attrs[idx].raw);
+  }
+  const attrPart = kept.length > 0 ? ' ' + kept.join(' ') : '';
+  const suffix = selfClosing ? ' /' : '';
+  return '<' + rawTagName + attrPart + suffix + (hasCloseBracket ? '>' : '');
 }
 
 function preprocessHtmlScripts(html, scriptMode) {
@@ -322,7 +417,7 @@ function preprocessHtmlScripts(html, scriptMode) {
       }
     }
     const tagEnd = k < len ? k + 1 : len;
-    const rawOpenTag = html.slice(i, tagEnd);
+    const rawTagName = html.slice(i + 1, j);
     const attrs = html.slice(j, k);
 
     if (tagName === 'script') {
@@ -331,10 +426,11 @@ function preprocessHtmlScripts(html, scriptMode) {
       const body = html.slice(tagEnd, bodyEnd);
       const fullEnd = closeMatch ? bodyEnd + closeMatch[0].length : len;
 
-      const typeMatch = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
-      const typeVal = typeMatch ? (typeMatch[1] || typeMatch[2] || typeMatch[3] || '').toLowerCase() : '';
-      const srcMatch = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
-      const srcVal = srcMatch ? (srcMatch[1] || srcMatch[2] || srcMatch[3] || '') : '';
+      const parsedScriptAttrs = parseOpenTagAttrs(attrs).attrs;
+      const typeAttr = parsedScriptAttrs.find((a) => a.nameLower === 'type');
+      const srcAttr = parsedScriptAttrs.find((a) => a.nameLower === 'src');
+      const typeVal = typeAttr ? typeAttr.value.trim().toLowerCase() : '';
+      const srcVal = srcAttr ? srcAttr.value.trim() : '';
 
       let keep = false;
       if (scriptMode === 'tailwind' && (!typeVal || typeVal === 'text/javascript' || typeVal === 'application/javascript' || typeVal === 'module')) {
@@ -368,9 +464,8 @@ function preprocessHtmlScripts(html, scriptMode) {
       continue;
     }
 
-    // Strip on* attributes from regular opening tags
-    const cleanedTag = rawOpenTag.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-    out += cleanedTag;
+    // Strip on* and srcdoc attributes from regular opening tags via linear attribute parser
+    out += stripUnsafeAttrsFromOpenTag(rawTagName, attrs, k < len);
     i = tagEnd;
   }
 
@@ -1656,6 +1751,8 @@ module.exports = {
   verifyPairWithBrowser,
   verifyPairsDir,
   loadHostResetCss,
+  isTailwindLoaderSrc,
+  isIconHydrationLoaderSrc,
   preprocessHtmlScripts,
   injectHeadScript,
   buildPreviewDocument,
