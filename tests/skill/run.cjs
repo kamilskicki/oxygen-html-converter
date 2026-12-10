@@ -16,6 +16,7 @@ const convert = require(path.join(SCRIPTS_DIR, 'convert.cjs'));
 const cleanup = require(path.join(SCRIPTS_DIR, 'cleanup.cjs'));
 const build = require(path.join(SCRIPTS_DIR, 'build.cjs'));
 const verify = require(path.join(SCRIPTS_DIR, 'verify.cjs'));
+const runner = require(path.join(SCRIPTS_DIR, 'run.cjs'));
 
 let passed = 0;
 let failed = 0;
@@ -188,13 +189,84 @@ async function runAll() {
       assert(cli.stderr.includes('Refused'));
     });
 
-    await test('build.cjs parses args and extracts root child IDs', () => {
-      const args = build.parseArgs(['/tmp/out', '--title', 'Test Page', '--status', 'draft', '--insecure']);
+    await test('build.cjs parses args, prefers fragment.html over stale payload.json, and supports --patch', () => {
+      const args = build.parseArgs(['/tmp/out', '--title', 'Test Page', '--status', 'draft', '--insecure', '--patch', 'a.css', '--patch=b.css']);
       assert.strictEqual(args.inputPath, '/tmp/out');
       assert.strictEqual(args.title, 'Test Page');
       assert.strictEqual(args.status, 'draft');
       assert.strictEqual(args.insecure, true);
+      assert.deepStrictEqual(args.patchFiles, ['a.css', 'b.css']);
       assert.deepStrictEqual(build.extractRootChildIds({ root: { id: 1, children: [{ id: 100 }, { id: 105 }] } }), [100, 105]);
+
+      // Single source of truth: edited fragment.html wins over stale payload.json
+      const artDir = path.join(tmp, 'art-precedence');
+      fs.mkdirSync(artDir, { recursive: true });
+      fs.writeFileSync(path.join(artDir, 'fragment.html'), '<style>.p-a{color:blue}</style><div class="p-a">Edited</div>', 'utf8');
+      fs.writeFileSync(
+        path.join(artDir, 'payload.json'),
+        JSON.stringify({ html: '<style>.p-a{color:red}</style><div class="p-a">Stale</div>', collection: 'col-a' }),
+        'utf8'
+      );
+      fs.writeFileSync(path.join(artDir, 'report.json'), JSON.stringify({ prefix: 'p-', non_native_notes: ['note-1'] }), 'utf8');
+
+      const loadedDir = build.loadConvertArtifact(artDir);
+      assert(loadedDir.html.includes('Edited') && !loadedDir.html.includes('Stale'), 'fragment.html must override stale payload.json');
+      assert.strictEqual(loadedDir.ignoredStalePayload, true);
+      assert.strictEqual(loadedDir.payloadMeta.collection, 'col-a');
+      assert.strictEqual(loadedDir.report.prefix, 'p-');
+
+      // Direct fragment.html path also discovers sibling report.json
+      const loadedFrag = build.loadConvertArtifact(path.join(artDir, 'fragment.html'));
+      assert(loadedFrag.html.includes('Edited'));
+      assert.strictEqual(loadedFrag.report.prefix, 'p-');
+
+      // applyCssPatch appends inside <style>
+      const patched = build.applyCssPatch('<style>.a{color:red;}</style><div class="a">Hi</div>', '.a { color: green; }');
+      assert(/\.a\{color:red;\}\n\.a \{ color: green; \}\n<\/style>/.test(patched), `unexpected patched output: ${patched}`);
+    });
+
+    await test('run.cjs parses arguments and validates required options cleanly (offline)', () => {
+      const parsed = runner.parseArgs([
+        'ref.html',
+        '--prefix', 'lp-',
+        '--title', 'Landing',
+        '--out', '/tmp/lp',
+        '--breakpoints', 'bp.json',
+        '--mode', 'preserve',
+        '--patch', 'p1.css',
+        '--patch=p2.css',
+        '--extra-widths', '814,510',
+        '--env-file', 'site.env',
+        '--insecure',
+        '--no-verify',
+      ]);
+      assert.strictEqual(parsed.input, 'ref.html');
+      assert.strictEqual(parsed.prefix, 'lp-');
+      assert.strictEqual(parsed.title, 'Landing');
+      assert.strictEqual(parsed.outDir, '/tmp/lp');
+      assert.strictEqual(parsed.breakpointsFile, 'bp.json');
+      assert.strictEqual(parsed.mode, 'preserve');
+      assert.deepStrictEqual(parsed.patchFiles, ['p1.css', 'p2.css']);
+      assert.deepStrictEqual(parsed.extraWidths, [814, 510]);
+      assert.strictEqual(parsed.envFile, 'site.env');
+      assert.strictEqual(parsed.insecure, true);
+      assert.strictEqual(parsed.verify, false);
+
+      const rebuildParsed = runner.parseArgs(['ref.html', '--prefix', 'lp-', '--post-id', '42', '--skip-convert', '--out', '/tmp/lp']);
+      assert.strictEqual(rebuildParsed.postId, 42);
+      assert.strictEqual(rebuildParsed.skipConvert, true);
+
+      assert.throws(() => runner.parseArgs(['--mode', 'bogus']), /Invalid --mode/);
+      assert.throws(() => runner.parseArgs(['--post-id', '0']), /Invalid --post-id/);
+      assert.throws(() => runner.parseArgs(['--unknown-flag']), /Unknown option/);
+
+      const helpRun = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'run.cjs'), '--help'], { encoding: 'utf8' });
+      assert.strictEqual(helpRun.status, 0);
+      assert(helpRun.stderr.includes('--patch') && helpRun.stderr.includes('--post-id'));
+
+      const missingTitle = spawnSync(process.execPath, [path.join(SCRIPTS_DIR, 'run.cjs'), 'ref.html', '--prefix', 'lp-'], { encoding: 'utf8' });
+      assert.notStrictEqual(missingTitle.status, 0);
+      assert(missingTitle.stderr.includes('--title') || missingTitle.stderr.includes('--post-id'));
     });
 
     console.log('\n3. convert.cjs quirk workaround tests (offline)');
@@ -242,25 +314,136 @@ async function runAll() {
       assert(res.report.quirks_applied.reset_keywords_concretized >= 3);
     });
 
-    await test('Quirk 5: font stack promotes real webfont first without cutting to system-ui', async () => {
+    await test('Quirk 5: font stack promotes only loaded webfonts; never promotes emoji or unloaded named fonts', async () => {
+      // Loaded webfont promoted first
       assert.strictEqual(
         convert.normalizeFontFamily('ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", sans-serif', ['Inter']),
         '"Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif'
       );
+      // System stack WITH Roboto loaded as webfont promotes Roboto
+      assert.strictEqual(
+        convert.normalizeFontFamily('-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', ['Roboto']),
+        'Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+      );
+      // System stack WITHOUT loaded webfont resolves to generic (never promotes Roboto)
+      assert.strictEqual(
+        convert.normalizeFontFamily('-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif', []),
+        'sans-serif'
+      );
       assert.strictEqual(
         convert.normalizeFontFamily('ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif', []),
-        'Roboto, system-ui, "Segoe UI", Arial, sans-serif'
+        'system-ui, sans-serif'
       );
+      // Tailwind default stack never promotes Apple Color Emoji / Segoe UI Emoji
+      assert.strictEqual(
+        convert.normalizeFontFamily('ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"', []),
+        'system-ui, sans-serif'
+      );
+      // Mono & serif stacks without loaded webfonts resolve to generic keywords
       assert.strictEqual(
         convert.normalizeFontFamily('ui-monospace, Menlo, Monaco, Consolas, "Liberation Mono", monospace', []),
-        '"Liberation Mono", monospace'
+        'monospace'
       );
-      const f = writeHtml(tmp, 'q5-font.html', `<!doctype html><html><head>
+      assert.strictEqual(
+        convert.normalizeFontFamily('ui-serif, Georgia, Cambria, "Times New Roman", Times, serif', []),
+        'serif'
+      );
+
+      // Browser path (preserve): linked Google Font promoted
+      const fWeb = writeHtml(tmp, 'q5-font-web.html', `<!doctype html><html><head>
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;700&display=swap">
         <style>body { font-family: ui-sans-serif, system-ui, "DM Sans", sans-serif; }</style>
       </head><body><p>Text</p></body></html>`);
-      const res = await convert.convertHtmlToOxygen({ input: f, prefix: 'q5-', mode: 'preserve', offline: true });
-      assert(/font-family:\s*"DM Sans"/.test(res.css), `expected "DM Sans" promoted first in:\n${res.css}`);
+      const resWeb = await convert.convertHtmlToOxygen({ input: fWeb, prefix: 'q5w-', mode: 'preserve', offline: true });
+      assert(/font-family:\s*"DM Sans"/.test(resWeb.css), `expected "DM Sans" promoted first in:\n${resWeb.css}`);
+
+      // Browser path (preserve): system stack without loaded webfont never emits Roboto (including in :root vars)
+      const fSys = writeHtml(tmp, 'q5-font-sys.html', `<!doctype html><html><head><style>
+        :root { --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { font-family: var(--sans); }
+        .direct { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+      </style></head><body><p class="direct">System text</p></body></html>`);
+      const resSys = await convert.convertHtmlToOxygen({ input: fSys, prefix: 'q5s-', mode: 'preserve', offline: true });
+      assert(!/Roboto/i.test(resSys.css), `unloaded Roboto must not be emitted:\n${resSys.css}`);
+      assert(resSys.css.includes('--q5s-sans: sans-serif;'), `expected :root font var resolved to sans-serif:\n${resSys.css}`);
+      assert(resSys.report.font_stack_rewrites.length >= 1, 'report.font_stack_rewrites must list before/after');
+
+      // Browser path (preserve): unloaded @font-face must not be promoted
+      const fBrokenFace = writeHtml(tmp, 'q5-font-broken.html', `<!doctype html><html><head><style>
+        @font-face { font-family: "BrokenWebFont"; src: url("http://127.0.0.1:1/missing.woff2"); }
+        body { font-family: "BrokenWebFont", sans-serif; }
+      </style></head><body><p>Fallback</p></body></html>`);
+      const resBroken = await convert.convertHtmlToOxygen({ input: fBrokenFace, prefix: 'q5b-', mode: 'preserve', offline: true });
+      assert(!/BrokenWebFont/i.test(resBroken.css), `unloaded @font-face must not be emitted:\n${resBroken.css}`);
+      assert(/font-family:\s*sans-serif/.test(resBroken.css), `expected sans-serif fallback:\n${resBroken.css}`);
+
+      // Browser path (merged + preserve): Tailwind emoji stack never promotes Apple Color Emoji
+      const fEmoji = writeHtml(tmp, 'q5-font-emoji.html', `<!doctype html><html><head><style>
+        :root { --tw-default-font: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"; }
+        html { font-family: var(--tw-default-font); }
+        .card { padding: 16px; }
+      </style></head><body><div class="card"><p>Tailwind default</p></div></body></html>`);
+      const resEmojiMerged = await convert.convertHtmlToOxygen({ input: fEmoji, prefix: 'q5em-', mode: 'merged', offline: true });
+      assert(!/Apple Color Emoji/i.test(resEmojiMerged.css), `merged mode must not promote Apple Color Emoji:\n${resEmojiMerged.css}`);
+      assert(/font-family:\s*system-ui,\s*sans-serif/.test(resEmojiMerged.css), `expected system-ui, sans-serif in merged:\n${resEmojiMerged.css}`);
+      assert(resEmojiMerged.report.font_stack_rewrites.some((r) => /Apple Color Emoji/.test(r.from) && r.to === 'system-ui, sans-serif'));
+    });
+
+    await test('Quirk 6b: button and form-control/element UA defaults derived from computed styles', async () => {
+      const f = writeHtml(tmp, 'q6b-ua-controls.html', `<!doctype html><html><head><style>
+        body { font-family: sans-serif; font-size: 16px; line-height: 1.5; color: #1e293b; }
+        .menu-btn { display: none; background: transparent; border: none; color: inherit; }
+        @media (max-width: 767px) { .menu-btn { display: inline-flex; } }
+        .padded-btn { padding: 12px 24px; background: #2563eb; color: #fff; border: none; }
+      </style></head><body>
+        <button class="menu-btn">Menu</button>
+        <button class="plain-btn">Plain</button>
+        <button class="padded-btn">CTA</button>
+        <input class="inp" type="text" placeholder="Email">
+        <select class="sel"><option>One</option></select>
+        <textarea class="ta">Note</textarea>
+        <table><tr><th>Head</th><td>Cell</td></tr></table>
+        <hr>
+        <blockquote>Quote</blockquote>
+        <figure>Fig</figure>
+        <details><summary>More</summary><p>Detail</p></details>
+      </body></html>`);
+      const res = await convert.convertHtmlToOxygen({ input: f, prefix: 'q6b-', mode: 'preserve', offline: true });
+      // Responsive menu button (no authored padding, hidden on desktop) must get UA 1px 6px padding
+      assert(/q6b-ua-button[^{]*\{[^}]*padding-top:\s*1px/.test(res.css) && /q6b-ua-button[^{]*\{[^}]*padding-left:\s*6px/.test(res.css), `expected button UA padding 1px 6px in:\n${res.css}`);
+      // Plain unstyled button must also restate UA border and background-color
+      assert(/q6b-ua-button[^{]*\{[^}]*background-color:\s*rgb\(239,\s*239,\s*239\)/.test(res.css), `expected plain button UA background in:\n${res.css}`);
+      assert(/q6b-ua-button[^{]*\{[^}]*border:\s*2px outset/.test(res.css), `expected plain button UA border in:\n${res.css}`);
+      // Input, textarea, table cells, hr, blockquote, figure, summary UA defaults restated
+      assert(/q6b-ua-input[^{]*\{[^}]*padding-left:\s*2px/.test(res.css), `expected input UA padding in:\n${res.css}`);
+      assert(/q6b-ua-textarea[^{]*\{[^}]*padding-top:\s*2px/.test(res.css), `expected textarea UA padding in:\n${res.css}`);
+      assert(/q6b-ua-td[^{]*\{[^}]*padding-top:\s*1px/.test(res.css), `expected td UA padding in:\n${res.css}`);
+      assert(/q6b-ua-th[^{]*\{[^}]*text-align:\s*center/.test(res.css), `expected th UA text-align in:\n${res.css}`);
+      assert(/q6b-ua-hr[^{]*\{[^}]*border:\s*1px inset/.test(res.css), `expected hr UA border in:\n${res.css}`);
+      assert(/q6b-ua-blockquote[^{]*\{[^}]*margin-inline-start:\s*40px/.test(res.css), `expected blockquote UA margin in:\n${res.css}`);
+      assert(/q6b-ua-figure[^{]*\{[^}]*margin-inline-start:\s*40px/.test(res.css), `expected figure UA margin in:\n${res.css}`);
+      assert(/q6b-ua-summary[^{]*\{[^}]*display:\s*list-item/.test(res.css), `expected summary UA display in:\n${res.css}`);
+      assert(/q6b-ua-input[^{]*\{[^}]*box-sizing:\s*content-box/.test(res.css), `expected input UA box-sizing in:\n${res.css}`);
+
+      // Bare unstyled HTML page must restate browser body UA font-family (serif) and 8px margin
+      const fBare = writeHtml(tmp, 'q6b-bare-body.html', `<!doctype html><html><body><h2>Bare</h2><button>Go</button></body></html>`);
+      const resBare = await convert.convertHtmlToOxygen({ input: fBare, prefix: 'q6bb-', mode: 'preserve', offline: true });
+      assert(/\.q6bb-page\s*\{[^}]*font-family:\s*serif/.test(resBare.css), `bare body must restate serif UA font:\n${resBare.css}`);
+      assert(/\.q6bb-page\s*\{[^}]*margin-top:\s*8px/.test(resBare.css), `bare body must restate 8px UA margin:\n${resBare.css}`);
+
+      // Styled button with explicit padding should not inherit a conflicting UA padding override
+      const paddedClassMatch = res.html.match(/class="([^"]*q6b-padded-btn[^"]*)"/);
+      assert(paddedClassMatch, 'padded-btn must be present');
+
+      // Merged mode (non-Tailwind min-width CSS) must also restate button UA padding
+      const fMerged = writeHtml(tmp, 'q6b-ua-merged.html', `<!doctype html><html><head><style>
+        .mbtn { background: none; border: none; }
+        @media (min-width: 768px) { .mbtn { display: none; } }
+      </style></head><body><button class="mbtn">Menu</button></body></html>`);
+      const resMerged = await convert.convertHtmlToOxygen({ input: fMerged, prefix: 'q6bm-', mode: 'auto', offline: true });
+      assert.strictEqual(resMerged.report.mode, 'merged');
+      assert(/padding:\s*1px 6px|padding-left:\s*6px/.test(resMerged.css), `merged mode must restate un-authored button padding:\n${resMerged.css}`);
+      assert(!/@media \(max-width: 1119px\)/.test(resMerged.css), `merged mode must not emit spurious 1119px reset:\n${resMerged.css}`);
     });
 
     await test('Quirk 6: h1-h6 line-height and UA defaults restated', async () => {
@@ -317,14 +500,61 @@ async function runAll() {
       assert(res.css.includes('@media (max-width: 899px)'), `expected custom breakpoint query in:\n${res.css}`);
       assert(!res.css.includes('@media print'), 'print query should be dropped');
       assert(res.report.dropped_media.some((m) => m.includes('print')));
+      assert(res.report.breakpoint_remaps.some((r) => r.original_query.includes('880px') && r.oxygen_media_query === '@media (max-width: 899px)' && r.diff_range_px[0] === 881 && r.diff_range_px[1] === 899));
+    });
+
+    await test('Quirk 9b: breakpoint remaps reported in report.json (preserve + merged) and warned on stderr', async () => {
+      const fPres = writeHtml(tmp, 'q9b-pres.html', `<!doctype html><html><head><style>
+        .box { width: 100%; background: #e2e8f0; }
+        @media (max-width: 860px) { .box { background: #ef4444; } }
+        @media (max-width: 767px) { .box { padding: 8px; } }
+        @media (max-width: 540px) { .box { background: #22c55e; } }
+      </style></head><body><div class="box">B</div></body></html>`);
+      const outDir = path.join(tmp, 'q9b-out');
+      const cli = spawnSync(
+        process.execPath,
+        [path.join(SCRIPTS_DIR, 'convert.cjs'), fPres, '--prefix', 'q9b-', '--mode', 'preserve', '--offline', '--out', outDir],
+        { encoding: 'utf8' }
+      );
+      assert.strictEqual(cli.status, 0, `convert CLI failed: ${cli.stderr}`);
+      const rep = JSON.parse(fs.readFileSync(path.join(outDir, 'report.json'), 'utf8'));
+      const r860 = rep.breakpoint_remaps.find((r) => r.original_query.includes('860px'));
+      const r540 = rep.breakpoint_remaps.find((r) => r.original_query.includes('540px'));
+      const r767 = rep.breakpoint_remaps.find((r) => r.original_query.includes('767px'));
+      assert(r860 && r860.oxygen_media_query === '@media (max-width: 767px)', `expected 860->767 remap: ${JSON.stringify(rep.breakpoint_remaps)}`);
+      assert.deepStrictEqual(r860.diff_range_px, [768, 860]);
+      assert.strictEqual(r860.probe_width, 814);
+      assert(r540 && r540.oxygen_media_query === '@media (max-width: 479px)');
+      assert.deepStrictEqual(r540.diff_range_px, [480, 540]);
+      assert.strictEqual(r540.probe_width, 510);
+      assert.strictEqual(r767, undefined, 'exact Oxygen breakpoint 767px must not be reported as a remap');
+      assert(cli.stderr.includes('Warning: remapped @media') && cli.stderr.includes('768-860px'), `expected stderr remap warning:\n${cli.stderr}`);
+      // stdout must stay valid JSON
+      const stdoutSummary = JSON.parse(cli.stdout);
+      assert(Array.isArray(stdoutSummary.breakpoint_remaps) && stdoutSummary.breakpoint_remaps.length === 2);
+
+      // Merged mode: Tailwind sm: (min-width: 640px) remaps, md: (min-width: 768px) matches exactly
+      const fMrg = writeHtml(tmp, 'q9b-merged.html', `<!doctype html><html><head><style>
+        .grid { display: grid; grid-template-columns: 1fr; }
+        @media (min-width: 640px) { .sm\\:cols-2 { grid-template-columns: 1fr 1fr; } }
+        @media (min-width: 768px) { .md\\:cols-3 { grid-template-columns: 1fr 1fr 1fr; } }
+      </style></head><body><div class="grid sm:cols-2 md:cols-3"><div>A</div><div>B</div></div></body></html>`);
+      const resMrg = await convert.convertHtmlToOxygen({ input: fMrg, prefix: 'q9bm-', mode: 'merged', offline: true });
+      const r640 = resMrg.report.breakpoint_remaps.find((r) => r.original_query.includes('640px'));
+      const r768 = resMrg.report.breakpoint_remaps.find((r) => r.original_query.includes('768px'));
+      assert(r640 && r640.diff_range_px[0] === 640 && r640.diff_range_px[1] === 767, `expected 640-767 remap in merged mode: ${JSON.stringify(resMrg.report.breakpoint_remaps)}`);
+      assert.strictEqual(r768, undefined, 'exact min-width: 768px matches max-width: 767px boundary without remap');
     });
 
     await test('Quirk 10 & 11: variable font opsz + non-16px root rem-to-px conversion', async () => {
-      const f = writeHtml(tmp, 'q10-11.html', `<!doctype html><html><head><style>
-        html { font-size: 18px; }
-        body { font-family: "Newsreader", Georgia, serif; }
-        .lead { font-size: 2rem; margin-bottom: 1.5rem; }
-      </style></head><body><p class="lead">Editorial</p></body></html>`);
+      const f = writeHtml(tmp, 'q10-11.html', `<!doctype html><html><head>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400&display=swap">
+        <style>
+          html { font-size: 18px; }
+          body { font-family: "Newsreader", Georgia, serif; }
+          .lead { font-size: 2rem; margin-bottom: 1.5rem; }
+        </style>
+      </head><body><p class="lead">Editorial</p></body></html>`);
       const res = await convert.convertHtmlToOxygen({ input: f, prefix: 'q10-', mode: 'preserve', offline: true });
       assert(res.css.includes('font-optical-sizing: none'), 'root wrapper must set font-optical-sizing: none');
       assert(res.css.includes("font-variation-settings: 'opsz' 16"), `Newsreader must pin opsz 16 in:\n${res.css}`);
@@ -564,6 +794,138 @@ async function runAll() {
       const f = rep.findings.find((x) => x.kind === 'style_mismatch' && x.property === 'color');
       assert(f, `expected color style_mismatch in ${JSON.stringify(rep.findings)}`);
       assert.strictEqual(f.oxygen_node_id, 104);
+    });
+
+    await test('verify.cjs effective font comparison: passes equivalent system stacks, fails genuinely different rendered fonts', async () => {
+      const refSys = writeHtml(tmp, 'v-font-sys-ref.html', baseHtml({
+        extraCss: 'body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }',
+      }));
+      const liveGeneric = writeHtml(tmp, 'v-font-sys-live-ok.html', baseHtml({
+        extraCss: 'body { font-family: sans-serif; }',
+      }));
+      const repOk = await verify.verifyPages({
+        reference: refSys,
+        live: liveGeneric,
+        widths: [1440],
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 2.0,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(repOk.verdict, 'pass', `equivalent system stack vs sans-serif must pass; got: ${JSON.stringify(repOk.findings)}`);
+      assert.strictEqual(repOk.findings.filter((x) => x.property === 'font-family').length, 0);
+
+      // Genuinely different rendered font (serif or monospace or bare Apple Color Emoji fallback) must fail
+      const liveDiff = writeHtml(tmp, 'v-font-sys-live-bad.html', baseHtml({
+        extraCss: 'body { font-family: monospace; }',
+      }));
+      const repBad = await verify.verifyPages({
+        reference: refSys,
+        live: liveDiff,
+        widths: [1440],
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 2.0,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(repBad.verdict, 'fail');
+      const ffFinding = repBad.findings.find((x) => x.kind === 'style_mismatch' && x.property === 'font-family');
+      assert(ffFinding, `expected font-family style_mismatch when rendered font differs; got: ${JSON.stringify(repBad.findings)}`);
+      assert.strictEqual(ffFinding.ref, 'sans-serif');
+      assert.strictEqual(ffFinding.live, 'monospace');
+
+      // Tailwind emoji stack: system-ui passes, bare "Apple Color Emoji" fails
+      const refTw = writeHtml(tmp, 'v-font-tw-ref.html', baseHtml({
+        extraCss: 'body { font-family: ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji"; }',
+      }));
+      const liveTwOk = writeHtml(tmp, 'v-font-tw-ok.html', baseHtml({
+        extraCss: 'body { font-family: system-ui; }',
+      }));
+      const liveTwBad = writeHtml(tmp, 'v-font-tw-bad.html', baseHtml({
+        extraCss: 'body { font-family: "Apple Color Emoji"; }',
+      }));
+      const repTwOk = await verify.verifyPages({
+        reference: refTw,
+        live: liveTwOk,
+        widths: [1440],
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 2.0,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(repTwOk.verdict, 'pass', `Tailwind default vs system-ui must pass: ${JSON.stringify(repTwOk.findings)}`);
+      const repTwBad = await verify.verifyPages({
+        reference: refTw,
+        live: liveTwBad,
+        widths: [1440],
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 2.0,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(repTwBad.verdict, 'fail');
+      assert(repTwBad.findings.some((x) => x.kind === 'style_mismatch' && x.property === 'font-family'), 'bare Apple Color Emoji must fail font-family check');
+    });
+
+    await test('verify.cjs --report auto-probes breakpoint_remaps as breakpoint_shift; --extra-widths verifies strictly', async () => {
+      const refBp = writeHtml(tmp, 'v-bp-ref.html', baseHtml({
+        extraCss: '@media (max-width: 860px) { .box { height: 220px; background: #ef4444; } }',
+      }));
+      const liveBp = writeHtml(tmp, 'v-bp-live.html', baseHtml({
+        extraCss: '@media (max-width: 767px) { .box { height: 220px; background: #ef4444; } }',
+      }));
+      const reportFile = path.join(tmp, 'v-bp-report.json');
+      fs.writeFileSync(
+        reportFile,
+        JSON.stringify({
+          breakpoint_remaps: [
+            {
+              original_query: '(max-width: 860px)',
+              oxygen_breakpoint: 'breakpoint_phone_landscape',
+              oxygen_media_query: '@media (max-width: 767px)',
+              diff_range_px: [768, 860],
+              probe_width: 814,
+            },
+          ],
+        }),
+        'utf8'
+      );
+
+      // With --report: standard widths pass, 814px probed and surfaced as distinct breakpoint_shift finding
+      const repShift = await verify.verifyPages({
+        reference: refBp,
+        live: liveBp,
+        widths: [1440, 900, 600, 390],
+        extraWidths: [],
+        reportPath: reportFile,
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 2.0,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(repShift.verdict, 'pass', `expected pass with breakpoint_shift finding; got: ${JSON.stringify(repShift.findings)}`);
+      assert.strictEqual(repShift.summary.breakpoint_shift_count, 1);
+      assert(repShift.widths['814'] && repShift.widths['814'].breakpoint_shift === true);
+      const sf = repShift.findings.find((f) => f.kind === 'breakpoint_shift' && f.severity === 'breakpoint_shift');
+      assert(sf && sf.widths.includes(814), `expected breakpoint_shift finding at 814px: ${JSON.stringify(repShift.findings)}`);
+      const compact = verify.buildCompactVerdict(repShift);
+      assert(Buffer.byteLength(JSON.stringify(compact), 'utf8') <= verify.COMPACT_BYTE_LIMIT);
+      assert(compact.findings.some((f) => f.kind === 'breakpoint_shift' && f.sev === 'breakpoint_shift'));
+
+      // With --extra-widths 814 (explicit verified width, no --report): fails strictly
+      const repStrict = await verify.verifyPages({
+        reference: refBp,
+        live: liveBp,
+        widths: [1440, 900],
+        extraWidths: [814],
+        reportPath: null,
+        pixelThresholdPct: 2.0,
+        heightThresholdPct: 2.0,
+        hideSelectors: [],
+        offline: true,
+      });
+      assert.strictEqual(repStrict.verdict, 'fail');
+      assert.strictEqual(repStrict.widths['814'].pass, false);
     });
 
     await test('verify.cjs returns inconclusive on missing target file', async () => {
