@@ -9,15 +9,20 @@ if (!defined('OHC_LIVE_BOOTSTRAPPED')) {
     define('OHC_LIVE_BOOTSTRAPPED', true);
 
     spl_autoload_register(static function (string $class): void {
-        $prefix = 'OxyHtmlConverter\\Import\\';
-        if (strpos($class, $prefix) !== 0) {
+        $map = [
+            'OxyHtmlConverter\\Import\\' => getenv('OHC_IMPORT_DIR') ?: '/tmp/ohc-import',
+            'OxyHtmlConverter\\Css\\' => getenv('OHC_CSS_DIR') ?: '/tmp/ohc-css',
+        ];
+        foreach ($map as $prefix => $baseDir) {
+            if (strpos($class, $prefix) !== 0) {
+                continue;
+            }
+            $relative = substr($class, strlen($prefix));
+            $file = rtrim($baseDir, '/') . '/' . str_replace('\\', '/', $relative) . '.php';
+            if (is_file($file)) {
+                require_once $file;
+            }
             return;
-        }
-        $baseDir = getenv('OHC_IMPORT_DIR') ?: '/tmp/ohc-import';
-        $relative = substr($class, strlen($prefix));
-        $file = rtrim($baseDir, '/') . '/' . str_replace('\\', '/', $relative) . '.php';
-        if (is_file($file)) {
-            require_once $file;
         }
     }, true, true);
 }
