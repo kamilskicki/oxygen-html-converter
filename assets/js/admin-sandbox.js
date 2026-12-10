@@ -316,7 +316,10 @@
             return false;
         }
         try {
-            var u = new URL(trimmed, PLACEHOLDER_BASE);
+            var u = new URL(trimmed);
+            if (u.protocol !== 'https:' || u.username || u.password || u.port) {
+                return false;
+            }
             var host = u.hostname.toLowerCase();
             var pathname = u.pathname || '/';
             if (pathname.indexOf('..') !== -1 || pathname.indexOf('%') !== -1 || pathname.indexOf('\\') !== -1) {
@@ -330,9 +333,6 @@
             }
             if (host === 'unpkg.com') {
                 return UNPKG_TW_BROWSER_RE.test(pathname);
-            }
-            if (host === 'ohc-placeholder.invalid') {
-                return /(?:^|\/)tailwindcss(?:\.min)?\.js$/i.test(pathname);
             }
             return false;
         } catch (e) {
@@ -1052,20 +1052,30 @@
         ].join('\n');
     }
 
+    // Fixed allowlist of iframe sandbox tokens actually required by our three sinks:
+    // stage 1 ('allow-scripts'), stage 2 ('allow-scripts'), and preview ('').
+    var ALLOWED_SANDBOX_TOKENS = Object.freeze(Object.assign(Object.create(null), {
+        'allow-scripts': true
+    }));
+
     function normalizeSafeSandboxTokens(sandboxValue) {
         if (typeof sandboxValue !== 'string') {
             throw new Error('Sandboxed iframe requires an explicit string sandbox attribute.');
         }
         var tokens = sandboxValue.trim() ? sandboxValue.trim().toLowerCase().split(/\s+/) : [];
-        var hasSameOrigin = tokens.indexOf('allow-same-origin') !== -1;
-        var hasScripts = tokens.indexOf('allow-scripts') !== -1;
-        if (hasSameOrigin && hasScripts) {
-            throw new Error('Refusing to create iframe with both allow-same-origin and allow-scripts.');
+        var normalized = [];
+        var seen = Object.create(null);
+        for (var i = 0; i < tokens.length; i++) {
+            var tok = tokens[i];
+            if (ALLOWED_SANDBOX_TOKENS[tok] !== true) {
+                throw new Error('Refusing to create iframe with disallowed sandbox token: ' + tok + '.');
+            }
+            if (!seen[tok]) {
+                seen[tok] = true;
+                normalized.push(tok);
+            }
         }
-        if (hasSameOrigin) {
-            throw new Error('Refusing to create iframe with allow-same-origin.');
-        }
-        return tokens.join(' ');
+        return normalized.join(' ');
     }
 
     function createSandboxedIframe(options) {
@@ -1919,6 +1929,7 @@
         normalizeProtocolRelativeUrl: normalizeProtocolRelativeUrl,
         classifyTailwindModeScriptSrc: classifyTailwindModeScriptSrc,
         isTailwindLoaderSrc: isTailwindLoaderSrc,
+        isTailwindMetadataSrc: isTailwindMetadataSrc,
         parseTailwindConfigData: parseTailwindConfigData,
         isTailwindConfigInlineScript: isTailwindConfigInlineScript,
         buildSafeTailwindConfigScript: buildSafeTailwindConfigScript,

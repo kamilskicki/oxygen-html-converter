@@ -47,6 +47,24 @@ module.exports = async function run() {
     assert.equal(sandbox.isTailwindLoaderSrc(lookalike), false, `must reject lookalike host: ${lookalike}`);
   }
 
+  // Tailwind metadata URL detector requires https: and rejects ports/userinfo/relative paths
+  assert.equal(sandbox.isTailwindMetadataSrc('https://cdn.tailwindcss.com'), true);
+  assert.equal(sandbox.isTailwindMetadataSrc('//cdn.tailwindcss.com/3.4.17'), true);
+  assert.equal(sandbox.isTailwindMetadataSrc('https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4'), true);
+  assert.equal(sandbox.isTailwindMetadataSrc('https://unpkg.com/@tailwindcss/browser@4'), true);
+  for (const badMeta of [
+    'http://cdn.tailwindcss.com',
+    'http://cdn.jsdelivr.net/npm/@tailwindcss/browser@4',
+    'http://unpkg.com/@tailwindcss/browser@4',
+    'https://cdn.tailwindcss.com:8443/',
+    'https://user@cdn.tailwindcss.com/',
+    'tailwindcss.js',
+    '/js/tailwindcss.min.js',
+    'https://evil.example/cdn.tailwindcss.com'
+  ]) {
+    assert.equal(sandbox.isTailwindMetadataSrc(badMeta), false, `isTailwindMetadataSrc must reject: ${badMeta}`);
+  }
+
   // Pure-data tailwind.config parser (H1 — rejects all executable JS)
   const parsedMaximus = sandbox.parseTailwindConfigData(`
     // Maximus theme
@@ -341,6 +359,29 @@ module.exports = async function run() {
         () => sandbox.setSandboxedIframeSrcdoc(previewMock, '<p>x</p>', badTokens),
         /allow-same-origin/,
         `setSandboxedIframeSrcdoc must refuse unsafe sandbox token list: ${badTokens}`
+      );
+    }
+
+    // Fixed allowlist rejects every token outside { '', 'allow-scripts' }
+    for (const disallowed of [
+      'allow-top-navigation',
+      'allow-scripts allow-top-navigation',
+      'allow-popups-to-escape-sandbox',
+      'allow-forms',
+      'allow-modals',
+      'allow-popups',
+      'toString',
+      'constructor'
+    ]) {
+      assert.throws(
+        () => sandbox.createSandboxedIframe({ document: mockDoc, sandbox: disallowed, srcdoc: '<p>x</p>' }),
+        /disallowed sandbox token/,
+        `Must refuse non-allowlisted sandbox token: ${disallowed}`
+      );
+      assert.throws(
+        () => sandbox.setSandboxedIframeSrcdoc(previewMock, '<p>x</p>', disallowed),
+        /disallowed sandbox token/,
+        `setSandboxedIframeSrcdoc must refuse non-allowlisted sandbox token: ${disallowed}`
       );
     }
   }

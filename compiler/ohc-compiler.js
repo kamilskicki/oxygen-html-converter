@@ -10698,7 +10698,10 @@ function isTailwindCdnScriptUrl(rawSrc) {
   const norm = normalizeProtocolRelativeUrl(rawSrc);
   if (!norm) return false;
   try {
-    const u = new URL(norm, 'https://ohc-placeholder.invalid/');
+    const u = new URL(norm);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) {
+      return false;
+    }
     const host = u.hostname.toLowerCase();
     const pathname = u.pathname || '/';
     if (pathname.indexOf('..') !== -1 || pathname.indexOf('%') !== -1 || pathname.indexOf('\\') !== -1) {
@@ -10712,9 +10715,6 @@ function isTailwindCdnScriptUrl(rawSrc) {
     }
     if (host === 'unpkg.com') {
       return /^\/@tailwindcss\/browser@[0-9a-zA-Z._-]+(?:\/dist\/[a-zA-Z0-9._-]+\.js)?$/.test(pathname);
-    }
-    if (host === 'ohc-placeholder.invalid') {
-      return /(?:^|\/)tailwindcss(?:\.min)?\.js$/i.test(pathname);
     }
     return false;
   } catch (e) {

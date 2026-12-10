@@ -238,12 +238,18 @@ async function run() {
     );
   }
 
-  // 5. CodeQL #30: compiler Tailwind CDN URL detector uses URL parsing + exact hostname check
+  // 5. CodeQL #30: compiler Tailwind CDN URL detector uses URL parsing + exact hostname + https: check
   {
     assert.strictEqual(internals.isTailwindCdnScriptUrl('https://cdn.tailwindcss.com'), true);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('//cdn.tailwindcss.com/3.4.17'), true);
     assert.strictEqual(internals.isTailwindCdnScriptUrl('https://cdn.tailwindcss.com/3.4.17'), true);
     assert.strictEqual(internals.isTailwindCdnScriptUrl('https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4'), true);
     assert.strictEqual(internals.isTailwindCdnScriptUrl('https://unpkg.com/@tailwindcss/browser@4'), true);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('http://cdn.tailwindcss.com'), false);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('https://cdn.tailwindcss.com:8443/'), false);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('https://user@cdn.tailwindcss.com/'), false);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('tailwindcss.js'), false);
+    assert.strictEqual(internals.isTailwindCdnScriptUrl('/js/tailwindcss.min.js'), false);
     assert.strictEqual(internals.isTailwindCdnScriptUrl('https://evil.example/cdn.tailwindcss.com'), false);
     assert.strictEqual(internals.isTailwindCdnScriptUrl('https://notcdn.tailwindcss.com/'), false);
     assert.strictEqual(internals.isTailwindCdnScriptUrl('https://cdn.tailwindcss.com.evil.example/'), false);
