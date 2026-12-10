@@ -8,7 +8,11 @@ const {
   SKILL_MARKER_PREFIX_ATTR,
   validateStrictPrefix,
   extractSkillMarkerFromTree,
+  extractClassTokensFromSelectorName,
+  isKeyframeSelector,
   selectorMatchesPrefix,
+  variableMatchesPrefix,
+  normalizeCssSelector,
   detectPrefixCollisions,
   escapeCssForStyleTag,
   stripCssImports,
@@ -229,16 +233,6 @@ function extractRootChildIds(tree) {
     .filter((id) => Number.isFinite(id) && id > 1);
 }
 
-function normalizeCssSelector(sel) {
-  return String(sel || '')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .replace(/\s*([>+~])\s*/g, ' $1 ')
-    .replace(/::(before|after|first-line|first-letter)\b/gi, '::$1')
-    .replace(/(?<!:):(before|after|first-line|first-letter)\b/gi, '::$1')
-    .trim();
-}
-
 function splitTopLevelSelectors(str) {
   const out = [];
   let cur = '';
@@ -368,7 +362,7 @@ function parseFragmentSelectorUsage(fragmentHtml) {
       if (prelude.startsWith('@')) {
         if (/^@(?:media|supports|layer|container)\b/i.test(prelude)) {
           walkCssBlock(body);
-        } else if (/^@keyframes\s+/i.test(prelude)) {
+        } else if (/^@(?:-(?:webkit|moz|o)-)?keyframes\s+/i.test(prelude)) {
           cssSelectors.add(normalizeCssSelector(prelude));
         }
         continue;
@@ -402,26 +396,45 @@ function expandNestedChildSelector(parentClassName, childName) {
   return normalizeCssSelector(`${parentSel} ${raw}`);
 }
 
-function isKeyframeSelector(sel) {
-  return Boolean(sel && typeof sel.name === 'string' && /^@keyframes\s+/i.test(sel.name.trim()));
+function isComplexOrAmbiguousSelector(rawSel) {
+  const s = String(rawSel || '');
+  return (
+    /:nth-/i.test(s) ||
+    /:(?:is|where|not|has|matches|any)\(/i.test(s) ||
+    s.includes('[') ||
+    s.includes('\\') ||
+    s.includes(',')
+  );
 }
 
+const SIMPLE_NESTED_CHILD_RE = /^&[A-Za-z0-9_.:>+~&*\s-]*$/;
+
 /**
- * Determine which selector IDs (top-level or nested children) from `candidates` are genuinely
- * stale with respect to the newly imported `fragmentHtml`.
- * Preserves all in-use classes, pseudo states, hover/descendant/child rules, @keyframes, and custom selectors.
+ * Determine which selector IDs (top-level or nested children) from `candidates` are provably
+ * owned by this page (`prefix`) and provably stale with respect to `fragmentHtml`.
+ * Conservative: whenever a live record or nested child cannot be matched with confidence, KEEP it.
  */
-function findStaleSelectorIds(candidates, fragmentHtml, prefix, { allowCollectionKeyframes = false } = {}) {
+function findStaleSelectorIds(candidates, fragmentHtml, prefix) {
+  if (!prefix) return { staleIds: [], staleNames: [] };
   const { htmlClasses, cssClasses, cssSelectors } = parseFragmentSelectorUsage(fragmentHtml);
   const staleIds = [];
   const staleNames = [];
 
   for (const sel of candidates || []) {
     if (!sel || !sel.id || typeof sel.name !== 'string') continue;
-    const isKf = isKeyframeSelector(sel);
-    if (prefix && !selectorMatchesPrefix(sel, prefix) && !(allowCollectionKeyframes && isKf)) continue;
+    // Ownership gate: never prune any class, custom selector, or @keyframes outside `prefix`
+    if (!selectorMatchesPrefix(sel, prefix)) continue;
 
     const rawName = sel.name.trim();
+    if (isKeyframeSelector(sel)) {
+      const normKf = normalizeCssSelector(rawName);
+      if (!cssSelectors.has(normKf)) {
+        staleIds.push(sel.id);
+        staleNames.push(rawName);
+      }
+      continue;
+    }
+
     const cleanName = rawName.replace(/^\./, '');
     const isClassType = sel.type === 'class' || (!sel.type && /^[A-Za-z0-9_-]+$/.test(cleanName));
 
@@ -432,25 +445,47 @@ function findStaleSelectorIds(candidates, fragmentHtml, prefix, { allowCollectio
         staleNames.push(rawName);
         continue;
       }
-      // Top-level class is still in use: check nested children (e.g. &:hover, &:hover .sd-title, & > .sd-child)
+      // Top-level class is still in use: check nested children conservatively
       if (Array.isArray(sel.children)) {
         for (const ch of sel.children) {
           if (!ch || !ch.id || typeof ch.name !== 'string') continue;
-          const expanded = expandNestedChildSelector(cleanName, ch.name);
+          const chRaw = ch.name.trim();
+          // Non-& child names have ambiguous attachment semantics -> KEEP
+          if (!chRaw || !chRaw.includes('&')) continue;
+          const expanded = expandNestedChildSelector(cleanName, chRaw);
           if (!expanded) continue;
-          if (!cssSelectors.has(expanded)) {
-            staleIds.push(ch.id);
-            staleNames.push(`${rawName} > ${ch.name}`);
+          if (cssSelectors.has(expanded)) continue;
+
+          const chClasses = extractClassTokensFromSelectorName(chRaw);
+          if (isComplexOrAmbiguousSelector(chRaw)) {
+            // Complex/potentially re-serialized child (functional pseudos, attrs, :nth-*, escapes):
+            // prune ONLY if it names class tokens and EVERY one of them is absent from HTML & CSS.
+            if (chClasses.length > 0 && chClasses.every((c) => !htmlClasses.has(c) && !cssClasses.has(c))) {
+              staleIds.push(ch.id);
+              staleNames.push(`${rawName} > ${ch.name}`);
+            }
+            continue;
           }
+
+          // Unknown/unrecognized syntax -> KEEP conservatively
+          if (!SIMPLE_NESTED_CHILD_RE.test(chRaw)) continue;
+
+          staleIds.push(ch.id);
+          staleNames.push(`${rawName} > ${ch.name}`);
         }
       }
     } else {
       // Top-level custom selector (e.g. ".sd-card:hover .sd-title", "h2.sd-title", ".sd-a.sd-b")
       const norm = normalizeCssSelector(rawName);
-      if (!cssSelectors.has(norm)) {
-        staleIds.push(sel.id);
-        staleNames.push(rawName);
+      if (cssSelectors.has(norm)) continue;
+      const selClasses = extractClassTokensFromSelectorName(rawName);
+      if (selClasses.length === 0) continue;
+      if (isComplexOrAmbiguousSelector(rawName) && selClasses.some((c) => htmlClasses.has(c) || cssClasses.has(c))) {
+        // Conservative: complex custom selector referencing an in-use class -> KEEP
+        continue;
       }
+      staleIds.push(sel.id);
+      staleNames.push(rawName);
     }
   }
 
@@ -485,28 +520,55 @@ function summarizeManifestVariables(variables) {
 
 async function pruneStaleSelectors(cfg, { prefix, collection, html, prevManifest, forcePrefix = false, runAbility = defaultRunAbility }) {
   const strictPrefix = prefix ? validateStrictPrefix(prefix, '--prefix') : null;
+  if (!strictPrefix) {
+    return { deletedIds: [], deletedNames: [], skippedManifestSelectors: [] };
+  }
   let candidates = [];
+  const skippedManifestSelectors = [];
 
-  let allowCollectionKeyframes = false;
   if (collection && collection !== 'Default') {
-    allowCollectionKeyframes = true;
     const res = await runAbility(cfg, 'oxygen/get-css-selectors', {
       collections: [collection],
       include_properties: true,
     });
     const list = Array.isArray(res && res.selectors) ? res.selectors : Array.isArray(res) ? res : [];
-    candidates = strictPrefix ? list.filter((s) => selectorMatchesPrefix(s, strictPrefix) || isKeyframeSelector(s)) : list;
+    candidates = list.filter(
+      (s) => s && (!s.collection || s.collection === collection) && selectorMatchesPrefix(s, strictPrefix)
+    );
   } else if (prevManifest && Array.isArray(prevManifest.selectors) && prevManifest.selectors.length > 0) {
-    allowCollectionKeyframes = true;
     const ids = prevManifest.selectors.map((s) => s.id).filter(Boolean);
+    const expectedCol =
+      prevManifest.collection && prevManifest.collection !== 'Default'
+        ? prevManifest.collection
+        : collection && collection !== 'Default'
+          ? collection
+          : null;
     if (ids.length > 0) {
+      const idSet = new Set(ids);
       const res = await runAbility(cfg, 'oxygen/get-css-selectors', {
         ids,
         include_properties: true,
       });
-      candidates = Array.isArray(res && res.selectors) ? res.selectors : Array.isArray(res) ? res : [];
+      const list = Array.isArray(res && res.selectors) ? res.selectors : Array.isArray(res) ? res : [];
+      for (const s of list) {
+        if (!s || !s.id || !idSet.has(s.id)) continue;
+        const prefixOk = selectorMatchesPrefix(s, strictPrefix);
+        const colOk = !expectedCol || !s.collection || s.collection === expectedCol;
+        if (!prefixOk || !colOk) {
+          skippedManifestSelectors.push({
+            id: s.id,
+            name: s.name || null,
+            collection: s.collection || null,
+            reason: !prefixOk
+              ? `live name "${s.name}" is outside prefix "${strictPrefix}"`
+              : `live collection "${s.collection}" does not match "${expectedCol}"`,
+          });
+          continue;
+        }
+        candidates.push(s);
+      }
     }
-  } else if (forcePrefix && strictPrefix) {
+  } else if (forcePrefix) {
     const res = await runAbility(cfg, 'oxygen/get-css-selectors', {
       search: strictPrefix,
       include_properties: true,
@@ -524,10 +586,10 @@ async function pruneStaleSelectors(cfg, { prefix, collection, html, prevManifest
     candidates = list.filter((s) => selectorMatchesPrefix(s, strictPrefix));
   } else {
     // No per-page collection or manifest and --force-prefix not set: skip unsafe global prefix scan
-    return { deletedIds: [], deletedNames: [] };
+    return { deletedIds: [], deletedNames: [], skippedManifestSelectors };
   }
 
-  const { staleIds, staleNames } = findStaleSelectorIds(candidates, html, strictPrefix, { allowCollectionKeyframes });
+  const { staleIds, staleNames } = findStaleSelectorIds(candidates, html, strictPrefix);
   const deletedIds = [];
   for (let i = 0; i < staleIds.length; i += 50) {
     const batch = staleIds.slice(i, i + 50);
@@ -536,7 +598,7 @@ async function pruneStaleSelectors(cfg, { prefix, collection, html, prevManifest
       deletedIds.push(...delRes.deleted);
     }
   }
-  return { deletedIds, deletedNames: staleNames };
+  return { deletedIds, deletedNames: staleNames, skippedManifestSelectors };
 }
 
 async function fetchPageManifest(cfg, { prefix, collection, variablesCollection, runAbility = defaultRunAbility }) {
@@ -553,9 +615,8 @@ async function fetchPageManifest(cfg, { prefix, collection, variablesCollection,
       include_properties: true,
     }).catch(() => null);
     const list = Array.isArray(selRes && selRes.selectors) ? selRes.selectors : Array.isArray(selRes) ? selRes : [];
-    const filtered = prefix
-      ? list.filter((s) => selectorMatchesPrefix(s, prefix) || isKeyframeSelector(s))
-      : list;
+    const scoped = list.filter((s) => s && (!s.collection || s.collection === collection));
+    const filtered = prefix ? scoped.filter((s) => selectorMatchesPrefix(s, prefix)) : scoped;
     manifest.selectors = summarizeManifestSelectors(filtered);
   }
   if (variablesCollection && variablesCollection !== 'Default') {
@@ -563,7 +624,8 @@ async function fetchPageManifest(cfg, { prefix, collection, variablesCollection,
       collections: [variablesCollection],
     }).catch(() => null);
     const vlist = Array.isArray(varRes && varRes.variables) ? varRes.variables : [];
-    const vfiltered = prefix ? vlist.filter((v) => v && typeof v.cssVariableName === 'string' && v.cssVariableName.replace(/^--/, '').startsWith(prefix)) : vlist;
+    const vscoped = vlist.filter((v) => v && (!v.collection || v.collection === variablesCollection));
+    const vfiltered = prefix ? vscoped.filter((v) => variableMatchesPrefix(v, prefix)) : vscoped;
     manifest.variables = summarizeManifestVariables(vfiltered);
   }
   return manifest;
@@ -640,6 +702,53 @@ async function buildPage(opts) {
     }
     oldIds = extractRootChildIds(tree);
   } else {
+    // Before a NEW build, check whether target collection already holds selectors/variables/keyframes
+    // that do not belong to this prefix; refuse unless --force.
+    if (!opts.force) {
+      const foreignExamples = [];
+      if (collection && collection !== 'Default') {
+        const selRes = await runAbility(cfg, 'oxygen/get-css-selectors', {
+          collections: [collection],
+          include_properties: true,
+        });
+        const list = (Array.isArray(selRes && selRes.selectors) ? selRes.selectors : Array.isArray(selRes) ? selRes : [])
+          .filter((s) => s && (!s.collection || s.collection === collection));
+        for (const s of list) {
+          if (!prefix || !selectorMatchesPrefix(s, prefix)) {
+            foreignExamples.push(s.name || s.id);
+          }
+        }
+        if (prefix && list.length > 0) {
+          const cols = detectPrefixCollisions(list, [], prefix, collection);
+          for (const c of cols) foreignExamples.push(...c.examples);
+        }
+      }
+      if (variablesCollection && variablesCollection !== 'Default') {
+        const varRes = await runAbility(cfg, 'oxygen/get-css-variables', {
+          collections: [variablesCollection],
+        });
+        const vlist = (Array.isArray(varRes && varRes.variables) ? varRes.variables : [])
+          .filter((v) => v && (!v.collection || v.collection === variablesCollection));
+        for (const v of vlist) {
+          if (!prefix || !variableMatchesPrefix(v, prefix)) {
+            foreignExamples.push(`--${String(v.cssVariableName || v.id).replace(/^--/, '')}`);
+          }
+        }
+        if (prefix && vlist.length > 0) {
+          const vcols = detectPrefixCollisions([], vlist, prefix, variablesCollection);
+          for (const c of vcols) foreignExamples.push(...c.examples);
+        }
+      }
+      const uniqueForeign = [...new Set(foreignExamples)];
+      if (uniqueForeign.length > 0) {
+        const suggested = prefix ? `${prefix.replace(/-+$/, '')}-v2-` : 'page-v2-';
+        throw new Error(
+          `Refused: target collection "${collection}" already exists on the site and contains selectors/variables/keyframes not belonging to prefix "${prefix || '(none)'}" (${uniqueForeign.slice(0, 5).join(', ')}). ` +
+            `Choose another --prefix (e.g. "${suggested}") or --collection, or pass --force to build into it anyway.`
+        );
+      }
+    }
+
     const created = await runAbility(cfg, 'oxygen/create-post', {
       title: opts.title,
       status: 'draft',
@@ -730,6 +839,9 @@ async function buildPage(opts) {
     created_variables: imported.created_variables || 0,
     pruned_stale_selectors: pruneResult.deletedIds.length,
     ...(pruneResult.deletedNames.length ? { pruned_selector_names: pruneResult.deletedNames } : {}),
+    ...(pruneResult.skippedManifestSelectors && pruneResult.skippedManifestSelectors.length
+      ? { skipped_manifest_selectors: pruneResult.skippedManifestSelectors }
+      : {}),
     manifest,
     warnings: Array.isArray(imported.warnings) ? imported.warnings : [],
     non_native_notes: Array.isArray(report && report.non_native_notes) ? report.non_native_notes : [],

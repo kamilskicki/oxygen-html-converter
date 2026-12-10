@@ -138,13 +138,252 @@ function extractClassTokensFromSelectorName(rawName) {
   return [];
 }
 
+function isKeyframeSelector(sel) {
+  return Boolean(
+    sel && typeof sel.name === 'string' && /^@(?:-(?:webkit|moz|o)-)?keyframes\s+/i.test(sel.name.trim())
+  );
+}
+
+function extractKeyframeName(sel) {
+  if (!sel || typeof sel.name !== 'string') return null;
+  const m = sel.name.trim().match(/^@(?:-(?:webkit|moz|o)-)?keyframes\s+(.+)$/i);
+  if (!m) return null;
+  return m[1].trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function keyframeMatchesPrefix(sel, prefix) {
+  if (typeof prefix !== 'string' || !prefix.endsWith('-') || prefix.length < 2) return false;
+  const kfName = extractKeyframeName(sel);
+  if (!kfName) return false;
+  return kfName.startsWith(prefix) && kfName.length > prefix.length;
+}
+
 function selectorMatchesPrefix(sel, prefix) {
   if (!sel || typeof sel.name !== 'string') return false;
   if (typeof prefix !== 'string' || !prefix.endsWith('-') || prefix.length < 2) return false;
+  if (isKeyframeSelector(sel)) return keyframeMatchesPrefix(sel, prefix);
   const raw = sel.name.trim();
   if (!raw) return false;
   const tokens = extractClassTokensFromSelectorName(raw);
   return tokens.some((tok) => tok.startsWith(prefix) && tok.length > prefix.length);
+}
+
+function normalizeCssStringLiteral(rawQuoted) {
+  if (!rawQuoted || rawQuoted.length < 2) return rawQuoted;
+  const q = rawQuoted[0];
+  if (q !== '"' && q !== "'") return rawQuoted;
+  const inner = rawQuoted.slice(1, -1);
+  let out = '';
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (ch === '\\' && i + 1 < inner.length) {
+      const next = inner[i + 1];
+      // Lowercase hex escape inside string
+      const hexM = inner.slice(i + 1).match(/^([0-9a-fA-F]{1,6})([ \t]?)/);
+      if (hexM) {
+        const normHex = hexM[1].replace(/^0+(?=[0-9a-fA-F])/, '').toLowerCase();
+        out += `\\${normHex}${hexM[2] || ''}`;
+        i += hexM[0].length;
+        continue;
+      }
+      if (q === "'" && next === "'") {
+        out += "'";
+        i += 1;
+        continue;
+      }
+      out += ch + next;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      out += '\\"';
+      continue;
+    }
+    out += ch;
+  }
+  return `"${out}"`;
+}
+
+function normalizeAttributeSelectorInner(inner) {
+  const s = String(inner || '').trim();
+  if (!s) return '';
+  // Parse [ attr (op val (flag)?)? ]
+  const m = s.match(/^([^\s~|^$*=]+)(?:\s*([~|^$*]?=)\s*(.*))?$/s);
+  if (!m) return s.replace(/\s+/g, ' ');
+  const attrName = m[1];
+  const op = m[2];
+  if (!op) return attrName;
+  let rest = (m[3] || '').trim();
+  let val = '';
+  let flag = '';
+  if (rest.startsWith('"') || rest.startsWith("'")) {
+    const q = rest[0];
+    let i = 1;
+    while (i < rest.length) {
+      if (rest[i] === '\\' && i + 1 < rest.length) {
+        i += 2;
+        continue;
+      }
+      if (rest[i] === q) {
+        i += 1;
+        break;
+      }
+      i += 1;
+    }
+    val = normalizeCssStringLiteral(rest.slice(0, i));
+    flag = rest.slice(i).trim().toLowerCase();
+  } else {
+    const parts = rest.split(/\s+/);
+    const rawIdent = parts[0] || '';
+    val = `"${rawIdent.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+    flag = parts.slice(1).join(' ').trim().toLowerCase();
+  }
+  return `${attrName}${op}${val}${flag ? ` ${flag}` : ''}`;
+}
+
+/**
+ * Canonical selector normaliser shared across fragment parsing and stored Oxygen selector comparison.
+ * Collapses whitespace, normalises quotes & attribute selectors, combinators/commas/parens spacing,
+ * legacy single-colon pseudo-elements, hex escape casing, and @keyframes spacing.
+ */
+function normalizeCssSelector(sel) {
+  const raw = String(sel || '').trim();
+  if (!raw) return '';
+  const kfMatch = raw.match(/^@(?:-(?:webkit|moz|o)-)?keyframes\s+(.+)$/i);
+  if (kfMatch) {
+    const name = kfMatch[1].trim().replace(/^["']|["']$/g, '').trim();
+    return `@keyframes ${name}`;
+  }
+
+  let out = '';
+  let i = 0;
+  let pendingSpace = false;
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (/\s/.test(ch)) {
+      pendingSpace = out.length > 0;
+      while (i < raw.length && /\s/.test(raw[i])) i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      if (pendingSpace) {
+        out += ' ';
+        pendingSpace = false;
+      }
+      const start = i;
+      i += 1;
+      while (i < raw.length) {
+        if (raw[i] === '\\' && i + 1 < raw.length) {
+          i += 2;
+          continue;
+        }
+        if (raw[i] === ch) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      out += normalizeCssStringLiteral(raw.slice(start, i));
+      continue;
+    }
+    if (ch === '[') {
+      if (pendingSpace) {
+        out += ' ';
+        pendingSpace = false;
+      }
+      const start = i + 1;
+      i += 1;
+      let q = null;
+      while (i < raw.length) {
+        const c = raw[i];
+        if (q) {
+          if (c === '\\' && i + 1 < raw.length) {
+            i += 2;
+            continue;
+          }
+          if (c === q) q = null;
+          i += 1;
+          continue;
+        }
+        if (c === '"' || c === "'") {
+          q = c;
+          i += 1;
+          continue;
+        }
+        if (c === ']') break;
+        i += 1;
+      }
+      const inner = raw.slice(start, i);
+      if (i < raw.length && raw[i] === ']') i += 1;
+      out += `[${normalizeAttributeSelectorInner(inner)}]`;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < raw.length) {
+      if (pendingSpace) {
+        out += ' ';
+        pendingSpace = false;
+      }
+      const hexM = raw.slice(i + 1).match(/^([0-9a-fA-F]{1,6})([ \t]?)/);
+      if (hexM) {
+        const normHex = hexM[1].replace(/^0+(?=[0-9a-fA-F])/, '').toLowerCase();
+        out += `\\${normHex} `;
+        i += 1 + hexM[0].length;
+        continue;
+      }
+      out += ch + raw[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === '>' || ch === '+' || ch === '~') {
+      pendingSpace = false;
+      out = out.replace(/ +$/, '');
+      if (out.endsWith('(')) {
+        out += `${ch} `;
+      } else {
+        out += ` ${ch} `;
+      }
+      i += 1;
+      while (i < raw.length && /\s/.test(raw[i])) i += 1;
+      continue;
+    }
+    if (ch === ',') {
+      pendingSpace = false;
+      out = out.replace(/ +$/, '');
+      out += ', ';
+      i += 1;
+      while (i < raw.length && /\s/.test(raw[i])) i += 1;
+      continue;
+    }
+    if (ch === '(') {
+      if (pendingSpace) {
+        out += ' ';
+        pendingSpace = false;
+      }
+      out += '(';
+      i += 1;
+      while (i < raw.length && /\s/.test(raw[i])) i += 1;
+      continue;
+    }
+    if (ch === ')') {
+      pendingSpace = false;
+      out = out.replace(/ +$/, '');
+      out += ')';
+      i += 1;
+      continue;
+    }
+    if (pendingSpace) {
+      out += ' ';
+      pendingSpace = false;
+    }
+    out += ch;
+    i += 1;
+  }
+
+  return out
+    .replace(/::(before|after|first-line|first-letter)\b/gi, '::$1')
+    .replace(/(?<!:):(before|after|first-line|first-letter)\b/gi, '::$1')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function variableMatchesPrefix(variable, prefix) {
@@ -716,8 +955,12 @@ module.exports = {
   parseOxygenNodeId,
   extractSkillMarkerFromTree,
   extractClassTokensFromSelectorName,
+  isKeyframeSelector,
+  extractKeyframeName,
+  keyframeMatchesPrefix,
   selectorMatchesPrefix,
   variableMatchesPrefix,
+  normalizeCssSelector,
   detectPrefixCollisions,
   createCssAndSecurityHelpers,
   ...cssAndSecurityHelpers,

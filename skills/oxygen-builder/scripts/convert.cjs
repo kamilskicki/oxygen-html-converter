@@ -926,6 +926,96 @@ async function convertHtmlToOxygen(opts) {
         };
 
         const DANGEROUS_CSS_PROPS = new Set(['behavior', '-moz-binding']);
+        const ANIM_KEYWORDS = new Set([
+          'none', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'linear',
+          'step-start', 'step-end', 'infinite', 'normal', 'reverse', 'alternate',
+          'alternate-reverse', 'forwards', 'backwards', 'both', 'running', 'paused',
+          'initial', 'inherit', 'unset', 'revert', 'revert-layer', 'auto',
+        ]);
+        const keyframeRenames = new Map();
+
+        const splitAnimTokens = (str) => {
+          const out = [];
+          let cur = '';
+          let depth = 0;
+          let quote = null;
+          for (let i = 0; i < str.length; i += 1) {
+            const ch = str[i];
+            if (quote) {
+              cur += ch;
+              if (ch === '\\' && i + 1 < str.length) {
+                cur += str[++i];
+                continue;
+              }
+              if (ch === quote) quote = null;
+              continue;
+            }
+            if (ch === '"' || ch === "'") {
+              quote = ch;
+              cur += ch;
+              continue;
+            }
+            if (ch === '(') depth += 1;
+            else if (ch === ')') depth = Math.max(0, depth - 1);
+            if (/\s/.test(ch) && depth === 0) {
+              if (cur) {
+                out.push(cur);
+                cur = '';
+              }
+              continue;
+            }
+            cur += ch;
+          }
+          if (cur) out.push(cur);
+          return out;
+        };
+
+        const rewriteAnimationDeclValue = (propLower, val) => {
+          if (keyframeRenames.size === 0) return val;
+          const layers = splitTop(String(val || ''), ',');
+          if (propLower === 'animation-name' || propLower === '-webkit-animation-name') {
+            return layers
+              .map((layer) => {
+                const t = layer.trim();
+                const unq = t.replace(/^["']|["']$/g, '').trim();
+                return keyframeRenames.has(unq) ? keyframeRenames.get(unq) : t;
+              })
+              .join(', ');
+          }
+          if (propLower === 'animation' || propLower === '-webkit-animation') {
+            return layers
+              .map((layer) => {
+                const toks = splitAnimTokens(layer.trim());
+                let replaced = false;
+                for (let idx = toks.length - 1; idx >= 0; idx -= 1) {
+                  const tok = toks[idx];
+                  if (tok.includes('(') || /^-?[\d.]+(?:s|ms)?$/i.test(tok)) continue;
+                  const unq = tok.replace(/^["']|["']$/g, '').trim();
+                  if (ANIM_KEYWORDS.has(unq.toLowerCase()) && tok === unq) continue;
+                  if (keyframeRenames.has(unq)) {
+                    toks[idx] = keyframeRenames.get(unq);
+                    replaced = true;
+                    break;
+                  }
+                }
+                if (!replaced) {
+                  for (let idx = toks.length - 1; idx >= 0; idx -= 1) {
+                    const tok = toks[idx];
+                    if (tok.includes('(') || /^-?[\d.]+(?:s|ms)?$/i.test(tok)) continue;
+                    const unq = tok.replace(/^["']|["']$/g, '').trim();
+                    if (keyframeRenames.has(unq)) {
+                      toks[idx] = keyframeRenames.get(unq);
+                      break;
+                    }
+                  }
+                }
+                return toks.join(' ');
+              })
+              .join(', ');
+          }
+          return val;
+        };
+
         const rootVarValues = new Map();
         const normalizeDeclarations = (cssText, el, htmlPx, varRenameFn, { recordRemovals = false, location = '' } = {}) => {
           let txt = cssText;
@@ -1028,6 +1118,15 @@ async function convertHtmlToOxygen(opts) {
               }
               continue;
             }
+            if (
+              propLower === 'animation' ||
+              propLower === 'animation-name' ||
+              propLower === '-webkit-animation' ||
+              propLower === '-webkit-animation-name'
+            ) {
+              expanded.push({ prop: d.prop, val: rewriteAnimationDeclValue(propLower, d.val), imp: d.imp });
+              continue;
+            }
             if (d.prop === 'border-color') {
               const parts = d.val.match(/(rgba?\([^)]*\)|hsla?\([^)]*\)|oklch\([^)]*\)|color-mix\([^)]*\)|var\([^)]*\)|[^\s]+)/g) || [];
               if (parts.length === 1) {
@@ -1076,7 +1175,6 @@ async function convertHtmlToOxygen(opts) {
         const body = document.body;
         const htmlEl = document.documentElement;
         const allStyleRules = []; // { rule, mediaConds: string[], sanitizedCssText: string }
-        const keyframesCss = [];
         let hasTwVars = false;
         let hasMinWidthMedia = false;
 
@@ -1243,19 +1341,45 @@ async function convertHtmlToOxygen(opts) {
           return formatDecls(kept);
         };
 
+        const rawKeyframes = []; // { origName, prefixedName, steps: Array<{ keyText, cleaned }> }
         const sanitizeKeyframesRule = (kfRule, isSourceAudited) => {
+          const origName = String(kfRule.name || '').trim();
+          if (!origName) return null;
+          const prefixedName = origName.startsWith(P) ? origName : `${P}${origName}`;
+          keyframeRenames.set(origName, prefixedName);
+          keyframeRenames.set(prefixedName, prefixedName);
           const steps = [];
           for (const step of kfRule.cssRules || []) {
             const keyText = (step.keyText || '').trim();
             if (!keyText) continue;
-            const loc = `@keyframes ${kfRule.name} ${keyText}`;
+            const loc = `@keyframes ${origName} ${keyText}`;
             const cleaned = sanitizeDeclText(step.style ? step.style.cssText : '', loc, !isSourceAudited);
             if (cleaned) {
-              steps.push(`  ${keyText} { ${cleaned} }`);
+              steps.push({ keyText, cleaned });
             }
           }
-          if (steps.length === 0) return '';
-          return `@keyframes ${kfRule.name} {\n${steps.join('\n')}\n}`;
+          if (steps.length === 0) return null;
+          return { origName, prefixedName, steps };
+        };
+
+        const buildKeyframesCss = (transformDeclFn) => {
+          const out = [];
+          const baseRootPx = ROOT_PX_BY_BAND[0] || 16;
+          for (const kf of rawKeyframes) {
+            const renderedSteps = [];
+            for (const st of kf.steps) {
+              let decls = st.cleaned;
+              if (transformDeclFn) decls = transformDeclFn(decls);
+              decls = convertRemStr(simplifyCalcStr(decls), baseRootPx);
+              if (decls && decls.trim()) {
+                renderedSteps.push(`  ${st.keyText} { ${decls.trim()} }`);
+              }
+            }
+            if (renderedSteps.length > 0) {
+              out.push(`@keyframes ${kf.prefixedName} {\n${renderedSteps.join('\n')}\n}`);
+            }
+          }
+          return out;
         };
 
         const walkRules = (ruleList, mediaConds, isSourceAudited) => {
@@ -1285,7 +1409,7 @@ async function convertHtmlToOxygen(opts) {
               else droppedAtRules.push(`@supports ${r.conditionText}`);
             } else if (typeof CSSKeyframesRule !== 'undefined' && r instanceof CSSKeyframesRule) {
               const cleanKf = sanitizeKeyframesRule(r, isSourceAudited);
-              if (cleanKf) keyframesCss.push(cleanKf);
+              if (cleanKf) rawKeyframes.push(cleanKf);
             } else if (r instanceof CSSFontFaceRule) {
               if (!isSourceAudited && r.style) {
                 auditDeclBlock(r.style.cssText, '@font-face');
@@ -2516,7 +2640,7 @@ async function convertHtmlToOxygen(opts) {
 
           const elems = [body, ...body.querySelectorAll('*')]
             .filter((el) => !el.closest('svg') || el.tagName.toLowerCase() === 'svg')
-            .filter((el) => !['SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'BASE', 'TEMPLATE'].includes(el.tagName));
+            .filter((el) => !['SCRIPT', 'STYLE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'PORTAL', 'BASE', 'TEMPLATE'].includes(el.tagName));
 
           const classOf = new Map();
           const styleKeys = new Map();
@@ -2591,7 +2715,9 @@ async function convertHtmlToOxygen(opts) {
             }
           }
 
-          const cssChunks = [...keyframesCss, ...baseCss];
+          const rootVarsForKf = collectVarsFor(body, '', BANDS[0].probeWidth);
+          const mergedKeyframesCss = buildKeyframesCss((decls) => resolveVars(decls, rootVarsForKf));
+          const cssChunks = [...mergedKeyframesCss, ...baseCss];
           for (let i = 1; i < BANDS.length; i += 1) {
             if (bpCss[i].length) {
               cssChunks.push(`${BANDS[i].mediaQuery} {\n${bpCss[i].join('\n')}\n}`);
@@ -2662,7 +2788,7 @@ async function convertHtmlToOxygen(opts) {
               elements: elems.length,
               selectors: rulesBySel.size,
               variables: 0,
-              keyframes: keyframesCss.length,
+              keyframes: mergedKeyframesCss.length,
               root_px_by_band: ROOT_PX_BY_BAND,
             },
             quirks,
@@ -3208,7 +3334,8 @@ async function convertHtmlToOxygen(opts) {
         }
 
         // Emit CSS in deterministic order
-        const cssOut = [...keyframesCss];
+        const preserveKeyframesCss = buildKeyframesCss(renameVars);
+        const cssOut = [...preserveKeyframesCss];
         const all = [...rules.values()].filter((r) => r.decls.length > 0);
         const emit = (r) => `${r.sel} { ${r.decls.join(' ')} }`;
 
@@ -3249,7 +3376,7 @@ async function convertHtmlToOxygen(opts) {
             elements: wrapper.querySelectorAll('*').length + 1,
             selectors: new Set(all.map((r) => r.sel)).size + uaRules.size + inlineRules.length,
             variables: varNames.size,
-            keyframes: keyframesCss.length,
+            keyframes: preserveKeyframesCss.length,
             root_px_by_band: ROOT_PX_BY_BAND,
           },
           quirks,

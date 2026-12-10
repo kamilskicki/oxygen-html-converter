@@ -18,13 +18,13 @@ function usage() {
     'Usage:',
     '  node cleanup.cjs --manifest <build.json> [--dry-run] [options]',
     '  node cleanup.cjs --post-id <id> [--prefix <pfx>] [--dry-run] [options]',
-    '  node cleanup.cjs --collection <name> [--prefix <pfx>] [--dry-run] [options]',
+    '  node cleanup.cjs --collection <name> --prefix <pfx> [--dry-run] [options]',
     '  node cleanup.cjs --prefix <pfx> --force-prefix [--dry-run] [options]',
     '',
     'Options:',
-    '  --manifest <build.json>    Delete exact post, selectors, and variables recorded by build.cjs',
+    '  --manifest <build.json>    Delete exact post, selectors, and variables recorded by build.cjs (verified live against prefix/collection)',
     '  --post-id <id>             Trash this skill-created post ID and its marker collection (repeatable or comma-separated)',
-    '  --collection <name>        Delete selectors & variables belonging to this exact Oxygen collection',
+    '  --collection <name>        Delete selectors & variables inside this exact Oxygen collection (requires --prefix)',
     '  --prefix <prefix>          Strict class/variable prefix ending with "-" (e.g. hero-v1-)',
     '  --dry-run                  List matched posts, selector names, and variable names without deleting',
     '  --force-prefix             Allow prefix-only selector/variable deletion when no manifest/collection is given',
@@ -159,6 +159,9 @@ function dedupeById(items) {
 }
 
 async function fetchByCollections(cfg, runAbility, { selectorCollections, variableCollections, prefix }) {
+  if (!prefix) {
+    throw new Error('Refused: a strict --prefix ending with "-" is required to scope collection cleanup.');
+  }
   const selectors = [];
   const variables = [];
 
@@ -171,8 +174,8 @@ async function fetchByCollections(cfg, runAbility, { selectorCollections, variab
     const list = Array.isArray(res && res.selectors) ? res.selectors : Array.isArray(res) ? res : [];
     for (const s of list) {
       if (!s || !s.id) continue;
-      const isKeyframe = typeof s.name === 'string' && /^@keyframes\s+/i.test(s.name.trim());
-      if (!prefix || selectorMatchesPrefix(s, prefix) || isKeyframe) selectors.push(s);
+      if (s.collection && s.collection !== col) continue;
+      if (selectorMatchesPrefix(s, prefix)) selectors.push(s);
     }
   }
 
@@ -184,7 +187,8 @@ async function fetchByCollections(cfg, runAbility, { selectorCollections, variab
     const list = Array.isArray(res && res.variables) ? res.variables : [];
     for (const v of list) {
       if (!v || !v.id) continue;
-      if (!prefix || variableMatchesPrefix(v, prefix)) variables.push(v);
+      if (v.collection && v.collection !== vcol) continue;
+      if (variableMatchesPrefix(v, prefix)) variables.push(v);
     }
   }
 
@@ -227,7 +231,13 @@ async function cleanup(opts) {
   const hasPrefix = Boolean(opts.prefix !== null && opts.prefix !== undefined);
 
   if (!hasManifest && !hasPostIds && !hasCollection && !hasPrefix) {
-    throw new Error('Refused: pass --manifest <build.json>, --post-id <id>, --collection <name>, or --prefix <pfx> --force-prefix.');
+    throw new Error('Refused: pass --manifest <build.json>, --post-id <id>, --collection <name> --prefix <pfx>, or --prefix <pfx> --force-prefix.');
+  }
+
+  if (hasCollection && !hasPrefix) {
+    throw new Error(
+      'Refused: --collection requires --prefix <pfx> so cleanup deletes only selectors, variables, and keyframes within that prefix boundary. Unscoped collection wipes are not allowed.'
+    );
   }
 
   let prefix = hasPrefix ? validatePrefix(opts.prefix) : null;
@@ -238,8 +248,9 @@ async function cleanup(opts) {
       throw new Error(`Manifest file not found: ${absManifest}`);
     }
     manifestData = JSON.parse(fs.readFileSync(absManifest, 'utf8'));
-    if (!prefix && manifestData && manifestData.prefix) {
-      prefix = validatePrefix(manifestData.prefix);
+    const mPrefix = (manifestData && manifestData.prefix) || (manifestData && manifestData.manifest && manifestData.manifest.prefix) || null;
+    if (!prefix && mPrefix) {
+      prefix = validatePrefix(mPrefix);
     }
   }
 
@@ -258,6 +269,8 @@ async function cleanup(opts) {
   const variableCollections = new Set();
   const manifestSelectorIds = new Set();
   const manifestVariableIds = new Set();
+  let manifestExpectedSelCol = null;
+  let manifestExpectedVarCol = null;
   let scope = 'strict_prefix';
 
   if (manifestData) {
@@ -265,8 +278,14 @@ async function cleanup(opts) {
     const m = manifestData.manifest || {};
     const mCol = m.collection || manifestData.collection;
     const mVCol = m.variables_collection || manifestData.variables_collection || mCol;
-    if (mCol && mCol !== 'Default') selectorCollections.add(mCol);
-    if (mVCol && mVCol !== 'Default') variableCollections.add(mVCol);
+    if (mCol && mCol !== 'Default') {
+      selectorCollections.add(mCol);
+      manifestExpectedSelCol = mCol;
+    }
+    if (mVCol && mVCol !== 'Default') {
+      variableCollections.add(mVCol);
+      manifestExpectedVarCol = mVCol;
+    }
     for (const s of m.selectors || []) {
       if (s && s.id) manifestSelectorIds.add(s.id);
     }
@@ -317,8 +336,15 @@ async function cleanup(opts) {
   // Resolve target selectors and variables according to scope
   let selectors = [];
   let variables = [];
+  const skippedManifestSelectors = [];
+  const skippedManifestVariables = [];
 
   if (scope === 'manifest' || scope === 'post_marker_collection' || scope === 'collection') {
+    if (!prefix) {
+      throw new Error(
+        'Refused: a strict prefix (from --prefix, build.json, or post marker) is required to verify live records before deletion.'
+      );
+    }
     const byCol = await fetchByCollections(cfg, runAbility, {
       selectorCollections,
       variableCollections,
@@ -327,26 +353,60 @@ async function cleanup(opts) {
     selectors.push(...byCol.selectors);
     variables.push(...byCol.variables);
 
-    // Also resolve any explicit manifest IDs (handles pages that used Default collection)
+    // Resolve explicit manifest IDs, fetching each live record and requiring it to match prefix (and collection where available)
     if (manifestSelectorIds.size > 0) {
       const existingIds = new Set(selectors.map((s) => s.id));
       const missingIds = [...manifestSelectorIds].filter((id) => !existingIds.has(id));
       if (missingIds.length > 0) {
+        const missingIdSet = new Set(missingIds);
         const res = await runAbility(cfg, 'oxygen/get-css-selectors', {
           ids: missingIds,
           include_properties: true,
         });
         const list = Array.isArray(res && res.selectors) ? res.selectors : Array.isArray(res) ? res : [];
-        selectors.push(...list.filter((s) => s && s.id));
+        for (const s of list) {
+          if (!s || !s.id || !missingIdSet.has(s.id)) continue;
+          const prefixOk = selectorMatchesPrefix(s, prefix);
+          const colOk = !manifestExpectedSelCol || !s.collection || s.collection === manifestExpectedSelCol;
+          if (!prefixOk || !colOk) {
+            skippedManifestSelectors.push({
+              id: s.id,
+              name: s.name || null,
+              collection: s.collection || null,
+              reason: !prefixOk
+                ? `live name "${s.name}" is outside prefix "${prefix}"`
+                : `live collection "${s.collection}" does not match "${manifestExpectedSelCol}"`,
+            });
+            continue;
+          }
+          selectors.push(s);
+        }
       }
     }
     if (manifestVariableIds.size > 0) {
       const existingVIds = new Set(variables.map((v) => v.id));
       const missingVIds = [...manifestVariableIds].filter((id) => !existingVIds.has(id));
       if (missingVIds.length > 0) {
+        const missingVIdSet = new Set(missingVIds);
         const res = await runAbility(cfg, 'oxygen/get-css-variables', { ids: missingVIds });
         const list = Array.isArray(res && res.variables) ? res.variables : [];
-        variables.push(...list.filter((v) => v && v.id));
+        for (const v of list) {
+          if (!v || !v.id || !missingVIdSet.has(v.id)) continue;
+          const prefixOk = variableMatchesPrefix(v, prefix);
+          const colOk = !manifestExpectedVarCol || !v.collection || v.collection === manifestExpectedVarCol;
+          if (!prefixOk || !colOk) {
+            skippedManifestVariables.push({
+              id: v.id,
+              name: v.cssVariableName ? `--${v.cssVariableName.replace(/^--/, '')}` : null,
+              collection: v.collection || null,
+              reason: !prefixOk
+                ? `live variable "${v.cssVariableName}" is outside prefix "${prefix}"`
+                : `live collection "${v.collection}" does not match "${manifestExpectedVarCol}"`,
+            });
+            continue;
+          }
+          variables.push(v);
+        }
       }
     }
     selectors = dedupeById(selectors);
@@ -363,7 +423,7 @@ async function cleanup(opts) {
     if (!opts.dryRun && !opts.forcePrefix) {
       throw new Error(
         `Refused prefix-only cleanup for "${prefix}" without a manifest or page collection. ` +
-          'Pass --manifest <build.json>, --post-id <id>, --collection <name>, or re-run with --force-prefix after reviewing --dry-run.'
+          'Pass --manifest <build.json>, --post-id <id>, --collection <name> --prefix <pfx>, or re-run with --force-prefix after reviewing --dry-run.'
       );
     }
   }
@@ -384,6 +444,8 @@ async function cleanup(opts) {
       matched_selector_names: selectorNames,
       matched_variables: variables.length,
       matched_variable_names: variableNames,
+      ...(skippedManifestSelectors.length ? { skipped_manifest_selectors: skippedManifestSelectors } : {}),
+      ...(skippedManifestVariables.length ? { skipped_manifest_variables: skippedManifestVariables } : {}),
     };
   }
 
@@ -424,12 +486,28 @@ async function cleanup(opts) {
     if (manifestSelectorIds.size > 0 && selectorCollections.size === 0) {
       const res = await runAbility(cfg, 'oxygen/get-css-selectors', { ids: [...manifestSelectorIds] });
       const list = Array.isArray(res && res.selectors) ? res.selectors : Array.isArray(res) ? res : [];
-      remainingSelectors = dedupeById([...remainingSelectors, ...list]);
+      const matching = list.filter(
+        (s) =>
+          s &&
+          s.id &&
+          manifestSelectorIds.has(s.id) &&
+          selectorMatchesPrefix(s, prefix) &&
+          (!manifestExpectedSelCol || !s.collection || s.collection === manifestExpectedSelCol)
+      );
+      remainingSelectors = dedupeById([...remainingSelectors, ...matching]);
     }
     if (manifestVariableIds.size > 0 && variableCollections.size === 0) {
       const res = await runAbility(cfg, 'oxygen/get-css-variables', { ids: [...manifestVariableIds] });
       const list = Array.isArray(res && res.variables) ? res.variables : [];
-      remainingVariables = dedupeById([...remainingVariables, ...list]);
+      const matching = list.filter(
+        (v) =>
+          v &&
+          v.id &&
+          manifestVariableIds.has(v.id) &&
+          variableMatchesPrefix(v, prefix) &&
+          (!manifestExpectedVarCol || !v.collection || v.collection === manifestExpectedVarCol)
+      );
+      remainingVariables = dedupeById([...remainingVariables, ...matching]);
     }
   } else {
     const rem = await fetchStrictPrefixTargets(cfg, runAbility, prefix);
@@ -449,6 +527,8 @@ async function cleanup(opts) {
     deleted_variable_names: variableNames,
     remaining_selectors: remainingSelectors.length,
     remaining_variables: remainingVariables.length,
+    ...(skippedManifestSelectors.length ? { skipped_manifest_selectors: skippedManifestSelectors } : {}),
+    ...(skippedManifestVariables.length ? { skipped_manifest_variables: skippedManifestVariables } : {}),
   };
 }
 

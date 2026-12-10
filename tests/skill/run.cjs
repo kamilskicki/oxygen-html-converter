@@ -1323,7 +1323,7 @@ async function runAll() {
       const bDir = path.join(tmp, 'mock-build');
       fs.mkdirSync(bDir, { recursive: true });
       const frag = `<style>
-@keyframes lpFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes lp-fade { from { opacity: 0; } to { opacity: 1; } }
 .lp-page { color: #111; }
 .lp-card { padding: 16px; }
 .lp-card:hover { background-color: #f1f5f9; }
@@ -1420,8 +1420,8 @@ async function runAll() {
         },
         { id: 's-title', name: 'lp-title', type: 'class', collection: 'lp', children: [] },
         { id: 's-child', name: 'lp-child', type: 'class', collection: 'lp', children: [] },
-        { id: 's-kf-live', name: '@keyframes lpFade', type: 'custom', collection: 'lp', children: [] },
-        { id: 's-kf-stale', name: '@keyframes lpOld', type: 'custom', collection: 'lp', children: [] },
+        { id: 's-kf-live', name: '@keyframes lp-fade', type: 'custom', collection: 'lp', children: [] },
+        { id: 's-kf-stale', name: '@keyframes lp-old', type: 'custom', collection: 'lp', children: [] },
         { id: 's-stale', name: 'lp-old-banner', type: 'class', collection: 'lp', children: [] },
         // Foreign page sharing prefix lp-home- in separate collection MUST NEVER be touched!
         { id: 's-foreign-page', name: 'lp-home-page', type: 'class', collection: 'lp-home', children: [] },
@@ -1492,7 +1492,7 @@ async function runAll() {
       assert.deepStrictEqual(deletedSelIds.sort(), ['c-stale-child', 's-kf-stale', 's-stale'].sort(), `only genuinely stale selector/child/keyframe should be pruned; got ${deletedSelIds}`);
       assert(!deletedSelIds.includes('c-hov') && !deletedSelIds.includes('c-hov-title') && !deletedSelIds.includes('c-child') && !deletedSelIds.includes('s-kf-live'), 'hover/descendant/child/active @keyframes rules must survive rebuild');
       assert(!deletedSelIds.includes('s-foreign-page') && !deletedSelIds.includes('s-foreign-hero'), 'foreign lp-home-* selectors must NEVER be touched');
-      assert(resOk.manifest && Array.isArray(resOk.manifest.selectors) && resOk.manifest.selectors.some((s) => s.name === '@keyframes lpFade'), 'build.json manifest must include page @keyframes selectors');
+      assert(resOk.manifest && Array.isArray(resOk.manifest.selectors) && resOk.manifest.selectors.some((s) => s.name === '@keyframes lp-fade'), 'build.json manifest must include page @keyframes selectors');
     });
 
     await test('cleanup.cjs: dry-run lists names, refuses prefix collisions & prefix-only without --force-prefix, manifest & marker cleanup isolate pages', async () => {
@@ -1500,7 +1500,7 @@ async function runAll() {
       let liveSelectors = [
         { id: 's1', name: 'lp-page', type: 'class', collection: 'lp', children: [] },
         { id: 's2', name: 'lp-card', type: 'class', collection: 'lp', children: [{ id: 's2h', name: '&:hover', type: 'custom', collection: 'lp' }] },
-        { id: 's2kf', name: '@keyframes lpFade', type: 'custom', collection: 'lp', children: [] },
+        { id: 's2kf', name: '@keyframes lp-fade', type: 'custom', collection: 'lp', children: [] },
         { id: 's3', name: 'lp-home-page', type: 'class', collection: 'lp-home', children: [] },
         { id: 's4', name: 'lp-home-hero', type: 'class', collection: 'lp-home', children: [] },
       ];
@@ -1595,9 +1595,9 @@ async function runAll() {
         /no "data-oxy-skill-prefix" marker/
       );
 
-      // 4. Marked post 700 dry-run lists exact names in collection "lp" only (including @keyframes), and real run deletes ONLY lp-* (leaving lp-home-* intact!)
+      // 4. Marked post 700 dry-run lists exact names in collection "lp" only (including prefixed @keyframes), and real run deletes ONLY lp-* (leaving lp-home-* intact!)
       const dryLp = await cleanup.cleanup({ postIds: [700], dryRun: true, cfg: dummyCfg, runAbility: mockRun });
-      assert.deepStrictEqual(dryLp.matched_selector_names, ['lp-page', 'lp-card', 'lp-card > &:hover', '@keyframes lpFade']);
+      assert.deepStrictEqual(dryLp.matched_selector_names, ['lp-page', 'lp-card', 'lp-card > &:hover', '@keyframes lp-fade']);
       assert.deepStrictEqual(dryLp.matched_variable_names, ['--lp-accent']);
 
       const delLp = await cleanup.cleanup({ postIds: [700], cfg: dummyCfg, runAbility: mockRun });
@@ -1631,6 +1631,314 @@ async function runAll() {
       assert.strictEqual(delHome.success, true);
       assert.strictEqual(liveSelectors.length, 0);
       assert.strictEqual(liveVars.length, 0);
+    });
+
+    await test('H2 regression: convert.cjs prefixes @keyframes & animation refs (no double-prefix); rebuild/cleanup keep foreign keyframes; new build refuses colliding collection', async () => {
+      // (a) convert.cjs prefixes @keyframes and rewrites animation / animation-name without double-prefixing
+      const kfHtml = writeHtml(tmp, 'h2-keyframes.html', `<!doctype html><html><head><style>
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @keyframes kf-already { from { opacity: 0; } to { opacity: 1; } }
+        .a { animation: spin 1s linear infinite, kf-already 0.4s cubic-bezier(0.2, 0.4, 0.6, 1) both; }
+        .b { animation-name: spin, kf-already; animation-duration: 2s; }
+      </style></head><body><div class="a">A</div><div class="b">B</div></body></html>`);
+
+      for (const mode of ['preserve', 'merged']) {
+        const res = await convert.convertHtmlToOxygen({ input: kfHtml, prefix: 'kf-', mode, offline: true });
+        assert(res.css.includes('@keyframes kf-spin'), `${mode}: expected @keyframes kf-spin in:\n${res.css}`);
+        assert(res.css.includes('@keyframes kf-already'), `${mode}: expected @keyframes kf-already in:\n${res.css}`);
+        assert(!res.css.includes('kf-kf-already'), `${mode}: must not double-prefix keyframes:\n${res.css}`);
+        assert(!/@keyframes\s+spin\b/.test(res.css), `${mode}: unprefixed @keyframes spin must not survive:\n${res.css}`);
+        assert(/\bkf-spin\b/.test(res.css.replace(/@keyframes\s+kf-spin[\s\S]*?\n\}/, '')), `${mode}: animation reference must be rewritten to kf-spin:\n${res.css}`);
+      }
+
+      // (b) Rebuild pruning and cleanup NEVER delete foreign/unprefixed @keyframes in the same collection
+      const dummyCfg = { url: 'https://mock.test', user: 'u', password: 'p', insecure: false };
+      const bDir = path.join(tmp, 'h2-brand');
+      fs.mkdirSync(bDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(bDir, 'fragment.html'),
+        '<style>@keyframes brand-pulse { from { opacity: 0.5; } to { opacity: 1; } } .brand-page { color: #111; }</style><div class="brand-page" data-oxy-skill-prefix="brand-" data-oxy-skill-collection="brand">x</div>',
+        'utf8'
+      );
+      fs.writeFileSync(path.join(bDir, 'report.json'), JSON.stringify({ prefix: 'brand-', collection: 'brand', variables_collection: 'brand' }), 'utf8');
+
+      let storeSels = [
+        { id: 'o-kf', name: '@keyframes spin', type: 'custom', collection: 'brand' },
+        { id: 'o-cls', name: 'site-header', type: 'class', collection: 'brand' },
+        { id: 'p-page', name: 'brand-page', type: 'class', collection: 'brand' },
+        { id: 'p-kf-live', name: '@keyframes brand-pulse', type: 'custom', collection: 'brand' },
+        { id: 'p-kf-old', name: '@keyframes brand-old', type: 'custom', collection: 'brand' },
+      ];
+      let storeVars = [
+        { id: 'o-var', cssVariableName: 'site-color', collection: 'brand' },
+        { id: 'p-var', cssVariableName: 'brand-accent', collection: 'brand' },
+      ];
+      const deletedIds = [];
+      const mockStore = async (_cfg, ab, input) => {
+        if (ab === 'oxygen/get-post-tree') {
+          return {
+            root: {
+              id: 1,
+              children: [
+                {
+                  id: 10,
+                  data: {
+                    properties: {
+                      settings: {
+                        advanced: {
+                          attributes: [
+                            { name: 'data-oxy-skill-prefix', value: 'brand-' },
+                            { name: 'data-oxy-skill-collection', value: 'brand' },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          };
+        }
+        if (ab === 'oxygen/get-css-selectors') {
+          let list = storeSels;
+          if (input.collections) list = list.filter((s) => input.collections.includes(s.collection));
+          if (input.ids) list = list.filter((s) => input.ids.includes(s.id));
+          if (input.search) list = list.filter((s) => s.name.includes(input.search));
+          return { selectors: list };
+        }
+        if (ab === 'oxygen/get-css-variables') {
+          let list = storeVars;
+          if (input.collections) list = list.filter((v) => input.collections.includes(v.collection));
+          if (input.ids) list = list.filter((v) => input.ids.includes(v.id));
+          return { variables: list };
+        }
+        if (ab === 'oxygen/delete-css-selectors') {
+          deletedIds.push(...input.ids);
+          storeSels = storeSels.filter((s) => !input.ids.includes(s.id));
+          return { success: true, deleted: input.ids };
+        }
+        if (ab === 'oxygen/delete-css-variables') {
+          storeVars = storeVars.filter((v) => !input.ids.includes(v.id));
+          return { success: true, deleted: input.ids };
+        }
+        if (ab === 'oxygen/create-post') return { post_id: 901, status: 'draft', url: 'https://mock.test/brand/' };
+        if (ab === 'oxygen/html-to-page') return { success: true, inserted_element_ids: [50], created_selectors: 2, created_variables: 0 };
+        if (ab === 'oxygen/edit-post') return { success: true };
+        if (ab === 'oxygen/change-post-status') return { success: true, status: input.status, url: 'https://mock.test/brand/' };
+        throw new Error(`Unexpected ability ${ab}`);
+      };
+
+      // (c) NEW build into existing collection containing foreign records MUST refuse unless --force
+      await assert.rejects(
+        () => build.buildPage({ inputPath: bDir, title: 'Brand Page', status: 'publish', postType: 'page', cfg: dummyCfg, runAbility: mockStore }),
+        /Refused: target collection "brand" already exists.*Choose another --prefix/
+      );
+      // With --force it is allowed
+      const forced = await build.buildPage({ inputPath: bDir, title: 'Brand Page', status: 'publish', postType: 'page', force: true, cfg: dummyCfg, runAbility: mockStore });
+      assert.strictEqual(forced.post_id, 901);
+
+      // Rebuild prune must delete ONLY brand-old, NEVER owner's @keyframes spin or site-header
+      const rebuilt = await build.buildPage({ inputPath: bDir, postId: 5, status: 'publish', postType: 'page', pruneStale: true, cfg: dummyCfg, runAbility: mockStore });
+      assert.deepStrictEqual(deletedIds, ['p-kf-old'], `rebuild should prune only prefixed stale keyframe; got ${deletedIds}`);
+      assert(storeSels.some((s) => s.id === 'o-kf') && storeSels.some((s) => s.id === 'o-cls'), 'owner keyframe & class must remain intact');
+      assert(!rebuilt.manifest.selectors.some((s) => s.id === 'o-kf'), 'manifest must never record foreign @keyframes spin');
+
+      // Cleanup by --post-id deletes only brand-* selectors, variables, and prefixed keyframes, leaving owner's @keyframes spin, site-header, --site-color untouched
+      const cl = await cleanup.cleanup({ postIds: [5], cfg: dummyCfg, runAbility: mockStore });
+      assert.strictEqual(cl.success, true);
+      assert.deepStrictEqual(storeSels.map((s) => s.id).sort(), ['o-cls', 'o-kf']);
+      assert.deepStrictEqual(storeVars.map((v) => v.id), ['o-var']);
+    });
+
+    await test('M1 regression: cleanup.cjs --collection requires --prefix (no force bypass) and deletes only within prefix boundary', async () => {
+      const dummyCfg = { url: 'https://mock.test', user: 'u', password: 'p', insecure: false };
+      let storeSels = [
+        { id: 'o-kf', name: '@keyframes spin', type: 'custom', collection: 'brand' },
+        { id: 'o-cls', name: 'site-header', type: 'class', collection: 'brand' },
+        { id: 'p-cls', name: 'brand-hero', type: 'class', collection: 'brand' },
+        { id: 'p-kf', name: '@keyframes brand-fade', type: 'custom', collection: 'brand' },
+      ];
+      let storeVars = [
+        { id: 'o-v', cssVariableName: 'site-bg', collection: 'brand' },
+        { id: 'p-v', cssVariableName: 'brand-bg', collection: 'brand' },
+      ];
+      const mockRun = async (_cfg, ab, input) => {
+        if (ab === 'oxygen/get-css-selectors') return { selectors: storeSels.filter((s) => !input.collections || input.collections.includes(s.collection)) };
+        if (ab === 'oxygen/get-css-variables') return { variables: storeVars.filter((v) => !input.collections || input.collections.includes(v.collection)) };
+        if (ab === 'oxygen/delete-css-selectors') {
+          storeSels = storeSels.filter((s) => !input.ids.includes(s.id));
+          return { success: true, deleted: input.ids };
+        }
+        if (ab === 'oxygen/delete-css-variables') {
+          storeVars = storeVars.filter((v) => !input.ids.includes(v.id));
+          return { success: true, deleted: input.ids };
+        }
+        throw new Error(`Unexpected ${ab}`);
+      };
+
+      // Refused without --prefix (even with --dry-run, --force, and --force-prefix)
+      await assert.rejects(() => cleanup.cleanup({ collection: 'brand', dryRun: true, cfg: dummyCfg, runAbility: mockRun }), /--collection requires --prefix/);
+      await assert.rejects(() => cleanup.cleanup({ collection: 'brand', force: true, forcePrefix: true, cfg: dummyCfg, runAbility: mockRun }), /--collection requires --prefix/);
+
+      // With --prefix: deletes ONLY brand-* inside collection "brand", preserving owner records
+      const res = await cleanup.cleanup({ collection: 'brand', prefix: 'brand-', cfg: dummyCfg, runAbility: mockRun });
+      assert.strictEqual(res.success, true);
+      assert.deepStrictEqual(res.deleted_selector_names.sort(), ['@keyframes brand-fade', 'brand-hero']);
+      assert.deepStrictEqual(res.deleted_variable_names, ['--brand-bg']);
+      assert.deepStrictEqual(storeSels.map((s) => s.id).sort(), ['o-cls', 'o-kf']);
+      assert.deepStrictEqual(storeVars.map((v) => v.id), ['o-v']);
+    });
+
+    await test('M5 regression: manifest deletes verify live record prefix & collection before deleting and skip/report foreign records', async () => {
+      const dummyCfg = { url: 'https://mock.test', user: 'u', password: 'p', insecure: false };
+      let storeSels = [
+        { id: 'own-s', name: 'pg-hero', type: 'class', collection: 'pg' },
+        { id: 'foreign-name', name: 'site-footer', type: 'class', collection: 'pg' },
+        { id: 'foreign-kf', name: '@keyframes spin', type: 'custom', collection: 'pg' },
+        { id: 'wrong-col', name: 'pg-other', type: 'class', collection: 'other-col' },
+      ];
+      let storeVars = [
+        { id: 'own-v', cssVariableName: 'pg-color', collection: 'pg' },
+        { id: 'foreign-v', cssVariableName: 'site-color', collection: 'pg' },
+        { id: 'wrong-col-v', cssVariableName: 'pg-other-color', collection: 'other-col' },
+      ];
+      const mockRun = async (_cfg, ab, input) => {
+        if (ab === 'oxygen/get-css-selectors') {
+          let l = storeSels;
+          if (input.collections) l = l.filter((s) => input.collections.includes(s.collection));
+          if (input.ids) l = l.filter((s) => input.ids.includes(s.id));
+          return { selectors: l };
+        }
+        if (ab === 'oxygen/get-css-variables') {
+          let l = storeVars;
+          if (input.collections) l = l.filter((v) => input.collections.includes(v.collection));
+          if (input.ids) l = l.filter((v) => input.ids.includes(v.id));
+          return { variables: l };
+        }
+        if (ab === 'oxygen/delete-css-selectors') {
+          storeSels = storeSels.filter((s) => !input.ids.includes(s.id));
+          return { success: true, deleted: input.ids };
+        }
+        if (ab === 'oxygen/delete-css-variables') {
+          storeVars = storeVars.filter((v) => !input.ids.includes(v.id));
+          return { success: true, deleted: input.ids };
+        }
+        throw new Error(`Unexpected ${ab}`);
+      };
+
+      const staleManifestPath = path.join(tmp, 'stale-manifest.json');
+      fs.writeFileSync(
+        staleManifestPath,
+        JSON.stringify({
+          prefix: 'pg-',
+          collection: 'pg',
+          variables_collection: 'pg',
+          manifest: {
+            prefix: 'pg-',
+            collection: 'pg',
+            variables_collection: 'pg',
+            selectors: [
+              { id: 'own-s', name: 'pg-hero' },
+              { id: 'foreign-name', name: 'pg-renamed-on-site' },
+              { id: 'foreign-kf', name: '@keyframes spin' },
+              { id: 'wrong-col', name: 'pg-other' },
+            ],
+            variables: [
+              { id: 'own-v', name: 'pg-color' },
+              { id: 'foreign-v', name: 'pg-renamed-var' },
+              { id: 'wrong-col-v', name: 'pg-other-color' },
+            ],
+          },
+        }),
+        'utf8'
+      );
+
+      const cl = await cleanup.cleanup({ manifestPath: staleManifestPath, cfg: dummyCfg, runAbility: mockRun });
+      assert.strictEqual(cl.success, true);
+      assert.deepStrictEqual(cl.deleted_selector_names, ['pg-hero']);
+      assert.deepStrictEqual(cl.deleted_variable_names, ['--pg-color']);
+      // All foreign / wrong-collection records MUST survive AND be reported as skipped
+      assert.deepStrictEqual(storeSels.map((s) => s.id).sort(), ['foreign-kf', 'foreign-name', 'wrong-col']);
+      assert.deepStrictEqual(storeVars.map((v) => v.id).sort(), ['foreign-v', 'wrong-col-v']);
+      assert.strictEqual(cl.skipped_manifest_selectors.length, 3, `expected 3 skipped selectors: ${JSON.stringify(cl.skipped_manifest_selectors)}`);
+      assert.strictEqual(cl.skipped_manifest_variables.length, 2, `expected 2 skipped variables: ${JSON.stringify(cl.skipped_manifest_variables)}`);
+
+      // Rebuild pruneStaleSelectors via prevManifest (Default collection path) must also skip foreign live records
+      const pruneRes = await build.pruneStaleSelectors(dummyCfg, {
+        prefix: 'pg-',
+        collection: 'Default',
+        html: '<style>.pg-page{color:#111}</style><div class="pg-page">ok</div>',
+        prevManifest: {
+          collection: 'pg',
+          selectors: [
+            { id: 'foreign-name', name: 'pg-old' },
+            { id: 'foreign-kf', name: '@keyframes spin' },
+            { id: 'wrong-col', name: 'pg-other' },
+          ],
+        },
+        runAbility: mockRun,
+      });
+      assert.deepStrictEqual(pruneRes.deletedIds, []);
+      assert.strictEqual(pruneRes.skippedManifestSelectors.length, 3);
+    });
+
+    await test('M2 regression: unified selector normaliser matches &:is(.a,.b), &[k=\'v\'], &:hover>.x, hex escapes; uncertain nested rules kept conservatively', () => {
+      // Unit checks for normalizeCssSelector
+      assert.strictEqual(
+        shared.normalizeCssSelector('.hx-card:is(.hx-a,.hx-b)'),
+        shared.normalizeCssSelector('.hx-card:is( .hx-a , .hx-b )')
+      );
+      assert.strictEqual(
+        shared.normalizeCssSelector(".hx-card[ data-k = 'v' ]"),
+        shared.normalizeCssSelector('.hx-card[data-k="v"]')
+      );
+      assert.strictEqual(
+        shared.normalizeCssSelector('.hx-card[data-k=v]'),
+        shared.normalizeCssSelector('.hx-card[data-k="v"]')
+      );
+      assert.strictEqual(
+        shared.normalizeCssSelector('.hx-card:hover>.hx-x'),
+        shared.normalizeCssSelector('.hx-card:hover > .hx-x')
+      );
+      assert.strictEqual(
+        shared.normalizeCssSelector('.hx-a\\3A b'),
+        shared.normalizeCssSelector('.hx-a\\3a b')
+      );
+
+      const frag = `<style>
+        .hx-card { padding: 12px; }
+        .hx-card:is(.hx-a, .hx-b) { color: red; }
+        .hx-card[data-k="v"] { color: blue; }
+        .hx-card:hover > .hx-x { color: green; }
+        .hx-card:nth-child(2n+1) { opacity: 0.9; }
+        .hx-a { display: block; }
+      </style><div class="hx-card hx-a" data-k="v"><span class="hx-x">x</span></div>`;
+
+      const candidates = [
+        {
+          id: 'p1',
+          name: 'hx-card',
+          type: 'class',
+          collection: 'hx',
+          children: [
+            { id: 'c-is', name: '&:is(.hx-a,.hx-b)', type: 'custom' },
+            { id: 'c-attr', name: "&[data-k='v']", type: 'custom' },
+            { id: 'c-comb', name: '&:hover>.hx-x', type: 'custom' },
+            { id: 'c-nth', name: '&:nth-child(odd)', type: 'custom' },
+            { id: 'c-weird', name: 'unusual-non-ampersand-child', type: 'custom' },
+            { id: 'c-stale-simple', name: '&:hover .hx-deleted', type: 'custom' },
+            { id: 'c-stale-is', name: '&:is(.hx-deleted-1, .hx-deleted-2)', type: 'custom' },
+          ],
+        },
+        { id: 's-foreign-kf', name: '@keyframes spin', type: 'custom', collection: 'hx' },
+      ];
+
+      const { staleIds } = build.findStaleSelectorIds(candidates, frag, 'hx-');
+      assert.deepStrictEqual(
+        staleIds.sort(),
+        ['c-stale-is', 'c-stale-simple'],
+        `only provably stale children should be pruned; got ${JSON.stringify(staleIds)}`
+      );
     });
 
     console.log('\n7. run.cjs exit codes, verify-crash state preservation, and missing-Playwright handling');
