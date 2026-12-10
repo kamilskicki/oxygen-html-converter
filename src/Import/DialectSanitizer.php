@@ -46,10 +46,14 @@ use InvalidArgumentException;
  * - `data:image/svg+xml` (UTF-8 or base64) is allowed ONLY inside CSS `url()` or
  *   `image-set()` of image-valued properties (`background`, `background-image`,
  *   `mask`, `mask-image`, `list-style-image`, `border-image`, `content`, `cursor`,
- *   and vendor mask equivalents) after decoding and verifying the SVG contains no
- *   `<script>`, `on*=` handlers, `javascript:`, `<foreignObject>`, nested `data:`
- *   URIs, or external `href`/`xlink:href` references. It remains rejected in HTML
- *   attributes and SVG `style` attributes.
+ *   and vendor mask equivalents) and on HTML `<img src>` attributes after decoding
+ *   and verifying the SVG contains no `<script>`, `on*=` handlers, `javascript:`,
+ *   `<foreignObject>`, DTD/ENTITY/CDATA, `<?xml-stylesheet`, dangerous SMIL,
+ *   nested `data:` URIs, or external `href`/`xlink:href`/CSS `url()` references.
+ *   It remains rejected on all other HTML attributes (e.g. `<a href>`, `<iframe src>`,
+ *   `<source src>`, `srcset`), non-image CSS properties, and SVG `style` attributes.
+ * - Stripping or neutralising a disallowed `<img src>` always emits a
+ *   `removed_image_src` finding so the import report surfaces the removed source.
  * - `http:` (with host) is allowed ONLY for `href` on HTML `<a>` elements.
  * - Tighter element-specific rules: `<iframe src>` (when `allowIframes` is true)
  *   requires strict `https:`; SVG `<use href|xlink:href>` allows `#fragment` only.
@@ -640,9 +644,14 @@ final class DialectSanitizer
                 }
             } elseif (isset(self::URL_ATTRIBUTES[$name]) || $local === 'href' || $local === 'src') {
                 $allowHttp = (!$inSvg && $tag === 'a' && $name === 'href');
+                $isImgSrc = (!$inSvg && $tag === 'img' && $name === 'src');
                 $normalized = $this->normalizeProtocolRelativeUrl($value);
-                if (trim($value) !== '' && !$this->isAllowedUrl($normalized, $allowHttp)) {
-                    $this->recordFinding('neutralized_url', $name . '=' . $value);
+                if (trim($value) !== '' && !$this->isAllowedUrl($normalized, $allowHttp, $isImgSrc)) {
+                    if ($isImgSrc) {
+                        $this->recordFinding('removed_image_src', 'src=' . $value);
+                    } else {
+                        $this->recordFinding('neutralized_url', $name . '=' . $value);
+                    }
                     if ($allowHttp) {
                         $element->setAttribute($rawName, '#');
                     } else {
@@ -767,7 +776,7 @@ final class DialectSanitizer
                 'http' => $allowHttp && $this->hasSchemeWithHost($trimmed, 'http'),
                 'mailto', 'tel' => str_starts_with(strtolower($trimmed), $m[1] . ':'),
                 'data' => $this->isAllowedDataUrl($lowerCompact)
-                    || ($allowSafeSvgDataUrl && $this->isAllowedSvgDataUrl($trimmed)),
+                    || ($allowSafeSvgDataUrl && $this->isAllowedSvgDataUrl($decodeHtmlEntities ? trim($normalized) : $trimmed)),
                 default => false,
             };
         }
@@ -913,7 +922,8 @@ final class DialectSanitizer
     }
 
     /**
-     * Validate a `data:image/svg+xml` URI strictly for CSS image-valued properties.
+     * Validate a `data:image/svg+xml` URI strictly for CSS image-valued properties
+     * and HTML `<img src>` attributes.
      * Supports UTF-8 (percent-encoded or raw) and base64 payloads; rejects scripts,
      * `on*=` handlers, `javascript:`, `<foreignObject>`, nested `data:` URIs, DTD/CDATA,
      * and any external `href`/`xlink:href`/CSS `url()` references.

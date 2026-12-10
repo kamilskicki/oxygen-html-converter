@@ -98,6 +98,8 @@ final class ToolPageTest extends TestCase
         $this->assertArrayHasKey('unusedUndoRemoval', $localized['l10n']['strings']);
         $this->assertIsArray($localized['l10n']['strings']['findingLabels'] ?? null);
         $this->assertArrayHasKey('removed_script', $localized['l10n']['strings']['findingLabels']);
+        $this->assertArrayHasKey('removed_image_src', $localized['l10n']['strings']['findingLabels']);
+        $this->assertArrayHasKey('neutralized_url', $localized['l10n']['strings']['findingLabels']);
         $this->assertArrayHasKey('escaped_css_style_close', $localized['l10n']['strings']['findingLabels']);
         $this->assertArrayHasKey('stripped_disallowed_import', $localized['l10n']['strings']['findingLabels']);
         $this->assertArrayHasKey('declared_font_face', $localized['l10n']['strings']['findingLabels']);

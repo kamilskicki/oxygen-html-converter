@@ -88,4 +88,10 @@ module.exports = async function run() {
     { findingLabels: { stripped_disallowed_import: 'Stripped CSS @import from non-allowlisted host' } }
   );
   assert.ok(disallowedImportLine.includes('Stripped CSS @import from non-allowlisted host (1)'));
+
+  const removedImgLine = reportUi.formatFindingLine(
+    { type: 'removed_image_src', count: 1, sample: 'src=data:image/svg+xml,<svg><script>1</script></svg>' },
+    { findingLabels: { removed_image_src: 'Image source removed' } }
+  );
+  assert.ok(removedImgLine.includes('Image source removed (1): src=data:image/svg+xml,'));
 };

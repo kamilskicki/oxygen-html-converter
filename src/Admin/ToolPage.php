@@ -594,6 +594,8 @@ final class ToolPage
                     'removed_svg_external_use' => __('Removed external SVG use reference', 'oxygen-html-converter'),
                     'removed_unsafe_svg_smil' => __('Removed unsafe SVG animation', 'oxygen-html-converter'),
                     'removed_attribute' => __('Removed unsafe HTML attribute', 'oxygen-html-converter'),
+                    'removed_image_src' => __('Image source removed', 'oxygen-html-converter'),
+                    'neutralized_url' => __('Neutralised disallowed URL attribute', 'oxygen-html-converter'),
                     'stripped_unsafe_url' => __('Stripped unsafe URL attribute', 'oxygen-html-converter'),
                     'stripped_unsafe_style' => __('Stripped unsafe inline style', 'oxygen-html-converter'),
                     'stripped_unsafe_css' => __('Stripped unsafe CSS rule or declaration', 'oxygen-html-converter'),

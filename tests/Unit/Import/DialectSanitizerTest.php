@@ -141,7 +141,9 @@ final class DialectSanitizerTest extends TestCase
             . '<img id="img-http" src="http://insecure.example/a.png" alt="no">'
             . '<img id="img-png" src="data:image/png;base64,iVBORw0KGgo=" alt="png">'
             . '<img id="img-avif" src="data:image/avif;base64,AAAA" alt="avif">'
-            . '<img id="img-svg" src="data:image/svg+xml,<svg/>" alt="svg">'
+            . '<img id="img-svg-safe" src="data:image/svg+xml,%3Csvg%20xmlns=\'http://www.w3.org/2000/svg\'/%3E" alt="svg-safe">'
+            . '<img id="img-svg-unsafe" src="data:image/svg+xml,<svg><script>alert(1)</script></svg>" alt="svg-unsafe">'
+            . '<a id="a-svg" href="data:image/svg+xml,<svg/>">bad-svg-link</a>'
             . '<svg viewBox="0 0 10 10">'
             . '<path style="fill: url(#grad1); mask: url(https://cdn.example.com/m.png)" d="M0 0"></path>'
             . '<rect style="fill: url(http://insecure.example/x.png)" width="5" height="5"></rect>'
@@ -176,7 +178,14 @@ final class DialectSanitizerTest extends TestCase
         $this->assertStringContainsString('url(https://cdn.example.com/m.png)', $result->html);
 
         $this->assertStringNotContainsString('http://insecure.example', $result->html);
-        $this->assertStringNotContainsString('data:image/svg+xml', $result->html);
+        // Safe SVG data URI kept on <img src>; unsafe SVG data URI stripped, <a href> neutralised, SVG inline style stripped.
+        $this->assertStringContainsString('id="img-svg-safe" src="data:image/svg+xml,%3Csvg%20xmlns=\'http://www.w3.org/2000/svg\'/%3E"', $result->html);
+        $this->assertMatchesRegularExpression('/<img id="img-svg-unsafe" alt="svg-unsafe">/', $result->html);
+        $this->assertStringContainsString('<a id="a-svg" href="#">bad-svg-link</a>', $result->html);
+        $this->assertStringContainsString('<circle r="2"></circle>', $result->html);
+        $removedImgSrc = $this->findByType($result->findings, 'removed_image_src');
+        $this->assertNotNull($removedImgSrc);
+        $this->assertSame(2, $removedImgSrc->count);
 
         $this->assertStringContainsString('https://fonts.googleapis.com/css2?family=Inter', $result->leftoverCss);
         $this->assertStringContainsString('https://fonts.bunny.net/css?family=inter:400', $result->leftoverCss);
@@ -317,8 +326,9 @@ final class DialectSanitizerTest extends TestCase
             . "@font-face { font-family: Bad; src: url(\"{$safeB64Svg}\"); }\n";
 
         $html = '<div class="ohc-bg">'
-            . '<img src="' . htmlspecialchars($safeB64Svg, ENT_QUOTES) . '" alt="blocked-in-html">'
-            . '<a href="' . htmlspecialchars($safeB64Svg, ENT_QUOTES) . '">blocked-href</a>'
+            . '<img id="safe-img" src="' . htmlspecialchars($safeB64Svg, ENT_QUOTES) . '" alt="allowed-on-img-src">'
+            . '<a id="blocked-a" href="' . htmlspecialchars($safeB64Svg, ENT_QUOTES) . '">blocked-href</a>'
+            . '<source id="blocked-source" src="' . htmlspecialchars($safeB64Svg, ENT_QUOTES) . '">'
             . '<svg viewBox="0 0 10 10"><rect style="background-image: url(' . htmlspecialchars($safeB64Svg, ENT_QUOTES) . ')" width="5" height="5"></rect></svg>'
             . '</div>';
 
@@ -342,11 +352,89 @@ final class DialectSanitizerTest extends TestCase
         $this->assertStringNotContainsString('src:', $res->leftoverCss);
         $this->assertStringNotContainsString('data:image/svg+xml', $res->leftoverCss);
 
-        // HTML attributes & SVG inline style STILL reject SVG data URIs.
-        $this->assertStringNotContainsString('data:image/svg+xml', $res->html);
+        // Safe SVG data URI is allowed on <img src>, while other HTML attributes & SVG inline style STILL reject it.
+        $this->assertStringContainsString('id="safe-img" src="' . $safeB64Svg . '"', $res->html);
+        $this->assertStringContainsString('<a id="blocked-a" href="#">blocked-href</a>', $res->html);
+        $this->assertMatchesRegularExpression('/<source id="blocked-source">/', $res->html);
+        $this->assertStringContainsString('<rect width="5" height="5"></rect>', $res->html);
 
         // VendorReparse passes cleanly with zero violations.
         $this->assertSame([], VendorReparse::replayAndInspect($res->html, $res->css, $res->leftoverCss)['violations']);
+    }
+
+    public function testSafeSvgDataUriOnImgSrcKeptEquivalentAndRejectedOnOtherElements(): void
+    {
+        $pctSvg = "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2028%2028'%3E%3Crect%20width='28'%20height='28'%20rx='6'%20fill='%230f766e'/%3E%3Cpath%20d='M6%2019L11%209l4%207%203-4%204%207H6z'%20fill='%23ffffff'/%3E%3C/svg%3E";
+        $pctWithSpaces = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%230f766e'/%3E%3Cpath d='M6 19L11 9l4 7 3-4 4 7H6z' fill='%23ffffff'/%3E%3C/svg%3E";
+        $b64Svg = 'data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" fill="#1e3a5f"/></svg>');
+        $charsetB64Svg = 'data:image/svg+xml;charset=UTF-8;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#2563eb"/></svg>');
+
+        $safeHtml = '<div class="ohc-root">'
+            . '<img id="i-pct" alt="Meridian mark" width="28" height="28" src="' . $pctSvg . '">'
+            . '<img id="i-spaces" alt="Meridian spaces" width="28" height="28" src="' . $pctWithSpaces . '">'
+            . '<img id="i-b64" alt="Base64 mark" width="28" height="28" src="' . $b64Svg . '">'
+            . '<img id="i-charset-b64" alt="Charset base64" width="24" height="24" src="' . $charsetB64Svg . '">'
+            . '</div>';
+
+        $safeRes = $this->sanitizer->sanitize(new DialectPayload($safeHtml));
+        $this->assertSame([], $safeRes->findings);
+        $this->assertStringContainsString('id="i-pct" alt="Meridian mark" width="28" height="28" src="' . $pctSvg . '"', $safeRes->html);
+        $this->assertStringContainsString('id="i-b64" alt="Base64 mark" width="28" height="28" src="' . $b64Svg . '"', $safeRes->html);
+        $this->assertStringContainsString('id="i-charset-b64" alt="Charset base64" width="24" height="24" src="' . $charsetB64Svg . '"', $safeRes->html);
+        // DOMDocument normalises literal spaces to %20 in URI attributes; decoded SVG stays byte-for-byte identical.
+        $this->assertSame(1, preg_match('/id="i-spaces"[^>]*src="([^"]+)"/', $safeRes->html, $m));
+        $this->assertSame(rawurldecode($pctWithSpaces), rawurldecode($m[1]));
+        $this->assertSame([], VendorReparse::replayAndInspect($safeRes->html, $safeRes->css, $safeRes->leftoverCss)['violations']);
+
+        // Other elements and non-src attributes MUST still reject even safe SVG data URIs.
+        $otherElsHtml = '<div class="ohc-root">'
+            . '<a id="other-a" href="' . $b64Svg . '">link</a>'
+            . '<iframe id="other-iframe" src="' . $b64Svg . '"></iframe>'
+            . '<source id="other-source-src" src="' . $b64Svg . '">'
+            . '<source id="other-source-srcset" srcset="' . $b64Svg . ' 1x">'
+            . '<img id="other-img-srcset" src="https://cdn.example.com/logo.png" srcset="' . $b64Svg . ' 2x" alt="x">'
+            . '<video id="other-video" poster="' . $b64Svg . '"></video>'
+            . '<form id="other-form" action="' . $b64Svg . '"><button id="other-btn" formaction="' . $b64Svg . '">Go</button></form>'
+            . '<svg viewBox="0 0 10 10"><image href="' . $b64Svg . '" width="10" height="10"></image></svg>'
+            . '</div>';
+
+        $otherRes = $this->sanitizer->sanitize(new DialectPayload($otherElsHtml), ['allowIframes' => true]);
+        $this->assertStringNotContainsString('data:image/svg+xml', $otherRes->html);
+        $this->assertStringNotContainsString('<iframe', $otherRes->html);
+        $this->assertStringContainsString('<a id="other-a" href="#">link</a>', $otherRes->html);
+        $this->assertNotNull($this->findByType($otherRes->findings, 'removed_iframe'));
+        $this->assertNotNull($this->findByType($otherRes->findings, 'neutralized_url'));
+        $this->assertNull($this->findByType($otherRes->findings, 'removed_image_src'));
+    }
+
+    #[DataProvider('hostileSvgDataUriProvider')]
+    public function testRejectsHostileSvgDataUrisOnImgSrcWithFinding(string $svgDataUri): void
+    {
+        $html = '<div class="ohc-hostile"><img id="bad-img" alt="bad" src="' . htmlspecialchars($svgDataUri, ENT_QUOTES) . '"></div>';
+        $res = $this->sanitizer->sanitize(new DialectPayload($html));
+
+        $this->assertStringNotContainsString('src=', $res->html);
+        $this->assertStringNotContainsString('data:image/svg+xml', $res->html);
+        $finding = $this->findByType($res->findings, 'removed_image_src');
+        $this->assertNotNull($finding, 'Stripping hostile <img src> must emit a removed_image_src finding.');
+        $this->assertSame(1, $finding->count);
+    }
+
+    public function testStrippingDisallowedImgSrcEmitsRemovedImageSrcFinding(): void
+    {
+        $html = '<div class="ohc-imgs">'
+            . '<img id="i-js" src="javascript:alert(1)" alt="js">'
+            . '<img id="i-http" src="http://insecure.example/logo.png" alt="http">'
+            . '<img id="i-html" src="data:text/html,<script>alert(1)</script>" alt="html">'
+            . '<img id="i-cdata" src="' . htmlspecialchars('data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg"><![CDATA[<script>alert(1)</script>]]></svg>'), ENT_QUOTES) . '" alt="cdata">'
+            . '</div>';
+
+        $res = $this->sanitizer->sanitize(new DialectPayload($html));
+        $this->assertStringNotContainsString('src=', $res->html);
+        $finding = $this->findByType($res->findings, 'removed_image_src');
+        $this->assertNotNull($finding);
+        $this->assertSame(4, $finding->count);
+        $this->assertStringContainsString('src=', $finding->sample);
     }
 
     #[DataProvider('hostileSvgDataUriProvider')]
