@@ -23,7 +23,7 @@
 ## Pixel diff > 2% even though heights match
 
 1. Run `verify.cjs ... --out /tmp/dbg` and open `diff-1440.png` (magenta pixels mark differences).
-2. **Variable Google Font optical-size drift**: `convert.cjs` sets `font-optical-sizing: none` only for Google Fonts requested statically without an `opsz` axis. If a static cut still differs from the variable font's default optical size, pass `--opsz "FontName=16"` explicitly.
+2. **Variable Google Font optical-size drift**: `convert.cjs` sets `font-optical-sizing: none` only for Google Fonts requested statically without an `opsz` axis. It also pins a measured optical size for families in its built-in table (Newsreader). If text in another family is slightly wider or narrower than the reference, pass `--opsz "FontName=N"`.
 3. **Font mismatch on webfonts vs system/emoji stacks**: inspect `verify.cjs --full` for `font-family` findings and `report.json` → `font_stack_rewrites`. Confirm webfonts are actually loaded in the reference (`<link>` / `@font-face`), and never promote unloaded named fonts (e.g. `Roboto`) or emoji fonts ahead of safe generics (`system-ui`, `sans-serif`, `serif`, `monospace`).
 4. **Remote images or CDN fonts blocked**: `--offline` blocks remote assets; omit it when converting/verifying pages that load Google Fonts or remote images.
 

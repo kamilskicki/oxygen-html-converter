@@ -58,7 +58,7 @@ Oxygen auto-loads the variable build of Google Fonts (including any `opsz` axis)
 **General rule applied by `convert.cjs`**:
 - If the reference links a Google Font **without** an `opsz` axis in its URL (a static/non-`opsz` request, e.g. `family=Inter:wght@400;700` or `family=Newsreader:wght@400;700`), `convert.cjs` emits `font-optical-sizing: none;` on rules using that family (unless the rule already authored `font-optical-sizing`), keeping glyph widths aligned with the reference's fixed optical cut.
 - If the reference itself requests a variable `opsz` axis (e.g. `family=Newsreader:opsz,wght@6..72,400`), or uses system/local fonts without Google Fonts, `convert.cjs` does **not** force `font-optical-sizing: none` and pins no default `opsz` value.
-- If a specific static Google Font cut still differs from the variable font's default `opsz`, pass `--opsz "Family=N"` explicitly.
+- `font-optical-sizing: none` alone is not enough for every family: the variable build's resting optical size can differ from the cut Google serves for a static request. `convert.cjs` therefore also pins `font-variation-settings: 'opsz' N` from a small measured table (currently `Newsreader=16`; without the pin its headings render about 4% narrower and wrap differently). For any other family that shows text-width drift, pass `--opsz "Family=N"`.
 
 ## 11. Root `html` `font-size` cannot be set per page
 

@@ -557,7 +557,7 @@ async function runAll() {
       assert.strictEqual(r768, undefined, 'exact min-width: 768px matches max-width: 767px boundary without remap');
     });
 
-    await test('Quirk 10 & 11: general optical-size rule (no hardcoded Newsreader pin) + rem-to-px conversion', async () => {
+    await test('Quirk 10 & 11: optical-size rule (static-request pin table, no pin for variable requests) + rem-to-px conversion', async () => {
       // 1. Variable Google Font requesting opsz axis: must NOT force font-optical-sizing: none or pin opsz 16
       const fVar = writeHtml(tmp, 'q10-var.html', `<!doctype html><html><head>
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400&display=swap">
@@ -572,14 +572,21 @@ async function runAll() {
       assert(!resVar.css.includes("font-variation-settings: 'opsz' 16"), `must NOT hardcode Newsreader opsz 16:\n${resVar.css}`);
       assert(resVar.css.includes('font-size: 36px') && resVar.css.includes('margin-bottom: 27px'), `rem must convert using 18px root:\n${resVar.css}`);
 
-      // 2. Static Google Font (no opsz axis in URL): emits font-optical-sizing: none (no hardcoded opsz pin)
+      // 2. Static Google Font (no opsz axis in URL): emits font-optical-sizing: none plus the table's opsz pin
       const fStatic = writeHtml(tmp, 'q10-static.html', `<!doctype html><html><head>
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:wght@400;700&display=swap">
         <style>body { font-family: "Newsreader", Georgia, serif; }</style>
       </head><body><p>Static cut</p></body></html>`);
       const resStatic = await convert.convertHtmlToOxygen({ input: fStatic, prefix: 'q10s-', mode: 'preserve', offline: true });
       assert(resStatic.css.includes('font-optical-sizing: none'), `static Google Font should emit font-optical-sizing: none:\n${resStatic.css}`);
-      assert(!resStatic.css.includes("font-variation-settings: 'opsz' 16"), 'no hardcoded opsz pin by default');
+      assert(resStatic.css.includes("font-variation-settings: 'opsz' 16"), `static Newsreader request should pin the built-in opsz default:\n${resStatic.css}`);
+      // A static Google Font that is not in the built-in table gets no pin.
+      const fStaticOther = writeHtml(tmp, 'q10-static-other.html', `<!doctype html><html><head>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap">
+        <style>body { font-family: "Inter", sans-serif; }</style>
+      </head><body><p>Static cut</p></body></html>`);
+      const resStaticOther = await convert.convertHtmlToOxygen({ input: fStaticOther, prefix: 'q10o-', mode: 'preserve', offline: true });
+      assert(!resStaticOther.css.includes('font-variation-settings'), `no opsz pin for families outside the table:\n${resStaticOther.css}`);
 
       // 3. Explicit --opsz opt-in works
       const resPin = await convert.convertHtmlToOxygen({ input: fStatic, prefix: 'q10p-', opsz: { newsreader: 16 }, mode: 'preserve', offline: true });

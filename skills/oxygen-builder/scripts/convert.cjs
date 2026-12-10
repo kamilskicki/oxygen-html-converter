@@ -16,6 +16,11 @@ const {
 } = require('./shared.cjs');
 
 // Documented Oxygen 6.2 built-in breakpoints fallback when --breakpoints is omitted.
+// Optical size Google serves when a family with an `opsz` axis is requested without it.
+// Oxygen always loads the variable build, so the converter pins this value to keep glyph
+// widths identical. Measured on Oxygen 6.2.3; extend per family or pass --opsz Family=N.
+const STATIC_GOOGLE_OPSZ_DEFAULTS = { newsreader: 16 };
+
 const DEFAULT_BREAKPOINTS = [
   { id: 'breakpoint_base', label: 'Desktop', minWidth: null, maxWidth: null, mediaQuery: null, isBuiltin: true },
   { id: 'breakpoint_tablet_landscape', label: 'Tablet Landscape', minWidth: null, maxWidth: 1119, mediaQuery: '@media (max-width: 1119px)', isBuiltin: true },
@@ -37,7 +42,7 @@ function usage() {
     '  --collection <name>       Selector collection name recorded in report.json (default: prefix without trailing "-")',
     '  --variables-collection <name>  Variables collection name recorded in report.json (default: --collection)',
     '  --root-px <n>             Target site root font-size in px for rem conversion (default: 16)',
-    '  --opsz <Family=N>         Optional repeatable optical-size pin for variable Google Fonts (none by default)',
+    '  --opsz <Family=N>         Repeatable optical-size pin for a Google Font (built-in: Newsreader=16 when requested without opsz)',
     '  --offline                 Block remote network requests while rendering local reference HTML',
     '  --insecure                Ignore TLS errors when converting an https:// reference URL',
     '  -h, --help                Show this help message',
@@ -560,6 +565,7 @@ async function convertHtmlToOxygen(opts) {
         rootPxTarget,
         rootPxByBand: ROOT_PX_BY_BAND,
         opszMap,
+        staticOpszDefaults,
         isOffline: IS_OFFLINE,
         isLocalInput: IS_LOCAL_INPUT,
         fontHelpersSrc,
@@ -992,9 +998,17 @@ async function convertHtmlToOxygen(opts) {
                 quirks.font_optical_sizing_added += 1;
                 expanded.push({ prop: 'font-optical-sizing', val: 'none', imp: '' });
               }
-              if (opszMap && Object.prototype.hasOwnProperty.call(opszMap, firstFam) && !hasProp('font-variation-settings')) {
+              // Explicit --opsz pins always apply. The built-in table applies only when the
+              // reference requested the family statically: Google then serves a fixed optical
+              // size, which `font-optical-sizing: none` on Oxygen's variable build does not match.
+              const isStaticRequest = staticGoogleFonts.has(firstFam) && !variableOpszGoogleFonts.has(firstFam);
+              const hasOwn = (m) => m && Object.prototype.hasOwnProperty.call(m, firstFam);
+              const pin = hasOwn(opszMap)
+                ? opszMap[firstFam]
+                : (isStaticRequest && hasOwn(staticOpszDefaults) ? staticOpszDefaults[firstFam] : null);
+              if (pin !== null && !hasProp('font-variation-settings')) {
                 quirks.opsz_variation_pinned += 1;
-                expanded.push({ prop: 'font-variation-settings', val: `'opsz' ${opszMap[firstFam]}`, imp: '' });
+                expanded.push({ prop: 'font-variation-settings', val: `'opsz' ${pin}`, imp: '' });
               }
               continue;
             }
@@ -2868,6 +2882,7 @@ async function convertHtmlToOxygen(opts) {
         rootPxTarget: opts.rootPx ?? 16,
         rootPxByBand,
         opszMap: opts.opsz || {},
+        staticOpszDefaults: STATIC_GOOGLE_OPSZ_DEFAULTS,
         mode: opts.mode || 'auto',
         isOffline: Boolean(opts.offline),
         isLocalInput: !inputIsUrl,
