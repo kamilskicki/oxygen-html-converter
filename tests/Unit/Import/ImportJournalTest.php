@@ -159,21 +159,24 @@ final class ImportJournalTest extends TestCase
         $this->assertArrayHasKey('ohc-var-legacy', $journal->readVariableRegistry());
         $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::VARIABLE_REGISTRY_OPTION_KEY]);
 
-        // Recording more entries than maxRegistryEntries evicts the oldest entries and stays non-autoloaded.
-        $journal->recordSelectorsInRegistry([
+        // Recording more entries than maxRegistryEntries evicts the oldest entries, reports the count, and stays non-autoloaded.
+        $evictedSel = $journal->recordSelectorsInRegistry([
             'ohc-1' => ['id' => 'sel-1', 'hash' => 'h1', 'cssHash' => 'ch1'],
             'ohc-2' => ['id' => 'sel-2', 'hash' => 'h2', 'cssHash' => 'ch2'],
             'ohc-3' => ['id' => 'sel-3', 'hash' => 'h3', 'cssHash' => 'ch3'],
         ]);
+        $this->assertSame(1, $evictedSel);
+        $this->assertSame(3, $journal->maxRegistryEntries());
         $selReg = $journal->readSelectorRegistry();
         $this->assertSame(['ohc-1', 'ohc-2', 'ohc-3'], array_keys($selReg));
         $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::SELECTOR_REGISTRY_OPTION_KEY]);
 
-        $journal->recordVariablesInRegistry([
+        $evictedVar = $journal->recordVariablesInRegistry([
             'ohc-v1' => ['id' => 'var-1', 'hash' => 'hv1'],
             'ohc-v2' => ['id' => 'var-2', 'hash' => 'hv2'],
             'ohc-v3' => ['id' => 'var-3', 'hash' => 'hv3'],
         ]);
+        $this->assertSame(1, $evictedVar);
         $varReg = $journal->readVariableRegistry();
         $this->assertSame(['ohc-v1', 'ohc-v2', 'ohc-v3'], array_keys($varReg));
         $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::VARIABLE_REGISTRY_OPTION_KEY]);
@@ -183,5 +186,8 @@ final class ImportJournalTest extends TestCase
         $this->assertSame(['ohc-2'], array_keys($journal->readSelectorRegistry()));
         $this->assertSame(2, $journal->pruneVariablesMissingIds(['var-3' => true]));
         $this->assertSame(['ohc-v3'], array_keys($journal->readVariableRegistry()));
+        $this->assertSame(0, $journal->recordSelectorsInRegistry([
+            'ohc-4' => ['id' => 'sel-4', 'hash' => 'h4', 'cssHash' => 'ch4'],
+        ]));
     }
 }

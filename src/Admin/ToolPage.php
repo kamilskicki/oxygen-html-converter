@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OxyHtmlConverter\Admin;
 
 use OxyHtmlConverter\Ajax\ImportController;
+use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Import\OxygenRuntime;
 use OxyHtmlConverter\Import\OxygenRuntimeInterface;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
@@ -370,7 +371,15 @@ final class ToolPage
                     <summary id="ohc-maintenance-heading"><?php echo esc_html__('Maintenance', 'oxygen-html-converter'); ?></summary>
                     <div class="ohc-maintenance-body">
                         <p class="description">
-                            <?php echo esc_html__('Deleting an imported page does not delete its classes. Scan for plugin-created classes and variables that are no longer used by any page, template, trashed post, or active selector rule.', 'oxygen-html-converter'); ?>
+                            <?php
+                            echo esc_html(
+                                sprintf(
+                                    /* translators: %s: formatted maximum number of tracked entries per registry (e.g. "5,000"). */
+                                    __('Deleting an imported page does not delete its classes. Scan for plugin-created classes and variables that are no longer used by any page, template, trashed post, or active selector rule. Up to %s most recently tracked classes and variables are remembered; older entries beyond that limit may not be detected by this scan.', 'oxygen-html-converter'),
+                                    number_format(ImportJournal::DEFAULT_MAX_REGISTRY_ENTRIES)
+                                )
+                            );
+                            ?>
                         </p>
 
                         <div class="ohc-actions">
