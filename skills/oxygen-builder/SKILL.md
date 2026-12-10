@@ -24,7 +24,7 @@ All scripts live in `scripts/` inside this skill directory. Pick a unique `--pre
 
 ### One-command convert → build → verify (`scripts/run.cjs`)
 
-`run.cjs` publishes by default (`--status publish`) because `--status draft` creates a non-public page that cannot be verified (pass `--no-verify` while iterating in draft). It writes `fragment.html`, `report.json`, `build.json`, and all verification screenshots/diff images (`ref-*.png`, `live-*.png`, `diff-*.png`) into `<out>/verify/`. For multi-page batches, cache breakpoints in `<out>/breakpoints.json` or a caller-chosen private path (not a shared `/tmp/breakpoints.json`):
+`run.cjs` publishes by default (`--status publish`) because `--status draft` creates a non-public page that cannot be verified (pass `--no-verify` while iterating in draft). It writes `fragment.html`, `report.json`, `build.json`, and all verification screenshots/diff images (`ref-*.png`, `live-*.png`, `diff-*.png`) into `<out>/verify/`. For multi-page batches, cache breakpoints in `<out>/breakpoints.json` or a caller-chosen private path (avoid shared `/tmp` paths):
 
 ```bash
 node scripts/oxy.cjs run oxygen/get-breakpoints '{}' --env-file /path/to/site.env [--insecure] > ./work/breakpoints.json
