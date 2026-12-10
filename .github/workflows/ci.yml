@@ -107,11 +107,13 @@ jobs:
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Run compiler, visual, admin UI, and sanitizer browser tests
+      - name: Run compiler, visual, admin UI, sanitizer, and skill browser tests
         run: |
           export OHC_CHROMIUM="$(node -e "console.log(require('playwright').chromium.executablePath())")"
+          export OXY_CHROMIUM="$OHC_CHROMIUM"
           npm run test:js
           npm run test:visual
           npm run test:compiler
           npm run test:admin-ui
           npm run test:sanitizer
+          npm run test:skill
