@@ -726,6 +726,34 @@ function trackClassifiedUrl(info, tracker) {
   }
 }
 
+function escapeCssString(str, quote) {
+  const q = quote === "'" ? "'" : '"';
+  const s = String(str == null ? '' : str);
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    const code = s.charCodeAt(i);
+    if (ch === '\\') {
+      out += '\\\\';
+    } else if (ch === q) {
+      out += '\\' + q;
+    } else if (code === 0x0a) {
+      out += '\\a ';
+    } else if (code === 0x0d) {
+      out += '\\d ';
+    } else if (code === 0x0c) {
+      out += '\\c ';
+    } else if (code === 0x00) {
+      out += '\\fffd ';
+    } else if (ch === '<' && s[i + 1] === '/') {
+      out += '\\3c ';
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
   if (!val || typeof val !== 'string') return val;
   if (
@@ -756,7 +784,7 @@ function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
         const info = classifyAndNormalizeUrl(inner, baseUrl);
         trackClassifiedUrl(info, tracker);
         if (info.url && info.url !== inner) {
-          out += ch + info.url.replace(/\\/g, '\\\\').replace(new RegExp(ch, 'g'), '\\' + ch) + ch;
+          out += ch + escapeCssString(info.url, ch) + ch;
         } else {
           out += rawStr;
         }
@@ -785,7 +813,7 @@ function normalizeAndTrackCssValueUrls(val, baseUrl, tracker) {
             const info = classifyAndNormalizeUrl(rawInner, baseUrl);
             trackClassifiedUrl(info, tracker);
             const emitted = info.url && info.url !== rawInner ? info.url : rawInner;
-            out += ident + '(' + (/[\s"'()\\]/.test(emitted) ? '"' + emitted.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"' : emitted) + ')';
+            out += ident + '(' + (/[\x00\s"'()\\]/.test(emitted) ? '"' + escapeCssString(emitted, '"') + '"' : emitted) + ')';
             i = close < len ? close + 1 : len;
             continue;
           }
@@ -9411,7 +9439,7 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
   // 4. Verbatim @media rules
   const leftoverLines = [];
   for (let i = 0; i < fontImports.length; i++) {
-    leftoverLines.push('@import url("' + fontImports[i].replace(/"/g, '\\"') + '");');
+    leftoverLines.push('@import url("' + escapeCssString(fontImports[i], '"') + '");');
   }
   for (let i = 0; i < usedFontFaces.length; i++) {
     leftoverLines.push(usedFontFaces[i]);

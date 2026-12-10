@@ -355,7 +355,7 @@ function emitAllCss(rootFin, synth, bands, mediaEvalMap, usedKeyframes, usedFont
   // 4. Verbatim @media rules
   const leftoverLines = [];
   for (let i = 0; i < fontImports.length; i++) {
-    leftoverLines.push('@import url("' + fontImports[i].replace(/"/g, '\\"') + '");');
+    leftoverLines.push('@import url("' + escapeCssString(fontImports[i], '"') + '");');
   }
   for (let i = 0; i < usedFontFaces.length; i++) {
     leftoverLines.push(usedFontFaces[i]);

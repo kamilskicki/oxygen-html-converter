@@ -185,9 +185,86 @@ async function run() {
     }
   }
 
-  // End-to-end browser verification: data-uri-svg-img fixture + CSS url() + blocked data: links
+  // 4. CodeQL #20/#21 (js/incomplete-sanitization): CSS string escaping for \, ", ', newlines/CR/FF
+  {
+    const trickyUrl = 'https://fonts.googleapis.com/css2?family=Inter\\");body{color:red}\n\r\f</style>';
+    const escapedDbl = internals.escapeCssString(trickyUrl, '"');
+    assert.strictEqual(
+      escapedDbl,
+      'https://fonts.googleapis.com/css2?family=Inter\\\\\\");body{color:red}\\a \\d \\c \\3c /style>'
+    );
+    assert.ok(!escapedDbl.includes('\n') && !escapedDbl.includes('\r') && !escapedDbl.includes('\f'), 'Must escape LF/CR/FF');
+    assert.ok(!escapedDbl.includes('</'), 'Must neutralise </ sequences');
+
+    const escapedSgl = internals.escapeCssString("a\\b'c\nd", "'");
+    assert.strictEqual(escapedSgl, "a\\\\b\\'c\\a d");
+
+    // Verify emitAllCss escapes fontImports URLs containing \, ", and newline without breaking out of @import
+    const emptyFin = {
+      compressedBands: [new Map()],
+      compressedLeftover: [],
+      pseudoTargets: new Set()
+    };
+    const emitted = internals.emitAllCss(
+      emptyFin,
+      { tempRootClass: '__ohc_root__', orderedClasses: [], svgDescClasses: [], elToClass: new Map() },
+      [{ name: 'base', maxWidth: null }],
+      new Map(),
+      [],
+      [],
+      [],
+      [trickyUrl],
+      { prefix: 'ohc-' },
+      { breakpoints: {}, output: {} }
+    );
+    assert.strictEqual(
+      emitted.leftoverCss,
+      `@import url("${escapedDbl}");`,
+      'emitAllCss must escape \\, ", newlines, and </ in @import url("...")'
+    );
+
+    // Verify normalizeAndTrackCssValueUrls uses escapeCssString on unquoted URLs containing \, ", and newline
+    const tracker = internals.createUrlTracker();
+    const normCss = internals.normalizeAndTrackCssValueUrls(
+      'url(foo\\bar"baz\nqux.png)',
+      null,
+      tracker
+    );
+    assert.strictEqual(
+      normCss,
+      'url("foo\\\\bar\\"baz\\a qux.png")',
+      'normalizeAndTrackCssValueUrls must escape \\, ", and newline'
+    );
+  }
+
+  // End-to-end browser verification: data-uri-svg-img fixture + CSS url() + blocked data: links + CSS @import parse check
   const browser = await launchBrowser();
   try {
+    // Verify Chromium parses the escaped @import url("...") inside <style> as a single @import rule (no breakout into body{color:red})
+    {
+      const trickyUrl = 'https://fonts.googleapis.com/css2?family=Inter\\");body{color:red}\n\r\f';
+      const importLine = `@import url("${internals.escapeCssString(trickyUrl, '"')}");`;
+      const page = await browser.newPage();
+      try {
+        await page.route('**/*', (route) => route.abort('blockedbyclient'));
+        const ruleInfo = await page.evaluate((cssLine) => {
+          const st = document.createElement('style');
+          st.textContent = cssLine;
+          document.head.appendChild(st);
+          const rules = st.sheet ? st.sheet.cssRules : [];
+          return {
+            length: rules.length,
+            firstType: rules[0] ? rules[0].constructor.name : null,
+            firstHref: rules[0] && rules[0].href ? rules[0].href : null
+          };
+        }, importLine);
+        assert.strictEqual(ruleInfo.length, 1, 'Escaped @import must parse as exactly 1 rule (no CSS injection breakout)');
+        assert.strictEqual(ruleInfo.firstType, 'CSSImportRule');
+        assert.strictEqual(ruleInfo.firstHref, trickyUrl, 'CSSOM decoded href must match original URL verbatim');
+      } finally {
+        await page.close();
+      }
+    }
     const svgFixtureHtml = fs.readFileSync(path.join(ROOT, 'fixtures', 'html', 'regressions', 'data-uri-svg-img.html'), 'utf8');
     const svgRes = await compileHtmlWithBrowser(browser, svgFixtureHtml, { scripts: 'none', offline: true });
     assertDialectClean(svgRes.dialectHtml, 'data-uri-svg-img');
