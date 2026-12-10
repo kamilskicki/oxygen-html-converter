@@ -109,8 +109,9 @@ async function main() {
 
   // Sync PHP import bridge & remote helper scripts to /tmp/ohc-import and /tmp/ohc-live
   execOrThrow('rsync', ['-az', '--delete', `${IMPORT_SRC_DIR}/`, `${opts.host}:/tmp/ohc-import/`]);
+  execOrThrow('rsync', ['-az', '--delete', `${path.join(REPO_ROOT, 'src', 'Css')}/`, `${opts.host}:/tmp/ohc-css/`]);
   execOrThrow('rsync', ['-az', '--delete', `${REMOTE_PHP_DIR}/`, `${opts.host}:/tmp/ohc-live/`]);
-  execOrThrow('ssh', [opts.host, 'mkdir -p /tmp/ohc-live/payloads && chmod -R a+rX /tmp/ohc-import /tmp/ohc-live']);
+  execOrThrow('ssh', [opts.host, 'mkdir -p /tmp/ohc-live/payloads && chmod -R a+rX /tmp/ohc-import /tmp/ohc-css /tmp/ohc-live']);
 
   // Measure baseline selectors.css before importing
   const baselineInfo = parseJsonLine(
