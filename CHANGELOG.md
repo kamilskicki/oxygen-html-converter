@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Lazy-load import, admin, AJAX, WordPress Abilities, and legacy style services on first use instead of constructing them eagerly on `plugins_loaded`, cutting plain front-end PHP boot from 11 files (~542 KB / ~2.04 MiB) to 2 files (~20 KB / ~0.10 MiB) while avoiding unnecessary legacy option lookups when no 0.9.x data is present.
+
 ## [1.0.0-beta.1] — 2026-12-09 (Closed Beta)
 
 ### Breaking changes

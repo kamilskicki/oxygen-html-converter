@@ -23,18 +23,38 @@ final class ImportController
     public const NONCE_ACTION = 'oxy_html_converter';
     public const MAX_REQUEST_BYTES = 5242880; // 5 MiB
 
-    private OxygenRuntimeInterface $runtime;
-    private ImportService $importService;
-    private ImportJournal $journal;
+    private ?OxygenRuntimeInterface $runtime;
+    private ?ImportService $importService;
+    private ?ImportJournal $journal;
 
+    /** @var (callable(): OxygenRuntimeInterface)|null */
+    private $runtimeFactory;
+
+    /** @var (callable(): ImportService)|null */
+    private $importServiceFactory;
+
+    /** @var (callable(): ImportJournal)|null */
+    private $journalFactory;
+
+    /**
+     * @param (callable(): OxygenRuntimeInterface)|null $runtimeFactory
+     * @param (callable(): ImportService)|null          $importServiceFactory
+     * @param (callable(): ImportJournal)|null          $journalFactory
+     */
     public function __construct(
         ?OxygenRuntimeInterface $runtime = null,
         ?ImportService $importService = null,
         ?ImportJournal $journal = null,
+        ?callable $runtimeFactory = null,
+        ?callable $importServiceFactory = null,
+        ?callable $journalFactory = null,
     ) {
-        $this->runtime = $runtime ?? new OxygenRuntime();
-        $this->journal = $journal ?? new ImportJournal();
-        $this->importService = $importService ?? new ImportService($this->runtime, null, $this->journal);
+        $this->runtime = $runtime;
+        $this->journal = $journal;
+        $this->importService = $importService;
+        $this->runtimeFactory = $runtimeFactory;
+        $this->importServiceFactory = $importServiceFactory;
+        $this->journalFactory = $journalFactory;
     }
 
     public function register(): void
@@ -86,7 +106,7 @@ final class ImportController
         }
 
         try {
-            $result = $this->importService->import($payload, $target, $options);
+            $result = $this->importService()->import($payload, $target, $options);
         } catch (Throwable $e) {
             wp_send_json_error([
                 'success' => false,
@@ -132,7 +152,7 @@ final class ImportController
         $force = $this->toBool($body['force'] ?? false);
 
         try {
-            $result = $this->importService->undo($postId, ['force' => $force]);
+            $result = $this->importService()->undo($postId, ['force' => $force]);
         } catch (Throwable $e) {
             wp_send_json_error([
                 'success' => false,
@@ -164,7 +184,9 @@ final class ImportController
         // phpcs:enable WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing
         $limit = max(1, min(50, $rawLimit));
 
-        $postTypes = $this->runtime->allowedTargetPostTypes();
+        $runtime = $this->runtime();
+        $journal = $this->journal();
+        $postTypes = $runtime->allowedTargetPostTypes();
         $posts = $this->queryTargetPosts($rawQuery, $postTypes, $limit);
 
         $items = [];
@@ -172,7 +194,7 @@ final class ImportController
             if (!current_user_can('edit_post', $post->ID)) {
                 continue;
             }
-            $journalRecord = $this->journal->read($post->ID);
+            $journalRecord = $journal->read($post->ID);
             $hasPrevious = is_array($journalRecord) && ($journalRecord['status'] ?? '') === ImportJournal::STATUS_COMPLETED;
 
             $items[] = [
@@ -185,7 +207,7 @@ final class ImportController
                 'type' => $post->post_type,
                 'status' => $post->post_status,
                 'hasPreviousImport' => $hasPrevious,
-                'editUrl' => $this->runtime->builderEditUrl($post->ID),
+                'editUrl' => $runtime->builderEditUrl($post->ID),
             ];
         }
 
@@ -198,14 +220,16 @@ final class ImportController
             return;
         }
 
+        $runtime = $this->runtime();
+
         wp_send_json_success([
-            'supported' => $this->runtime->isSupported(),
-            'reason' => $this->runtime->unsupportedReason(),
-            'oxygenVersion' => $this->runtime->version(),
-            'breakpoints' => $this->runtime->breakpointMaxWidths(),
-            'cssPrefix' => $this->runtime->cssPrefix() ?? 'ohc-',
-            'hostReset' => $this->runtime->hostResetKind(),
-            'hostResetUrl' => $this->runtime->hostResetUrl(),
+            'supported' => $runtime->isSupported(),
+            'reason' => $runtime->unsupportedReason(),
+            'oxygenVersion' => $runtime->version(),
+            'breakpoints' => $runtime->breakpointMaxWidths(),
+            'cssPrefix' => $runtime->cssPrefix() ?? 'ohc-',
+            'hostReset' => $runtime->hostResetKind(),
+            'hostResetUrl' => $runtime->hostResetUrl(),
         ]);
     }
 
@@ -216,7 +240,7 @@ final class ImportController
         }
 
         try {
-            $result = $this->importService->findUnusedImportedSelectors();
+            $result = $this->importService()->findUnusedImportedSelectors();
         } catch (Throwable $e) {
             wp_send_json_error([
                 'success' => false,
@@ -260,7 +284,7 @@ final class ImportController
         }
 
         try {
-            $result = $this->importService->removeUnusedImportedSelectors(array_values($rawIds));
+            $result = $this->importService()->removeUnusedImportedSelectors(array_values($rawIds));
         } catch (Throwable $e) {
             wp_send_json_error([
                 'success' => false,
@@ -283,7 +307,7 @@ final class ImportController
         }
 
         try {
-            $result = $this->importService->restoreLastCleanup();
+            $result = $this->importService()->restoreLastCleanup();
         } catch (Throwable $e) {
             wp_send_json_error([
                 'success' => false,
@@ -297,6 +321,39 @@ final class ImportController
         }
 
         $this->sendMaintenanceResult($result);
+    }
+
+    private function runtime(): OxygenRuntimeInterface
+    {
+        if ($this->runtime === null) {
+            $this->runtime = $this->runtimeFactory !== null
+                ? ($this->runtimeFactory)()
+                : new OxygenRuntime();
+        }
+
+        return $this->runtime;
+    }
+
+    private function journal(): ImportJournal
+    {
+        if ($this->journal === null) {
+            $this->journal = $this->journalFactory !== null
+                ? ($this->journalFactory)()
+                : new ImportJournal();
+        }
+
+        return $this->journal;
+    }
+
+    private function importService(): ImportService
+    {
+        if ($this->importService === null) {
+            $this->importService = $this->importServiceFactory !== null
+                ? ($this->importServiceFactory)()
+                : new ImportService($this->runtime(), null, $this->journal());
+        }
+
+        return $this->importService;
     }
 
     private function verifyRequest(): bool

@@ -25,15 +25,29 @@ final class ImportAbilities
     public const ABILITY_LIST_UNUSED_CLASSES = 'oxygen-html-converter/list-unused-classes';
     public const ABILITY_REMOVE_UNUSED_CLASSES = 'oxygen-html-converter/remove-unused-classes';
 
-    private OxygenRuntimeInterface $runtime;
-    private ImportService $importService;
+    private ?OxygenRuntimeInterface $runtime;
+    private ?ImportService $importService;
 
+    /** @var (callable(): OxygenRuntimeInterface)|null */
+    private $runtimeFactory;
+
+    /** @var (callable(): ImportService)|null */
+    private $importServiceFactory;
+
+    /**
+     * @param (callable(): OxygenRuntimeInterface)|null $runtimeFactory
+     * @param (callable(): ImportService)|null          $importServiceFactory
+     */
     public function __construct(
         ?OxygenRuntimeInterface $runtime = null,
         ?ImportService $importService = null,
+        ?callable $runtimeFactory = null,
+        ?callable $importServiceFactory = null,
     ) {
-        $this->runtime = $runtime ?? new OxygenRuntime();
-        $this->importService = $importService ?? new ImportService($this->runtime);
+        $this->runtime = $runtime;
+        $this->importService = $importService;
+        $this->runtimeFactory = $runtimeFactory;
+        $this->importServiceFactory = $importServiceFactory;
     }
 
     public function register(): void
@@ -355,13 +369,13 @@ final class ImportAbilities
                 if (function_exists('get_post')) {
                     $post = get_post($postId);
                     if ($post !== null && is_string($post->post_type ?? null) && $post->post_type !== '') {
-                        if (!in_array($post->post_type, $this->runtime->allowedTargetPostTypes(), true)) {
+                        if (!in_array($post->post_type, $this->runtime()->allowedTargetPostTypes(), true)) {
                             return false;
                         }
                     }
                 }
             } elseif ($draftPostType !== null) {
-                if (!in_array($draftPostType, $this->runtime->allowedTargetPostTypes(), true)) {
+                if (!in_array($draftPostType, $this->runtime()->allowedTargetPostTypes(), true)) {
                     return false;
                 }
             }
@@ -382,7 +396,7 @@ final class ImportAbilities
             return false;
         }
 
-        return $this->runtime->canManageDesignStore();
+        return $this->runtime()->canManageDesignStore();
     }
 
     /**
@@ -436,7 +450,7 @@ final class ImportAbilities
         }
 
         try {
-            $result = $this->importService->import($payload, $target, $options);
+            $result = $this->importService()->import($payload, $target, $options);
         } catch (Throwable $e) {
             $msg = (defined('WP_DEBUG') && WP_DEBUG && trim($e->getMessage()) !== '')
                 ? $e->getMessage()
@@ -470,7 +484,7 @@ final class ImportAbilities
         }
 
         try {
-            $result = $this->importService->undo($postId, ['force' => !empty($input['force'])]);
+            $result = $this->importService()->undo($postId, ['force' => !empty($input['force'])]);
         } catch (Throwable $e) {
             $msg = (defined('WP_DEBUG') && WP_DEBUG && trim($e->getMessage()) !== '')
                 ? $e->getMessage()
@@ -498,7 +512,7 @@ final class ImportAbilities
         unset($input);
 
         try {
-            $result = $this->importService->findUnusedImportedSelectors();
+            $result = $this->importService()->findUnusedImportedSelectors();
         } catch (Throwable $e) {
             $msg = (defined('WP_DEBUG') && WP_DEBUG && trim($e->getMessage()) !== '')
                 ? $e->getMessage()
@@ -532,7 +546,7 @@ final class ImportAbilities
         }
 
         try {
-            $result = $this->importService->removeUnusedImportedSelectors(array_values($rawIds));
+            $result = $this->importService()->removeUnusedImportedSelectors(array_values($rawIds));
         } catch (Throwable $e) {
             $msg = (defined('WP_DEBUG') && WP_DEBUG && trim($e->getMessage()) !== '')
                 ? $e->getMessage()
@@ -585,6 +599,28 @@ final class ImportAbilities
                 'rolledBack' => ['type' => 'boolean'],
             ],
         ];
+    }
+
+    private function runtime(): OxygenRuntimeInterface
+    {
+        if ($this->runtime === null) {
+            $this->runtime = $this->runtimeFactory !== null
+                ? ($this->runtimeFactory)()
+                : new OxygenRuntime();
+        }
+
+        return $this->runtime;
+    }
+
+    private function importService(): ImportService
+    {
+        if ($this->importService === null) {
+            $this->importService = $this->importServiceFactory !== null
+                ? ($this->importServiceFactory)()
+                : new ImportService($this->runtime());
+        }
+
+        return $this->importService;
     }
 
     private function requiredCapability(): string
