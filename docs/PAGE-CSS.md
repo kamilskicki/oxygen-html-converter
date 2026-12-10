@@ -1,41 +1,74 @@
-# Per-View Page CSS Delivery
+# Per-page CSS delivery
 
-## What It Does
+## The problem
 
-Oxygen Builder compiles every selector in `oxygen_oxy_selectors_json_string` into a single site-wide render-blocking `selectors.css` file. As you import dozens or hundreds of HTML pages, every `.ohc-*` class from every page accumulates in `selectors.css` and ships on every front-end request.
+Oxygen compiles every selector on the site into one render-blocking `selectors.css` and links it on every view. Each import adds its own classes, so after 58 imported pages that file is about 735 KB and 98% of it is unused on any one page.
 
-`OxyHtmlConverter\Css` keeps every imported selector as a 100% native Oxygen selector (no code blocks, full visual controls in Oxygen Builder), while slicing what is actually delivered on front-end views:
+## What the plugin does
 
-1. **Managed-selector index (`PageCssIndex`):** Built only during admin, import, undo, cleanup, builder selector-save, or plugin activation requests — never on a front-end view. It stores:
-   - `ohc_page_css_index` (non-autoloaded): schema version, 12-hex revision token, managed selector IDs, managed class `name => id`, attributable managed custom selectors `id => selector text`, and managed `@keyframes` `name => id`.
-   - `ohc_page_css_rev` (autoloaded): the 12-hex revision token alone so front-end hits require zero DB queries.
-   - Managed custom selectors that reference no managed class and are not `@keyframes` rules are omitted from the managed set so they are always shipped.
-2. **Front-end delivery (`PageCssDelivery`):** Lazily hooks Oxygen's `breakdance_oxy_selectors_css` filter and replaces the `<link>` to `selectors.css` with a stable per-view bundle built as an exact-order subsequence of Oxygen's own per-selector cache (`oxy-selectors.json`):
-   - **All unmanaged (user/site) Oxygen selectors** in their original cascade order, plus
-   - **Only the plugin-managed selectors needed** by the post(s) rendered on that view (direct `meta.classes` IDs, legacy class lists, `CssCode` elements, inline HTML/SVG `class="..."` attributes, `_ohc_import_journal` entries, fixed-point custom-selector closure, and `@keyframes` referenced by `animation`/`animation-name`).
-3. **Cache safety & CDN compatibility:**
-   - Bundle filenames are stable per rendered post set (`ohc-post-<id>.css`, `ohc-posts-<ids|hash>.css`, or `ohc-site.css` when no rendered post needs a managed selector).
-   - Each bundle starts with a `/*ohc:<32-hex-key>*/` header computed from Oxygen's `selectors.css?v=` hash, `ohc_page_css_rev`, and the raw `_oxygen_data` and `_ohc_import_journal` post meta hashes.
-   - **Cache hits** read only the first 80 bytes of the bundle file (zero DB queries, zero JSON decoding, and zero loading of `src/Import`, `src/Admin`, `src/Ajax`, `src/Abilities`, or `src/Legacy`).
-   - **Cache misses** atomically replace the bundle in place via temp file + `rename()` and never delete bundles on invalidation, so page caches and CDNs referencing older `?v=` query strings never receive a 404. Only permanent post deletion (`before_delete_post`) removes a post's own `ohc-post-<id>.css`, and `uninstall.php` removes all `ohc-*.css` bundles and both options.
+Imported classes stay ordinary Oxygen selectors: nothing changes in the builder, and Oxygen's own `selectors.css`, `oxy-selectors.json` and selector option are never modified. Only the stylesheet a visitor is sent changes.
 
-## Fail-Safe Guarantee
+On a singular front-end view (a page, post or other single item) the plugin replaces Oxygen's `<link>` to `selectors.css` with a per-view file that holds, in Oxygen's original order:
 
-Oxygen's own `oxygen_oxy_selectors_json_string`, `oxy-selectors.json`, and `selectors.css` are never modified by this module.
+- every selector no import created, and
+- the import-created selectors the rendered posts actually need.
 
-- Deactivating or uninstalling the plugin immediately restores stock Oxygen `<link rel="stylesheet" href=".../selectors.css?v=...">` delivery with zero visual breakage.
-- Admin pages, Oxygen Builder/iframe requests, missing/unwritable cache directories, missing/mismatched index or `oxy-selectors.json`, unparseable tags, or any thrown `Throwable` all return Oxygen's original `<link>` tag byte-for-byte.
+Because the file is an order-preserving subset of `selectors.css`, the cascade between the rules that remain is unchanged.
 
-## Disabling Per-View Delivery
+### What counts as "import-created"
 
-Add this snippet (for example in a must-use plugin or theme `functions.php`) to serve Oxygen's stock `selectors.css` on every front-end request without deactivating the plugin:
+A selector is managed only when the plugin's registry says an import created it. Everything else always ships, including:
+
+- a selector that existed before an import overwrote it;
+- a custom selector that could match without an imported class, such as `.ohc-card, .tile` or `a:not(.ohc-card)`.
+
+### What a page "needs"
+
+For each post rendered on the view (the page itself plus any header, footer, template or block whose Oxygen tree was read), the plugin collects:
+
+- selector IDs on tree elements, and classes in element class lists and `class` attributes;
+- classes inside HTML code, rich text and SVG markup, and classes named in CSS code elements;
+- everything in the post's import journal;
+- custom selectors that mention a needed class, followed to a fixed point;
+- `@keyframes` named by any `animation` in the CSS that ships.
+
+### Files and caching
+
+Files live beside Oxygen's CSS in `uploads/oxygen/css/`:
+
+| File | Used when |
+| --- | --- |
+| `ohc-post-<id>.css` | one post is rendered |
+| `ohc-posts-<ids or hash>.css` | several posts are rendered, for example header + page + footer |
+| `ohc-site.css` | the rendered posts need no import-created selector |
+
+Each file starts with a key built from Oxygen's own `selectors.css?v=` hash, the plugin's index revision, and the tree and journal of every rendered post. Any selector edit, import, undo or page edit changes the key.
+
+- **Hit:** the plugin reads the first 80 bytes of the file. No database query, no JSON decoding.
+- **Miss:** the plugin reads its index option and `oxy-selectors.json`, then replaces the file atomically. One build runs at a time per site; a view that arrives during a build keeps Oxygen's own stylesheet for that response.
+- Files are replaced in place and never deleted on invalidation, so cached HTML never points at a missing file. Permanently deleting a post removes the files named after it. Uninstalling removes all of them.
+
+The index (`ohc_page_css_index`, not autoloaded) and its revision (`ohc_page_css_rev`, autoloaded) are rebuilt only in admin, import and builder-save requests, never on a front-end view. Front-end views never load the import code.
+
+## When Oxygen's own stylesheet is kept
+
+The plugin returns Oxygen's tag untouched when anything is in doubt:
+
+- archives, search results, the blog index and 404 pages (their set of rendered posts depends on the query, so scoping them would create an unbounded number of files);
+- admin, builder and builder-iframe requests;
+- a tag without Oxygen's `?v=` hash, or one the plugin cannot parse;
+- a missing index, an unwritable CSS directory, a build already running, or any error.
+
+Deactivating the plugin restores Oxygen's stylesheet at once. To turn delivery off while keeping the plugin active:
 
 ```php
 add_filter('oxy_html_converter_page_css_enabled', '__return_false');
 ```
 
-## Known Limits
+## Known limits
 
-- **Classes injected outside the Oxygen tree:** If a shortcode, dynamic callback, third-party widget, or client-side AJAX response outputs an `.ohc-*` class name that does not appear in any rendered post's `_oxygen_data` or `_ohc_import_journal`, that class will not be included in that view's bundle. Disable per-view delivery via `oxy_html_converter_page_css_enabled` or use an unmanaged Oxygen class for such markup.
-- **Unmanaged (human) CSS is repeated in each per-post bundle:** To preserve Oxygen's exact cascade order (so a human selector created after a plugin selector still overrides it) in a single stylesheet request, all unmanaged selectors are included in each `ohc-post-<id>.css` file rather than split into a separate shared file. Sites with very large unmanaged selector libraries trade a small amount of cross-page browser-cache duplication for exact cascade fidelity.
-- **On-disk `selectors.css` still grows:** Because all imported selectors remain native Oxygen selectors for Oxygen Builder editing and zero-dependency deactivation fallback, Oxygen's on-disk `uploads/oxygen/css/selectors.css` (and `oxygen_oxy_selectors_json_string`) still grows with total imported selectors — per-view delivery prevents that growth from shipping to front-end visitors.
+- **Classes the plugin cannot see.** An import-created class that reaches the page from outside a rendered Oxygen tree gets no CSS on that view: classes added by JavaScript on a page other than the one imported with that script, output of PHP code or shortcode elements, AJAX-loaded content, and uses in the block editor, menus or widgets. Use a class you created yourself for such markup, or turn delivery off.
+- **Your own CSS is repeated in every file.** Keeping one stylesheet in Oxygen's order means selectors you created are copied into each per-view file instead of being cached once across pages.
+- **Page caches.** After a change, cached HTML for a page is served with that page's rebuilt file. If the cached HTML still uses a class the page no longer needs, it loses that rule until the page cache is purged.
+- **`selectors.css` on disk still grows.** Oxygen still stores and regenerates every selector, so import time still rises with the number of imported pages. Deleting an imported page permanently removes the selectors only it used.
+- **Trashed pages keep their CSS** until they are deleted permanently.

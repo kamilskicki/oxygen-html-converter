@@ -87,6 +87,22 @@ function evaluateAgainstBaseline(report, baseline) {
     passed: actualUnused <= unusedLimit,
   });
 
+  // Used CSS must not shrink: a change that drops rules a page needs makes every byte
+  // check above greener, so the bytes Chromium actually applies are a floor, not a cap.
+  const baseUsed = baseline.metrics.importedCssUsedBytesMean;
+  if (typeof baseUsed === 'number' && baseUsed > 0) {
+    const actualUsed = cp.browser?.importedCssUsedBytesMean ?? 0;
+    const usedFloor = Number((baseUsed * (1 - byteTol / 100)).toFixed(2));
+    checks.push({
+      metric: 'importedCssUsedBytesMean (floor)',
+      baseline: baseUsed,
+      actual: actualUsed,
+      limit: usedFloor,
+      deltaPct: Number((((actualUsed - baseUsed) / baseUsed) * 100).toFixed(2)),
+      passed: actualUsed >= usedFloor,
+    });
+  }
+
   // Sanitizer errors must always be 0
   const sanErr = report.simulation?.sanitizerErrors ?? 0;
   checks.push({
@@ -143,6 +159,7 @@ function buildBaselineFromReport(report, checkpointN) {
       totalGlobalSelectors: cp.totalGlobalSelectors,
       classSelectors: cp.classSelectors,
       importedCssUnusedPctMean: cp.browser?.importedCssUnusedPctMean ?? 0,
+      importedCssUsedBytesMean: cp.browser?.importedCssUsedBytesMean ?? 0,
       renderBlockingStylesheetsMean: cp.browser?.renderBlockingStylesheetsMean ?? 0,
     },
   };

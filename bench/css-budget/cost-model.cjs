@@ -67,7 +67,7 @@ function fitHeapsLaw(points) {
  * (plus optional live 58-page Oxygen calibration multiplier).
  *
  * @param {object} scaleReport Output of `bench/css-budget/run.cjs`
- * @param {{ oxygenExpansionFactor?: number, peerReports?: Record<string, object> }} [opts]
+ * @param {{ oxygenExpansionFactor?: number }} [opts]
  */
 function fitStrategyParameters(scaleReport, opts = {}) {
   const cpEntries = Object.values(scaleReport.checkpoints || {})
@@ -87,16 +87,11 @@ function fitStrategyParameters(scaleReport, opts = {}) {
     cpEntries.map((c) => ({ n: c.pageCount, y: c.selectorsCssBytes * expansion }))
   );
 
-  // Fit Heaps' law for canonical-deduped shared strategy (either from CSS-A peer run or counterfactual)
-  const peerA = opts.peerReports?.['css-a'];
-  const sharedPoints = peerA && peerA.checkpoints
-    ? Object.values(peerA.checkpoints)
-        .sort((a, b) => a.pageCount - b.pageCount)
-        .map((c) => ({ n: c.pageCount, y: c.selectorsCssBytes * expansion }))
-    : cpEntries.map((c) => ({
-        n: c.pageCount,
-        y: (c.counterfactual?.sharedDedupSelectorsBytes || c.canonicalAllDedupBytes || c.selectorsCssBytes) * expansion,
-      }));
+  // Fit Heaps' law for the counterfactual canonical-deduped shared strategy
+  const sharedPoints = cpEntries.map((c) => ({
+    n: c.pageCount,
+    y: (c.counterfactual?.sharedDedupSelectorsBytes || c.canonicalAllDedupBytes || c.selectorsCssBytes) * expansion,
+  }));
   const sharedFit = fitHeapsLaw(sharedPoints);
 
   // Mean per-page quantities
@@ -270,7 +265,7 @@ function computeCrossovers(params) {
  * Build full cost model table across standard checkpoints for all strategies.
  *
  * @param {object} scaleReport
- * @param {{ oxygenExpansionFactor?: number, peerReports?: Record<string, object>, pageCounts?: number[] }} [opts]
+ * @param {{ oxygenExpansionFactor?: number, pageCounts?: number[] }} [opts]
  */
 function buildCostModel(scaleReport, opts = {}) {
   const params = fitStrategyParameters(scaleReport, opts);

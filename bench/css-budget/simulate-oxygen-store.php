@@ -737,7 +737,7 @@ foreach ($pages as $idx => $entry) {
                 'canonicalHash' => $canonHash,
                 'pages' => [$id => true],
             ];
-            $simulatedRegistry[$sel['name']] = ['id' => $selId];
+            $simulatedRegistry[$sel['name']] = ['id' => $selId, 'createdByPostId' => $pageNum];
             $pageCreatedEntries[] = ['id' => $selId, 'name' => $sel['name']];
             $pageNewSelectors++;
             $pageNewBytes += $cssBytes;

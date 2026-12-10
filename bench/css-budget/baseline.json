@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-10T20:18:59.509Z",
-  "baselineCommit": "97c50affe43d376a3dd8e99d37bdfbbd7515401d",
+  "generatedAt": "2026-12-10T20:46:54.410Z",
+  "baselineCommit": "f75031f9c5f798452226c10ae294b5b01b43c268",
   "mode": "offline-deterministic",
   "seed": 20261210,
   "oxygenCssEngine": "oxygen-formatCss",
@@ -21,6 +21,7 @@
     "totalGlobalSelectors": 1775,
     "classSelectors": 1752,
     "importedCssUnusedPctMean": 15.96,
+    "importedCssUsedBytesMean": 10624.7,
     "renderBlockingStylesheetsMean": 2.7
   }
 }

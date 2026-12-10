@@ -32,13 +32,13 @@ node bench/css-budget/run.cjs \
 # 4. Evaluate another checkout read-only and compare branches side-by-side
 node bench/css-budget/run.cjs \
   --repo /path/to/other-worktree \
-  --label css-a \
+  --label other \
   --scale 500 \
   --checkpoints 10,50,100,250,500 \
-  --out /tmp/css-a-500.json
+  --out /tmp/other-500.json
 
 node bench/css-budget/run.cjs \
-  --compare /tmp/master-500.json /tmp/css-a-500.json \
+  --compare /tmp/master-500.json /tmp/other-500.json \
   --out-md /tmp/comparison.md
 ```
 
@@ -60,5 +60,5 @@ node bench/css-budget/run.cjs \
 
 - **PHP:** automatically uses `OHC_PHP` (if set), system `php` (GitHub Actions CI), or rootless `podman` (`docker.io/library/php:8.3-cli`).
 - **Chromium:** uses `OHC_CHROMIUM` or `/usr/bin/chromium`.
-- **Read-only Oxygen CSS code:** set `OHC_OXYGEN_DIR=/path/to/oxygen` (auto-detected locally at `/mnt/LAB/WordPress/Html to Oxygen/oxygen`).
+- **Read-only Oxygen CSS code:** set `OHC_OXYGEN_DIR=/path/to/oxygen` (also auto-detected in a sibling `oxygen/` directory of the workspace).
 - **Updating the CI baseline:** only run `node bench/css-budget/gate.cjs --update-baseline` when tightening/improving CSS budgets intentionally.

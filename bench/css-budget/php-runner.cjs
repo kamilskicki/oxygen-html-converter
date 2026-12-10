@@ -7,7 +7,7 @@ const { spawnSync } = require('child_process');
 const DEFAULT_OXYGEN_CANDIDATES = [
   process.env.OHC_OXYGEN_DIR || '',
   path.resolve(__dirname, '..', '..', '..', '..', 'oxygen'),
-  '/mnt/LAB/WordPress/Html to Oxygen/oxygen',
+  path.resolve(__dirname, '..', '..', '..', '..', '..', 'oxygen'),
 ].filter(Boolean);
 
 /**
