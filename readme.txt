@@ -78,9 +78,10 @@ No. Analysis uses a two-stage opaque-origin `sandbox="allow-scripts"` iframe arc
 == Changelog ==
 
 = 1.0.0-beta.1 =
-* Reshaped the plugin around a browser-side HTML/CSS/Tailwind compiler and Oxygen 6.2's first-party `html-to-page` importer.
+* Closed beta release renamed to **HTML Importer for Oxygen** and reshaped around a browser-side HTML/CSS/Tailwind compiler and Oxygen 6.2's first-party `html-to-page` importer.
 * Added single-screen **Tools > HTML Importer for Oxygen** tool with two-stage sandboxed compiler, scriptless scaled responsive preview, parent-verified report, target search, opt-in replace, idempotency protection, and cross-post-safe selective undo.
 * Added independent server-side `DialectSanitizer` + `CssTokenizer` (strict prefix/scoping enforcement, safe CSS SVG data URIs, byte-exact `@property` syntax) and diff-based `ImportJournal` with cross-post ownership tracking.
 * Added WordPress 6.9+ Abilities `oxygen-html-converter/import-compiled` and `oxygen-html-converter/undo-import`.
 * Added read-only `LegacyStyleEmitter` with per-user dismissible notice and automatic legacy CSS retirement on re-import.
-* Removed the legacy PHP conversion/storage stack, 0.9.x rollback/manifests, builder Ctrl+V paste, builder modal, batch endpoint, site-kit/brand-library import, component auto-extraction, WindPress mode, legacy Pro hooks, and Oxygen 6.1 support.
+* Defaults: 1px breakpoint snapping enabled by default (opt out via Strict breakpoints); `unfiltered_html` capability required by default (filterable via `oxy_html_converter_import_requires_unfiltered_html`).
+* Breaking changes: removed Oxygen 6.1 support (use 0.9.x there), builder Ctrl+V paste and modal, batch conversion, site-kit/brand-library import, component auto-extraction, WindPress mode, 0.9.x rollback snapshots/manifests, the "run all scripts" admin UI option, non-Chromium admin UI support during the beta, and all legacy 0.9.x AJAX endpoints and hooks (see CHANGELOG.md for the full list).
