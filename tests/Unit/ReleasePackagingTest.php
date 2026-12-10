@@ -13,10 +13,9 @@ class ReleasePackagingTest extends TestCase
         $verifier = (string) file_get_contents(dirname(__DIR__, 2) . '/scripts/release_verify.php');
 
         $this->assertStringContainsString("['php', 'scripts/build-release.php']", $verifier);
-        $this->assertStringNotContainsString("['php', 'scripts/build_zip.php']", $verifier);
     }
 
-    public function testReleaseAllowlistExcludesVendorAndDevelopmentTrees(): void
+    public function testReleaseAllowlistShipsCompilerRuntimeAndExcludesDevelopmentTrees(): void
     {
         $allowlistPath = dirname(__DIR__, 2) . '/scripts/release-allowlist.json';
         $allowlist = json_decode((string) file_get_contents($allowlistPath), true);
@@ -25,37 +24,46 @@ class ReleasePackagingTest extends TestCase
 
         $files = is_array($allowlist['files'] ?? null) ? $allowlist['files'] : [];
         $directories = is_array($allowlist['directories'] ?? null) ? $allowlist['directories'] : [];
+
+        $this->assertContains('compiler/ohc-compiler.js', $files);
+        $this->assertContains('compiler/host/modern.css', $files);
+        $this->assertContains('compiler/host/classic.css', $files);
+        $this->assertContains('oxygen-html-converter.php', $files);
+        $this->assertContains('languages', $directories);
+        $this->assertContains('assets', $directories);
+        $this->assertContains('src', $directories);
+
         $entries = array_merge($files, $directories);
 
         foreach ($entries as $entry) {
             $normalized = trim(str_replace('\\', '/', (string) $entry), '/');
 
-            $this->assertFalse(
-                $normalized === 'vendor' || str_starts_with($normalized, 'vendor/'),
-                'The production release allowlist must not permit the unused Composer vendor tree.'
-            );
-            $this->assertFalse(
-                $normalized === 'tests' || str_starts_with($normalized, 'tests/'),
-                'The production release allowlist must not permit test files.'
-            );
-            $this->assertFalse(
-                $normalized === 'node_modules' || str_starts_with($normalized, 'node_modules/'),
-                'The production release allowlist must not permit Node dependencies.'
-            );
+            foreach (['vendor', 'tests', 'node_modules', 'bin', 'fixtures', 'compiler/src'] as $forbidden) {
+                $this->assertFalse(
+                    $normalized === $forbidden || str_starts_with($normalized, $forbidden . '/'),
+                    'The production release allowlist must not permit: ' . $forbidden
+                );
+            }
         }
     }
 
-    public function testDistignoreExcludesLocalAuditAndScreenshotArtifacts(): void
+    public function testDistignoreExcludesLocalAuditAndDevelopmentArtifacts(): void
     {
         $patterns = release_distignore_patterns();
 
         $this->assertTrue(release_should_exclude('.screens/source.png', $patterns));
+        $this->assertTrue(release_should_exclude('.overhaul/wt/reshape/W13-reshape.md', $patterns));
+        $this->assertTrue(release_should_exclude('.php', $patterns));
+        $this->assertTrue(release_should_exclude('bin/ohc-compile.cjs', $patterns));
+        $this->assertTrue(release_should_exclude('compiler/src/index.js', $patterns));
+        $this->assertTrue(release_should_exclude('fixtures/html/Kamil.html', $patterns));
         $this->assertTrue(release_should_exclude('.tmp-live-audit/summary.json', $patterns));
         $this->assertTrue(release_should_exclude('.tmp-playwright/inspect.spec.js', $patterns));
         $this->assertTrue(release_should_exclude('.tmp-page-86-oxygen-data.json', $patterns));
         $this->assertTrue(release_should_exclude('.gitattributes', $patterns));
-        $this->assertTrue(release_should_exclude('release-audit.md', $patterns));
-        $this->assertTrue(release_should_exclude('skill/oxygen-builder-browser/SKILL.md', $patterns));
+        $this->assertTrue(release_should_exclude('tests/Unit/ReleasePackagingTest.php', $patterns));
+        $this->assertTrue(release_should_exclude('docs/RELEASE_CHECKLIST.md', $patterns));
+        $this->assertTrue(release_should_exclude('scripts/build-release.php', $patterns));
     }
 
     public function testProcessOptionsUseExplicitValuesAndRejectInvalidLimits(): void

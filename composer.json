@@ -1,6 +1,6 @@
 {
   "name": "skicu/oxygen-html-converter",
-  "description": "Convert HTML content to Oxygen Builder JSON format.",
+  "description": "Compile foreign HTML, CSS, and Tailwind pages into Oxygen 6.2 dialect and import them natively through Oxygen Builder.",
   "type": "wordpress-plugin",
   "license": "GPL-2.0-or-later",
   "authors": [
@@ -18,8 +18,7 @@
       "OxyHtmlConverter\\Tests\\": "tests/"
     },
     "exclude-from-classmap": [
-      "tests/bootstrap.php",
-      "tests/Legacy/"
+      "tests/bootstrap.php"
     ]
   },
   "require": {
@@ -35,14 +34,10 @@
   },
   "scripts": {
     "test": "phpunit --fail-on-phpunit-deprecation --testsuite Unit",
-    "test:legacy": "phpunit --configuration phpunit.legacy.xml",
-    "test:contracts": "phpunit tests/Unit/Compatibility/InstalledBuilderContractsTest.php",
-    "benchmark:conversion": "php scripts/benchmark-conversion.php",
     "lint:phpcs": "phpcs --runtime-set ignore_warnings_on_exit 1 --standard=phpcs.xml.dist",
-    "lint:phpstan": "phpstan analyse --configuration=phpstan.neon.dist",
+    "lint:phpstan": "phpstan analyse --configuration=phpstan.neon.dist --memory-limit=2G",
     "validate:readme": "php scripts/validate-readme.php",
-    "i18n:make-pot": "wp i18n make-pot . languages/oxygen-html-converter.pot --domain=oxygen-html-converter --exclude=node_modules,vendor,tests,tests/live,artifacts,.git,.worktrees",
-    "i18n:make-pot:docker": "docker run --rm -v %cd%:/app -w /app wordpress:cli wp i18n make-pot . languages/oxygen-html-converter.pot --domain=oxygen-html-converter --exclude=node_modules,vendor,tests,tests/live,artifacts,.git,.worktrees --allow-root",
+    "i18n:make-pot": "wp i18n make-pot . languages/oxygen-html-converter.pot --domain=oxygen-html-converter --exclude=node_modules,vendor,tests,fixtures,bin,compiler,artifacts,.git,.worktrees,.overhaul",
     "check": [
       "@test",
       "@lint:phpcs",

@@ -1,62 +1,33 @@
 # Contributing
 
-Thanks for contributing to `oxygen-html-converter`.
+Contributions to `oxygen-html-converter` are welcome.
 
-This project is still in beta. The highest-value contributions are:
+## Most Useful Contributions
 
-- reproducible bug reports with source HTML
-- fixture cases that expose visual or builder-editability regressions
-- focused fixes with regression tests
-- documentation improvements that clarify supported scope and limitations
-
-## Before Opening an Issue
-
-Please include:
-
-- WordPress version
-- Oxygen version
-- PHP version
-- plugin version or commit hash
-- the exact HTML or a reduced reproduction fixture
-- expected result
-- actual result
-- whether the problem is in conversion output, frontend parity, or Builder editability
+- Reproducible bug reports with minimal HTML/CSS inputs
+- Compiler or sanitizer regression tests
+- Fixes to `compiler/src/` (rebuilt via `npm run build:compiler`) or `src/Import/`
 
 ## Development Setup
 
-1. Clone the repository.
-2. Install PHP dependencies with `composer install`.
-3. Install JS dependencies with `npm install`.
-4. Run the test suite before submitting changes.
+1. Install PHP dependencies: `composer install`
+2. Install Node dependencies: `npm ci`
+3. Ensure Chromium is installed (or set `OHC_CHROMIUM` to Playwright's Chromium binary).
 
 ## Test Commands
 
+- Build compiler bundle: `npm run build:compiler`
+- JS unit & freshness tests: `npm run test:js`
+- Visual/dialect-lint self-test: `npm run test:visual`
+- Compiler render-parity tests: `npm run test:compiler`
+- Admin UI Playwright harness: `npm run test:admin-ui`
 - PHP unit tests: `composer test`
-- JS tests: `npm run test:js`
-- Combined gate: `npm test`
-- Optional live visual capture:
-  - `node tests/live/visual-capture.cjs <sourcePath> <frontendUrl> <outSource> <outFrontend>`
-  - requires `playwright` or `OXY_HTML_CONVERTER_PLAYWRIGHT_MODULE`
+- PHPStan: `composer lint:phpstan`
+- PHPCS: `composer lint:phpcs`
+- Readme validation: `composer validate:readme`
 
-If your change affects builder serialization, import flows, or frontend parity, include the exact manual verification you performed.
+## Pull Request Guidelines
 
-## Pull Request Expectations
-
-- keep changes scoped
-- explain the user-facing problem being fixed
-- add or update regression tests where practical
-- do not include local artifacts, ZIPs, screenshots, or temporary debug files
-- do not mix unrelated refactors into a bug-fix PR
-
-## Scope Boundary
-
-This repository is the public `Core` plugin.
-
-Core changes should improve:
-
-- HTML to Oxygen conversion
-- builder-safe document persistence
-- supported parity behavior
-- public extension hooks and API stability
-
-Premium workflow automation and commercial add-on behavior belong in `Pro`, not in this repo.
+- Keep changes scoped and accompanied by unit or compiler tests.
+- If you edit `compiler/src/*.js`, commit the rebuilt `compiler/ohc-compiler.js`.
+- Do not commit ZIPs, screenshots, or temporary build outputs.

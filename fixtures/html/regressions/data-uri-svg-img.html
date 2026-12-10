@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Data-URI SVG Image Logo Regression</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      font-family: Arial, Helvetica, sans-serif;
+      background-color: #f6f5f1;
+      color: #0d1b22;
+      line-height: 1.5;
+    }
+    .svg-img-header {
+      background-color: #ffffff;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .svg-img-header-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .svg-img-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: #0d1b22;
+      font-weight: 700;
+      font-size: 18px;
+    }
+    .svg-img-logo {
+      display: block;
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+    }
+    .svg-img-nav {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 14px;
+    }
+    .svg-img-nav a {
+      color: #334155;
+      text-decoration: none;
+    }
+    .svg-img-main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 40px 24px;
+    }
+    .svg-img-hero {
+      background-color: #0f2933;
+      color: #ffffff;
+      border-radius: 12px;
+      padding: 36px 32px;
+      margin-bottom: 28px;
+    }
+    .svg-img-hero h1 {
+      margin: 0 0 12px 0;
+      font-size: 32px;
+      line-height: 1.2;
+    }
+    .svg-img-hero p {
+      margin: 0;
+      color: #cbd5e1;
+      font-size: 16px;
+      max-width: 620px;
+    }
+    .svg-img-cards {
+      display: flex;
+      gap: 20px;
+    }
+    .svg-img-card {
+      flex: 1;
+      background-color: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 20px;
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .svg-img-badge {
+      display: block;
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .svg-img-card h2 {
+      margin: 0 0 6px 0;
+      font-size: 17px;
+      color: #0d1b22;
+    }
+    .svg-img-card p {
+      margin: 0;
+      font-size: 14px;
+      color: #475569;
+    }
+    @media (max-width: 767px) {
+      .svg-img-header-inner {
+        padding: 14px 16px;
+      }
+      .svg-img-main {
+        padding: 24px 16px;
+      }
+      .svg-img-hero {
+        padding: 24px 20px;
+      }
+      .svg-img-hero h1 {
+        font-size: 24px;
+      }
+      .svg-img-cards {
+        flex-direction: column;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="svg-img-header">
+    <div class="svg-img-header-inner">
+      <a href="#top" class="svg-img-brand">
+        <img alt="Meridian mark" width="28" height="28" class="svg-img-logo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%230f766e'/%3E%3Cpath d='M6 19L11 9l4 7 3-4 4 7H6z' fill='%23ffffff'/%3E%3C/svg%3E">
+        <span>Meridian Treasury</span>
+      </a>
+      <nav aria-label="Primary" class="svg-img-nav">
+        <a href="#overview">Overview</a>
+        <a href="#controls">Controls</a>
+      </nav>
+    </div>
+  </header>
+  <main id="top" class="svg-img-main">
+    <section id="overview" class="svg-img-hero">
+      <h1>Multi-Entity Cash Visibility</h1>
+      <p>Verifies that safe percent-encoded and base64 data:image/svg+xml image sources survive compilation, server sanitisation, and Oxygen import without being replaced by Oxygen's grey placeholder.</p>
+    </section>
+    <section id="controls" class="svg-img-cards">
+      <article class="svg-img-card">
+        <img alt="Shield emblem" width="44" height="44" class="svg-img-badge" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0NCA0NCI+PGNpcmNsZSBjeD0iMjIiIGN5PSIyMiIgcj0iMjIiIGZpbGw9IiMxZTNhNWYiLz48cGF0aCBkPSJNMTQgMjJsNiA2IDEwLTEyIiBmaWxsPSJub25lIiBzdHJva2U9IiNmZmZmZmYiIHN0cm9rZS13aWR0aD0iMyIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PC9zdmc+">
+        <div>
+          <h2>Base64 SVG Emblem</h2>
+          <p>Encoded SVG artwork rendered directly in an HTML image element.</p>
+        </div>
+      </article>
+      <article class="svg-img-card">
+        <img alt="Compass emblem" width="44" height="44" class="svg-img-badge" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Ccircle cx='22' cy='22' r='22' fill='%23b44a24'/%3E%3Cpolygon points='22,10 27,22 22,34 17,22' fill='%23ffffff'/%3E%3C/svg%3E">
+        <div>
+          <h2>UTF-8 SVG Emblem</h2>
+          <p>Percent-encoded SVG artwork preserved intact across import.</p>
+        </div>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

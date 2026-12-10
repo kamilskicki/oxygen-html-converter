@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <title>تخطيط عربي من اليمين إلى اليسار — RTL Layout Regression</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: Tahoma, Arial, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      line-height: 1.6;
+    }
+    .rtl-shell {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 32px 24px;
+    }
+    .rtl-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 20px;
+      padding-bottom: 16px;
+      border-bottom: 2px solid #cbd5e1;
+      margin-bottom: 24px;
+    }
+    .rtl-brand {
+      font-size: 24px;
+      font-weight: 700;
+      text-align: start;
+    }
+    .rtl-badge {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      text-align: end;
+    }
+    .rtl-cards {
+      display: flex;
+      gap: 20px;
+      margin-bottom: 24px;
+    }
+    .rtl-card {
+      position: relative;
+      flex: 1;
+      background: #ffffff;
+      padding-inline-start: 28px;
+      padding-inline-end: 18px;
+      padding-top: 18px;
+      padding-bottom: 18px;
+      border-inline-start: 4px solid #2563eb;
+      border-radius: 8px;
+    }
+    .rtl-card-accent {
+      border-inline-start-color: #dc2626;
+      margin-inline-end: 8px;
+    }
+    .rtl-pin {
+      position: absolute;
+      inset-inline-start: 10px;
+      top: 10px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #2563eb;
+    }
+    [dir="rtl"] .rtl-note {
+      text-align: end;
+      color: #334155;
+      font-size: 14px;
+    }
+    .rtl-list {
+      margin-top: 16px;
+      margin-bottom: 16px;
+    }
+    .ltr-island {
+      direction: ltr;
+      unicode-bidi: isolate;
+      display: inline-block;
+      background: #e2e8f0;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-family: monospace;
+    }
+    @media (max-width: 767px) {
+      .rtl-cards {
+        flex-direction: column;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="rtl-shell">
+    <header class="rtl-header">
+      <div class="rtl-brand">بوابة التصميم العربية</div>
+      <div class="rtl-badge">الإصدار التجريبي</div>
+    </header>
+    <div class="rtl-cards">
+      <article class="rtl-card">
+        <span class="rtl-pin" aria-hidden="true"></span>
+        <h2>البطاقة الأولى</h2>
+        <p>نص تعريفي يبدأ من اليمين مع رمز مدمج <span class="ltr-island" dir="ltr">OHC-2026</span> داخل الفقرة.</p>
+      </article>
+      <article class="rtl-card rtl-card-accent">
+        <h2>البطاقة الثانية</h2>
+        <p>هامش وحدود منطقية تتحول تلقائياً حسب اتجاه الصفحة.</p>
+      </article>
+    </div>
+    <ul class="rtl-list">
+      <li>عنصر القائمة الأول</li>
+      <li>عنصر القائمة الثاني</li>
+    </ul>
+    <p class="rtl-note">ملاحظة محاذية لنهاية السطر في وضع اليمين إلى اليسار.</p>
+  </div>
+</body>
+</html>

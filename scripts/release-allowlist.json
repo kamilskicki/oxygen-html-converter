@@ -1,15 +1,19 @@
 {
   "pluginSlug": "oxygen-html-converter",
   "files": [
-    "index.php",
     "LICENSE",
     "README.md",
+    "compiler/host/modern.css",
+    "compiler/host/classic.css",
+    "compiler/ohc-compiler.js",
+    "index.php",
     "oxygen-html-converter.php",
     "readme.txt",
     "uninstall.php"
   ],
   "directories": [
     "assets",
+    "languages",
     "src"
   ]
 }

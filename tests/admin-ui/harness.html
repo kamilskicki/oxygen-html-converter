@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HTML Importer for Oxygen — Static Admin UI Harness</title>
+  <style>
+    /* Minimal WordPress admin base styling for standalone harness */
+    body { margin: 0; padding: 20px 28px; background: #f0f0f1; color: #1d2327; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif; font-size: 13px; line-height: 1.4; }
+    h1 { font-size: 23px; font-weight: 400; margin: 0 0 8px; }
+    .description { color: #50575e; margin: 4px 0 12px; }
+    .button { display: inline-block; padding: 0 12px; min-height: 30px; line-height: 28px; border-radius: 3px; border: 1px solid #2271b1; background: #f6f7f7; color: #2271b1; text-decoration: none; cursor: pointer; font-size: 13px; }
+    .button-primary { background: #2271b1; color: #fff; border-color: #2271b1; }
+    .button-secondary { background: #f6f7f7; color: #2271b1; }
+    .button-link-delete { background: transparent; border-color: transparent; color: #b32d2e; }
+    .button-small { min-height: 26px; line-height: 24px; padding: 0 8px; font-size: 12px; }
+    .button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .large-text { width: 100%; box-sizing: border-box; }
+    .regular-text { width: 25em; max-width: 100%; }
+    input[type="text"], input[type="search"], select, textarea { border: 1px solid #8c8f94; border-radius: 4px; padding: 4px 8px; background: #fff; color: #2c3338; }
+    .screen-reader-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+  </style>
+  <link rel="stylesheet" href="/assets/css/admin.css" />
+</head>
+<body>
+  <div class="wrap ohc-wrap" id="ohc-app">
+    <h1>HTML Importer for Oxygen</h1>
+    <p class="description">Paste or upload an HTML page. Your browser compiles it into Oxygen dialect HTML and CSS, and WordPress sanitises and imports it through Oxygen's own importer. Imported pages do not depend on this plugin at runtime.</p>
+
+    <div id="ohc-browser-notice" class="notice notice-error ohc-browser-notice" role="alert" hidden></div>
+    <div id="ohc-status" class="ohc-status" role="status" aria-live="polite" tabindex="-1"></div>
+
+    <section class="ohc-card" aria-labelledby="ohc-step-source-heading">
+      <h2 id="ohc-step-source-heading">1. Source HTML</h2>
+      <div class="ohc-field">
+        <label for="ohc-source-file" class="ohc-label">Upload an HTML file (.html / .htm)</label>
+        <input type="file" id="ohc-source-file" accept=".html,.htm,text/html" />
+      </div>
+      <div class="ohc-field">
+        <label for="ohc-source-html" class="ohc-label">Or paste full HTML document or fragment</label>
+        <textarea id="ohc-source-html" class="large-text code ohc-textarea" rows="12" spellcheck="false" placeholder="&lt;!doctype html&gt;&lt;html&gt;...&lt;/html&gt;"></textarea>
+      </div>
+      <details class="ohc-advanced" id="ohc-advanced-options">
+        <summary>Advanced options</summary>
+        <div class="ohc-advanced-grid">
+          <div class="ohc-field">
+            <label for="ohc-opt-prefix" class="ohc-label">Class prefix</label>
+            <input type="text" id="ohc-opt-prefix" class="regular-text" value="ohc-" />
+          </div>
+          <div class="ohc-field">
+            <label for="ohc-opt-scripts" class="ohc-label">Scripts policy during analysis</label>
+            <select id="ohc-opt-scripts">
+              <option value="tailwind" selected>Tailwind + icon libraries (recommended)</option>
+              <option value="none">None (block all scripts)</option>
+            </select>
+          </div>
+          <div class="ohc-field ohc-checkbox-field">
+            <label for="ohc-opt-strict-bp"><input type="checkbox" id="ohc-opt-strict-bp" /> Strict breakpoints (disable 1px snapping)</label>
+          </div>
+        </div>
+      </details>
+      <div class="ohc-actions">
+        <button type="button" id="ohc-analyze-btn" class="button button-primary">Analyze</button>
+        <button type="button" id="ohc-clear-btn" class="button button-secondary">Clear</button>
+      </div>
+    </section>
+
+    <section class="ohc-card" id="ohc-analysis-section" aria-labelledby="ohc-step-analysis-heading" hidden>
+      <h2 id="ohc-step-analysis-heading">2. Compiled Preview &amp; Analysis Report</h2>
+      <div class="ohc-analysis-grid">
+        <div class="ohc-preview-pane">
+          <div class="ohc-preview-toolbar" role="group" aria-label="Preview viewport width">
+            <span class="ohc-toolbar-label">Width:</span>
+            <button type="button" class="button button-small ohc-width-btn is-active" data-width="1440" aria-pressed="true">1440px</button>
+            <button type="button" class="button button-small ohc-width-btn" data-width="1100" aria-pressed="false">1100px</button>
+            <button type="button" class="button button-small ohc-width-btn" data-width="900" aria-pressed="false">900px</button>
+            <button type="button" class="button button-small ohc-width-btn" data-width="600" aria-pressed="false">600px</button>
+            <button type="button" class="button button-small ohc-width-btn" data-width="390" aria-pressed="false">390px</button>
+          </div>
+          <div class="ohc-preview-stage" id="ohc-preview-stage">
+            <div class="ohc-preview-scaler" id="ohc-preview-scaler">
+              <iframe id="ohc-preview-frame" class="ohc-preview-frame" title="Compiled page preview" sandbox=""></iframe>
+            </div>
+          </div>
+        </div>
+        <div class="ohc-report-pane" id="ohc-report-container" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="ohc-card" id="ohc-target-section" aria-labelledby="ohc-step-target-heading">
+      <h2 id="ohc-step-target-heading">3. Import Target</h2>
+      <fieldset class="ohc-target-mode">
+        <legend class="screen-reader-text">Choose import target</legend>
+        <label><input type="radio" name="ohc_target_mode" value="draft" checked /> New draft page</label>
+        <label><input type="radio" name="ohc_target_mode" value="existing" /> Existing page or template</label>
+      </fieldset>
+      <div id="ohc-target-draft-panel" class="ohc-target-panel">
+        <div class="ohc-field">
+          <label for="ohc-draft-title" class="ohc-label">Page title</label>
+          <input type="text" id="ohc-draft-title" class="regular-text" placeholder="Imported Page" />
+        </div>
+      </div>
+      <div id="ohc-target-existing-panel" class="ohc-target-panel" hidden>
+        <div class="ohc-field">
+          <label for="ohc-target-search" class="ohc-label">Search pages and templates</label>
+          <input type="search" id="ohc-target-search" class="regular-text" placeholder="Type a title to search…" autocomplete="off" />
+        </div>
+        <div class="ohc-field">
+          <label for="ohc-target-select" class="ohc-label">Select target</label>
+          <select id="ohc-target-select" size="5" class="ohc-target-select"></select>
+        </div>
+        <div id="ohc-replace-wrapper" class="ohc-field ohc-checkbox-field" hidden>
+          <label for="ohc-opt-replace"><input type="checkbox" id="ohc-opt-replace" /> Replace my previous import on this page</label>
+        </div>
+      </div>
+      <div id="ohc-failed-resources-gate" class="ohc-failed-resources-gate" role="alert" hidden>
+        <p id="ohc-failed-resources-summary" class="ohc-failed-resources-title"></p>
+        <ul id="ohc-failed-resources-list" class="ohc-report-list"></ul>
+        <div class="ohc-field ohc-checkbox-field">
+          <label for="ohc-continue-failed-resources"><input type="checkbox" id="ohc-continue-failed-resources" /> Continue anyway — import despite failed external resources</label>
+        </div>
+      </div>
+      <div class="ohc-actions">
+        <button type="button" id="ohc-import-btn" class="button button-primary" disabled>Import into Oxygen</button>
+        <span id="ohc-import-inline-status" class="ohc-inline-status" aria-live="polite"></span>
+      </div>
+    </section>
+
+    <section class="ohc-card" id="ohc-result-section" aria-labelledby="ohc-step-result-heading" hidden>
+      <h2 id="ohc-step-result-heading">4. Import Result</h2>
+      <div id="ohc-result-container" aria-live="polite"></div>
+    </section>
+
+    <section class="ohc-card ohc-maintenance-section" aria-labelledby="ohc-maintenance-heading">
+      <details class="ohc-maintenance" id="ohc-maintenance-details">
+        <summary id="ohc-maintenance-heading">Maintenance</summary>
+        <div class="ohc-maintenance-body">
+          <p class="description">Deleting an imported page does not delete its classes. Scan for plugin-created classes and variables that are no longer used by any page, template, trashed post, or active selector rule. Up to 5,000 most recently tracked classes and variables are remembered; older entries beyond that limit may not be detected by this scan.</p>
+          <div class="ohc-actions">
+            <button type="button" id="ohc-find-unused-btn" class="button button-secondary">Find unused imported classes</button>
+            <span id="ohc-maintenance-status" class="ohc-inline-status" role="status" aria-live="polite"></span>
+          </div>
+          <div id="ohc-unused-results" class="ohc-unused-results" hidden>
+            <p id="ohc-unused-summary" class="ohc-report-note"></p>
+            <div id="ohc-unused-table-wrap" class="ohc-unused-table-wrap" hidden>
+              <table class="widefat striped ohc-unused-table" id="ohc-unused-table">
+                <thead>
+                  <tr>
+                    <th class="ohc-col-check"><input type="checkbox" id="ohc-unused-select-all" aria-label="Select all unused imported items" /></th>
+                    <th>Class name</th>
+                    <th>Created for page</th>
+                    <th>Edited?</th>
+                  </tr>
+                </thead>
+                <tbody id="ohc-unused-tbody"></tbody>
+              </table>
+              <div class="ohc-actions">
+                <button type="button" id="ohc-remove-unused-btn" class="button button-secondary" disabled>Remove selected</button>
+              </div>
+              <div id="ohc-unused-confirm" class="ohc-inline-confirm" role="alert" hidden>
+                <p id="ohc-unused-confirm-text" class="ohc-inline-confirm-text"></p>
+                <div class="ohc-actions">
+                  <button type="button" id="ohc-unused-confirm-yes" class="button button-primary">Confirm removal</button>
+                  <button type="button" id="ohc-unused-confirm-cancel" class="button button-secondary">Cancel</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="ohc-maintenance-result" class="ohc-maintenance-result" aria-live="polite" hidden></div>
+        </div>
+      </details>
+    </section>
+  </div>
+
+  <script>
+    window.ohcAdminConfig = {
+      ajaxUrl: '/wp-admin/admin-ajax.php',
+      nonce: 'test-nonce-123',
+      compilerUrl: '/compiler/ohc-compiler.js?ver=test',
+      hostResetUrls: {
+        modern: '/compiler/host/modern.css?ver=test',
+        classic: '/compiler/host/classic.css?ver=test'
+      },
+      siteInfo: {
+        supported: true,
+        canImport: true,
+        canManageUnused: true,
+        reason: null,
+        oxygenVersion: '6.2.3',
+        breakpoints: [1119, 1023, 767, 479],
+        cssPrefix: 'ohc-',
+        hostReset: 'modern',
+        hostResetUrl: '/vendor-host-reset/modern-normalize.min.css?ver=6.2.3'
+      },
+      strings: {}
+    };
+  </script>
+  <script src="/assets/js/admin-sandbox.js"></script>
+  <script src="/assets/js/admin-report.js"></script>
+  <script src="/assets/js/admin-app.js"></script>
+</body>
+</html>
