@@ -63,11 +63,109 @@ final class ImportService
     }
 
     /**
-     * Register WordPress lifecycle hooks (`before_delete_post` journal cleanup).
+     * Register WordPress lifecycle hooks (`before_delete_post` journal and style cleanup).
      */
     public static function registerHooks(): void
     {
         ImportJournal::registerHooks();
+    }
+
+    /**
+     * Remove unreferenced, unmodified selectors and variables created by a permanently
+     * deleted post's completed import journal, then drop the journal.
+     *
+     * Never throws: on any error, busy design lock, or unsupported runtime, falls back
+     * to dropping the post's journal so manual unused-class cleanup can recover later.
+     *
+     * @param array<string, mixed>|null $record Pre-loaded journal record (optional).
+     */
+    public function cleanupDeletedPost(int $postId, ?array $record = null, mixed $post = null): void
+    {
+        if ($postId < 1) {
+            return;
+        }
+
+        try {
+            if (ImportJournal::isRevisionOrAutoDraft($postId, $post)) {
+                return;
+            }
+
+            if ($record === null) {
+                $record = $this->journal->read($postId);
+                if ($record === null) {
+                    return;
+                }
+            }
+
+            if (($record['status'] ?? '') !== ImportJournal::STATUS_COMPLETED) {
+                $this->journal->delete($postId);
+                return;
+            }
+
+            $recordPostId = isset($record['postId']) && is_numeric($record['postId']) ? (int) $record['postId'] : 0;
+            if ($recordPostId > 0 && $recordPostId !== $postId) {
+                $this->journal->delete($postId);
+                return;
+            }
+
+            if (!ImportJournal::hasCreatedDesignRecords($record)) {
+                $this->journal->delete($postId);
+                return;
+            }
+
+            if (!$this->runtime->isSupported()) {
+                $this->journal->delete($postId);
+                return;
+            }
+
+            $deleteDiff = [
+                'createdSelectors' => is_array($record['createdSelectors'] ?? null) ? $record['createdSelectors'] : [],
+                'overwrittenSelectors' => [],
+                'createdSelectorCollections' => is_array($record['createdSelectorCollections'] ?? null) ? $record['createdSelectorCollections'] : [],
+                'createdVariables' => is_array($record['createdVariables'] ?? null) ? $record['createdVariables'] : [],
+                'overwrittenVariables' => [],
+                'createdVariableCollections' => is_array($record['createdVariableCollections'] ?? null) ? $record['createdVariableCollections'] : [],
+            ];
+
+            $this->runtime->withDesignLock(function () use ($postId, $deleteDiff): void {
+                $notices = [];
+                /** @var list<string> $removedSelectorNames */
+                $removedSelectorNames = [];
+                /** @var list<string> $removedVariableNames */
+                $removedVariableNames = [];
+                $storeChanged = false;
+
+                $this->revertDesignStoreDiff(
+                    $deleteDiff,
+                    $notices,
+                    $postId,
+                    null,
+                    true,
+                    $removedSelectorNames,
+                    $removedVariableNames,
+                    $storeChanged
+                );
+
+                if ($removedSelectorNames !== []) {
+                    $this->journal->removeSelectorsFromRegistry($removedSelectorNames);
+                }
+                if ($removedVariableNames !== []) {
+                    $this->journal->removeVariablesFromRegistry($removedVariableNames);
+                }
+                if ($storeChanged) {
+                    $this->pruneRegistriesAgainstStore($this->runtime->readDesignStore());
+                    $this->runtime->regenerateCss(0);
+                }
+
+                $this->journal->delete($postId);
+            });
+        } catch (Throwable) {
+            try {
+                $this->journal->delete($postId);
+            } catch (Throwable) {
+                // Never throw into WordPress's post deletion path.
+            }
+        }
     }
 
     /**
@@ -2236,7 +2334,8 @@ final class ImportService
         ?array $remainingPostTree = null,
         bool $checkCrossPostRefs = false,
         ?array &$removedSelectorNamesOut = null,
-        ?array &$removedVariableNamesOut = null
+        ?array &$removedVariableNamesOut = null,
+        ?bool &$storeChangedOut = null
     ): array {
         $createdSel = is_array($diff['createdSelectors'] ?? null) ? $diff['createdSelectors'] : [];
         $overwrittenSel = is_array($diff['overwrittenSelectors'] ?? null) ? $diff['overwrittenSelectors'] : [];
@@ -2306,6 +2405,8 @@ final class ImportService
             }
         }
 
+        $survivingSelectors = $liveStore['selectors'];
+        $savedSelectors = false;
         if ($hasSel) {
             /** @var list<string> $removedSelNames */
             $removedSelNames = [];
@@ -2332,9 +2433,36 @@ final class ImportService
                     $removedSelectorNamesOut[] = $removedSelName;
                 }
             }
+            $survivingSelectors = $nextSel;
             [$nextCols, $colChanged] = $this->pruneUnusedCollections($liveStore['selectorCollections'], $createdSelCols, $nextSel);
             if ($changed || $colChanged) {
                 $this->runtime->saveSelectors($nextSel, $nextCols);
+                $savedSelectors = true;
+                if ($storeChangedOut !== null) {
+                    $storeChangedOut = true;
+                }
+            }
+        }
+
+        if ($checkCrossPostRefs && $hasVar && $survivingSelectors !== []) {
+            $survivingSelJson = wp_json_encode($survivingSelectors);
+            $survivingSelJsonStr = is_string($survivingSelJson) ? $survivingSelJson : '';
+            if ($survivingSelJsonStr !== '') {
+                foreach ($createdVar as $entry) {
+                    if (!is_array($entry)) {
+                        continue;
+                    }
+                    $vId = is_string($entry['id'] ?? null) ? $entry['id'] : '';
+                    $vName = is_string($entry['name'] ?? null) ? $entry['name'] : '';
+                    if (($vId !== '' || $vName !== '') && $this->variableJsonReferencesVariable($survivingSelJsonStr, $vId, $vName)) {
+                        if ($vId !== '') {
+                            $otherTreeRefs['variables'][$vId] = true;
+                        }
+                        if ($vName !== '') {
+                            $otherTreeRefs['variables'][$vName] = true;
+                        }
+                    }
+                }
             }
         }
 
@@ -2366,7 +2494,21 @@ final class ImportService
             }
             [$nextCols, $colChanged] = $this->pruneUnusedCollections($liveStore['variableCollections'], $createdVarCols, $nextVar);
             if ($changed || $colChanged) {
-                $this->runtime->saveVariables($nextVar, $nextCols);
+                try {
+                    $this->runtime->saveVariables($nextVar, $nextCols);
+                } catch (Throwable $e) {
+                    if ($savedSelectors) {
+                        try {
+                            $this->runtime->saveSelectors($liveStore['selectors'], $liveStore['selectorCollections']);
+                        } catch (Throwable) {
+                            // Best-effort rollback.
+                        }
+                    }
+                    throw $e;
+                }
+                if ($storeChangedOut !== null) {
+                    $storeChangedOut = true;
+                }
             }
         }
 

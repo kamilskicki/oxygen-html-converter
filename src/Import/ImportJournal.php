@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace OxyHtmlConverter\Import;
 
 use InvalidArgumentException;
+use OxyHtmlConverter\Plugin;
 use RuntimeException;
+use Throwable;
 
 /**
  * Per-post diff-based import journal for targeted replace, undo, and crash recovery.
@@ -53,9 +55,87 @@ final class ImportJournal
         }
     }
 
-    public static function handleBeforeDeletePost(int $postId): void
+    /**
+     * Clean up a permanently deleted post's import journal and any unreferenced,
+     * unmodified plugin-created selectors and variables.
+     *
+     * Static callable so third parties can `remove_action()` it and so `ImportService`
+     * is only loaded when deleting a post that actually has a completed journal with
+     * created design-store records. Never throws into WordPress's delete path.
+     */
+    public static function handleBeforeDeletePost(int $postId, mixed $post = null): void
     {
-        (new self())->delete($postId);
+        if ($postId < 1) {
+            return;
+        }
+
+        try {
+            if (self::isRevisionOrAutoDraft($postId, $post)) {
+                return;
+            }
+
+            $journal = new self();
+            $record = $journal->read($postId);
+            if ($record === null) {
+                return;
+            }
+
+            if (($record['status'] ?? '') !== self::STATUS_COMPLETED) {
+                $journal->delete($postId);
+                return;
+            }
+
+            $recordPostId = isset($record['postId']) && is_numeric($record['postId']) ? (int) $record['postId'] : 0;
+            if ($recordPostId > 0 && $recordPostId !== $postId) {
+                $journal->delete($postId);
+                return;
+            }
+
+            if (!self::hasCreatedDesignRecords($record)) {
+                $journal->delete($postId);
+                return;
+            }
+
+            $service = class_exists(Plugin::class, false)
+                ? Plugin::activeImportService()
+                : null;
+            if ($service === null) {
+                $service = new ImportService(new OxygenRuntime(), null, $journal);
+            }
+
+            $service->cleanupDeletedPost($postId, $record, $post);
+        } catch (Throwable) {
+            try {
+                (new self())->delete($postId);
+            } catch (Throwable) {
+                // Never throw into WordPress's post deletion path.
+            }
+        }
+    }
+
+    public static function isRevisionOrAutoDraft(int $postId, mixed $post = null): bool
+    {
+        $postObj = is_object($post) ? $post : (function_exists('get_post') ? get_post($postId) : null);
+        if (!is_object($postObj)) {
+            return false;
+        }
+        $props = get_object_vars($postObj);
+        $postType = is_string($props['post_type'] ?? null) ? $props['post_type'] : '';
+        $postStatus = is_string($props['post_status'] ?? null) ? $props['post_status'] : '';
+        return $postType === 'revision' || $postStatus === 'auto-draft';
+    }
+
+    /**
+     * @param array<string, mixed> $record
+     */
+    public static function hasCreatedDesignRecords(array $record): bool
+    {
+        foreach (['createdSelectors', 'createdSelectorCollections', 'createdVariables', 'createdVariableCollections'] as $field) {
+            if (is_array($record[$field] ?? null) && $record[$field] !== []) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
