@@ -37,6 +37,6 @@ Server Bridge (src/Import/ via AJAX or WordPress Abilities)
 - `bin/ohc-compile.cjs` — Playwright CLI for headless compilation and batch corpus testing.
 - `src/Import/` — server bridge (`DialectPayload`, `DialectSanitizer`, `CssTokenizer`, `OxygenRuntime`, `ImportJournal`, `ImportService`, `ImportTarget`, `ImportResult`).
 - `src/Admin/ToolPage.php` + `assets/js/admin-{sandbox,report,app}.js` + `assets/css/admin.css` — single-screen admin UI (`Tools → HTML Importer for Oxygen`).
-- `src/Ajax/ImportController.php` — `oxy_html_import_compiled`, `oxy_html_undo_import`, `oxy_html_search_targets`, `oxy_html_site_info`.
-- `src/Abilities/ImportAbilities.php` — WordPress 6.9+ Abilities (`oxygen-html-converter/import-compiled`, `oxygen-html-converter/undo-import`).
+- `src/Ajax/ImportController.php` — `oxy_html_import_compiled`, `oxy_html_undo_import`, `oxy_html_search_targets`, `oxy_html_site_info`, `oxy_html_unused_selectors_preview`, `oxy_html_unused_selectors_remove`, `oxy_html_unused_selectors_restore`.
+- `src/Abilities/ImportAbilities.php` — WordPress 6.9+ Abilities (`oxygen-html-converter/import-compiled`, `oxygen-html-converter/undo-import`, `oxygen-html-converter/list-unused-classes`, `oxygen-html-converter/remove-unused-classes`).
 - `src/Legacy/LegacyStyleEmitter.php` — read-only runtime CSS emitter for pages imported by `0.9.x` (`_oxy_html_converter_page_styles` and `oxy_html_converter_global_styles`). New `1.0+` imports never write to these stores and do not depend on the plugin at runtime.

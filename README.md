@@ -36,6 +36,9 @@ Not affiliated with or endorsed by Oxygen Builder / Soflyy.
 2. Click **Analyze** to compile in the two-stage sandbox, inspect the scriptless scaled preview across `1440 / 1100 / 900 / 600 / 390px` (rendered directly from the exact frozen payload to be imported), and review the parent-verified analysis report.
 3. Choose **New draft page** or **Existing page or template** (with **Replace my previous import on this page** shown when a prior import journal exists).
 4. Click **Import into Oxygen**. On success, open **Edit in Oxygen**, **View page**, or **Undo this import**.
+5. To clean up orphaned global classes left behind after deleting imported pages, expand **Maintenance** at the bottom of the screen and click **Find unused imported classes** (preview, select, confirm removal in-page, with one-step **Undo removal**).
+
+> Deleting an imported page does not delete its classes; use **Maintenance → Find unused imported classes**.
 
 ## CLI & AI Agent Workflow
 
@@ -47,10 +50,12 @@ node bin/ohc-compile.cjs page.html --out out/ [--base-url https://example.com/] 
 
 This writes `out/dialect.html`, `out/leftover.css`, `out/compiled.html`, and `out/report.json`. By default the CLI exits non-zero if any stylesheet or allowed script fails to load (including Tailwind CDN failures); pass `--allow-failed-resources` to override. `--scripts=all` is available in the CLI only and marked **experimental**.
 
-When WordPress 6.9+ Abilities API is available, the plugin registers two MCP-exposed abilities under category `oxygen-html-converter`:
+When WordPress 6.9+ Abilities API is available, the plugin registers four MCP-exposed abilities under category `oxygen-html-converter`:
 
 - `oxygen-html-converter/import-compiled` — accepts `{ html, css, leftoverCss, report, target, options }`, sanitises on the server, imports through Oxygen's importer, stores leftover CSS in a `CssCode` element, and journals for replace/undo.
 - `oxygen-html-converter/undo-import` — accepts `{ postId, force }` and selectively reverts the last recorded import on that post.
+- `oxygen-html-converter/list-unused-classes` — read-only inspection listing plugin-created Oxygen classes and variables that are no longer referenced by any import journal, non-revision/non-auto-draft post tree (including trashed posts), or active selector rule.
+- `oxygen-html-converter/remove-unused-classes` — destructive ability accepting explicit `{ ids }` to remove verified-unused classes/variables under Oxygen's design lock, storing a one-level restore snapshot in `ohc_cleanup_snapshot`.
 
 ## Known Limits
 

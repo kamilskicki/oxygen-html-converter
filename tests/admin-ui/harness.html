@@ -130,6 +130,46 @@
       <h2 id="ohc-step-result-heading">4. Import Result</h2>
       <div id="ohc-result-container" aria-live="polite"></div>
     </section>
+
+    <section class="ohc-card ohc-maintenance-section" aria-labelledby="ohc-maintenance-heading">
+      <details class="ohc-maintenance" id="ohc-maintenance-details">
+        <summary id="ohc-maintenance-heading">Maintenance</summary>
+        <div class="ohc-maintenance-body">
+          <p class="description">Deleting an imported page does not delete its classes. Scan for plugin-created classes and variables that are no longer used by any page, template, trashed post, or active selector rule.</p>
+          <div class="ohc-actions">
+            <button type="button" id="ohc-find-unused-btn" class="button button-secondary">Find unused imported classes</button>
+            <span id="ohc-maintenance-status" class="ohc-inline-status" role="status" aria-live="polite"></span>
+          </div>
+          <div id="ohc-unused-results" class="ohc-unused-results" hidden>
+            <p id="ohc-unused-summary" class="ohc-report-note"></p>
+            <div id="ohc-unused-table-wrap" class="ohc-unused-table-wrap" hidden>
+              <table class="widefat striped ohc-unused-table" id="ohc-unused-table">
+                <thead>
+                  <tr>
+                    <th class="ohc-col-check"><input type="checkbox" id="ohc-unused-select-all" aria-label="Select all unused imported items" /></th>
+                    <th>Class name</th>
+                    <th>Created for page</th>
+                    <th>Edited?</th>
+                  </tr>
+                </thead>
+                <tbody id="ohc-unused-tbody"></tbody>
+              </table>
+              <div class="ohc-actions">
+                <button type="button" id="ohc-remove-unused-btn" class="button button-secondary" disabled>Remove selected</button>
+              </div>
+              <div id="ohc-unused-confirm" class="ohc-inline-confirm" role="alert" hidden>
+                <p id="ohc-unused-confirm-text" class="ohc-inline-confirm-text"></p>
+                <div class="ohc-actions">
+                  <button type="button" id="ohc-unused-confirm-yes" class="button button-primary">Confirm removal</button>
+                  <button type="button" id="ohc-unused-confirm-cancel" class="button button-secondary">Cancel</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div id="ohc-maintenance-result" class="ohc-maintenance-result" aria-live="polite" hidden></div>
+        </div>
+      </details>
+    </section>
   </div>
 
   <script>
@@ -144,6 +184,7 @@
       siteInfo: {
         supported: true,
         canImport: true,
+        canManageUnused: true,
         reason: null,
         oxygenVersion: '6.2.3',
         breakpoints: [1119, 1023, 767, 479],

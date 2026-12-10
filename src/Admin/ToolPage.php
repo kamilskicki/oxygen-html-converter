@@ -134,6 +134,7 @@ final class ToolPage
         $supported = $this->runtime->isSupported();
         $unsupportedReason = $this->runtime->unsupportedReason();
         $canImport = $this->currentUserCanImport();
+        $canManageUnused = $supported && $canImport && $this->runtime->canManageDesignStore();
         $defaultPrefix = $this->runtime->cssPrefix() ?? 'ohc-';
         $legacyPageCount = $this->legacyEmitter->countLegacyPages();
         $hasLegacyGlobal = $this->legacyEmitter->hasGlobalStyles();
@@ -363,6 +364,72 @@ final class ToolPage
                     <?php endif; ?>
                 </section>
             <?php endif; ?>
+
+            <section class="ohc-card ohc-maintenance-section" aria-labelledby="ohc-maintenance-heading">
+                <details class="ohc-maintenance" id="ohc-maintenance-details">
+                    <summary id="ohc-maintenance-heading"><?php echo esc_html__('Maintenance', 'oxygen-html-converter'); ?></summary>
+                    <div class="ohc-maintenance-body">
+                        <p class="description">
+                            <?php echo esc_html__('Deleting an imported page does not delete its classes. Scan for plugin-created classes and variables that are no longer used by any page, template, trashed post, or active selector rule.', 'oxygen-html-converter'); ?>
+                        </p>
+
+                        <div class="ohc-actions">
+                            <button
+                                type="button"
+                                id="ohc-find-unused-btn"
+                                class="button button-secondary"
+                                <?php echo !$canManageUnused ? 'disabled' : ''; ?>
+                            >
+                                <?php echo esc_html__('Find unused imported classes', 'oxygen-html-converter'); ?>
+                            </button>
+                            <span id="ohc-maintenance-status" class="ohc-inline-status" role="status" aria-live="polite"></span>
+                        </div>
+
+                        <div id="ohc-unused-results" class="ohc-unused-results" hidden>
+                            <p id="ohc-unused-summary" class="ohc-report-note"></p>
+                            <div id="ohc-unused-table-wrap" class="ohc-unused-table-wrap" hidden>
+                                <table class="widefat striped ohc-unused-table" id="ohc-unused-table">
+                                    <thead>
+                                        <tr>
+                                            <th class="ohc-col-check">
+                                                <input
+                                                    type="checkbox"
+                                                    id="ohc-unused-select-all"
+                                                    aria-label="<?php echo esc_attr__('Select all unused imported items', 'oxygen-html-converter'); ?>"
+                                                />
+                                            </th>
+                                            <th><?php echo esc_html__('Class name', 'oxygen-html-converter'); ?></th>
+                                            <th><?php echo esc_html__('Created for page', 'oxygen-html-converter'); ?></th>
+                                            <th><?php echo esc_html__('Edited?', 'oxygen-html-converter'); ?></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="ohc-unused-tbody"></tbody>
+                                </table>
+
+                                <div class="ohc-actions">
+                                    <button type="button" id="ohc-remove-unused-btn" class="button button-secondary" disabled>
+                                        <?php echo esc_html__('Remove selected', 'oxygen-html-converter'); ?>
+                                    </button>
+                                </div>
+
+                                <div id="ohc-unused-confirm" class="ohc-inline-confirm" role="alert" hidden>
+                                    <p id="ohc-unused-confirm-text" class="ohc-inline-confirm-text"></p>
+                                    <div class="ohc-actions">
+                                        <button type="button" id="ohc-unused-confirm-yes" class="button button-primary">
+                                            <?php echo esc_html__('Confirm removal', 'oxygen-html-converter'); ?>
+                                        </button>
+                                        <button type="button" id="ohc-unused-confirm-cancel" class="button button-secondary">
+                                            <?php echo esc_html__('Cancel', 'oxygen-html-converter'); ?>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="ohc-maintenance-result" class="ohc-maintenance-result" aria-live="polite" hidden></div>
+                    </div>
+                </details>
+            </section>
         </div>
         <?php
     }
@@ -386,6 +453,7 @@ final class ToolPage
             'siteInfo' => [
                 'supported' => $this->runtime->isSupported(),
                 'canImport' => $this->currentUserCanImport(),
+                'canManageUnused' => $this->runtime->isSupported() && $this->currentUserCanImport() && $this->runtime->canManageDesignStore(),
                 'reason' => $this->runtime->unsupportedReason(),
                 'oxygenVersion' => $this->runtime->version(),
                 'breakpoints' => $this->runtime->breakpointMaxWidths(),
@@ -469,6 +537,35 @@ final class ToolPage
                 'payloadCssTooLarge' => __('Compiled CSS exceeds the 2 MiB maximum upload limit.', 'oxygen-html-converter'),
                 'payloadLeftoverTooLarge' => __('Custom CSS exceeds the 512 KiB maximum upload limit.', 'oxygen-html-converter'),
                 'payloadTotalTooLarge' => __('Total import request exceeds the 5 MiB maximum upload limit.', 'oxygen-html-converter'),
+                'maintenanceScanning' => __('Scanning for unused imported classes…', 'oxygen-html-converter'),
+                'maintenanceScanFailed' => __('Could not scan for unused classes:', 'oxygen-html-converter'),
+                'unusedNoneFound' => __('No unused imported classes or variables were found.', 'oxygen-html-converter'),
+                'unusedCountSingular' => __('1 unused imported item found.', 'oxygen-html-converter'),
+                'unusedCountPlural' => __('{count} unused imported items found.', 'oxygen-html-converter'),
+                'unusedEditedNoteSingular' => __('(1 edited since import, unselected by default)', 'oxygen-html-converter'),
+                'unusedEditedNotePlural' => __('({count} edited since import, unselected by default)', 'oxygen-html-converter'),
+                'unusedVariableBadge' => __('(variable)', 'oxygen-html-converter'),
+                'unusedCreatedForPageTitle' => __('{title} (#{id})', 'oxygen-html-converter'),
+                'unusedCreatedForPageDeleted' => __('Post #{id} (deleted)', 'oxygen-html-converter'),
+                'unusedCreatedForPageIdOnly' => __('Post #{id}', 'oxygen-html-converter'),
+                'unusedCreatedForUnknown' => __('Unknown', 'oxygen-html-converter'),
+                'unusedEditedYes' => __('Yes', 'oxygen-html-converter'),
+                'unusedEditedNo' => __('No', 'oxygen-html-converter'),
+                'unusedSelectCheckboxLabel' => __('Select {name}', 'oxygen-html-converter'),
+                'unusedConfirmPromptSingular' => __('Remove 1 selected unused item from Oxygen? You can undo the last removal immediately afterward.', 'oxygen-html-converter'),
+                'unusedConfirmPromptPlural' => __('Remove {count} selected unused items from Oxygen? You can undo the last removal immediately afterward.', 'oxygen-html-converter'),
+                'unusedConfirmIncludesEditedSingular' => __('Includes 1 item edited since import.', 'oxygen-html-converter'),
+                'unusedConfirmIncludesEditedPlural' => __('Includes {count} items edited since import.', 'oxygen-html-converter'),
+                'unusedRemoving' => __('Removing selected unused classes…', 'oxygen-html-converter'),
+                'unusedRemoveFailed' => __('Removal failed:', 'oxygen-html-converter'),
+                'unusedRemovedSingular' => __('Removed 1 unused imported item from Oxygen.', 'oxygen-html-converter'),
+                'unusedRemovedPlural' => __('Removed {count} unused imported items from Oxygen.', 'oxygen-html-converter'),
+                'unusedNoneRemoved' => __('No items were removed because the selected items are now in use or already gone.', 'oxygen-html-converter'),
+                'unusedUndoRemoval' => __('Undo removal', 'oxygen-html-converter'),
+                'unusedRestoring' => __('Restoring removed classes…', 'oxygen-html-converter'),
+                'unusedRestoreFailed' => __('Restore failed:', 'oxygen-html-converter'),
+                'unusedRestoredSingular' => __('Restored 1 item from the last cleanup.', 'oxygen-html-converter'),
+                'unusedRestoredPlural' => __('Restored {count} items from the last cleanup.', 'oxygen-html-converter'),
                 'findingLabels' => [
                     'removed_element' => __('Removed disallowed HTML element', 'oxygen-html-converter'),
                     'removed_head_element' => __('Removed document head element', 'oxygen-html-converter'),

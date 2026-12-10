@@ -221,6 +221,101 @@ async function setupAjaxMock(page, postedImports) {
         return;
       }
 
+      if (action === 'oxy_html_unused_selectors_preview') {
+        const items = postedImports.__maintenanceEmpty ? [] : [
+          {
+            id: 'sel-orphan-1',
+            name: 'ohc-orphan-card',
+            kind: 'selector',
+            collection: 'Imported HTML',
+            createdByPostId: 42,
+            createdByPostTitle: null,
+            createdByPostExists: false,
+            edited: false,
+            selectedByDefault: true
+          },
+          {
+            id: 'sel-edited-2',
+            name: 'ohc-edited-btn',
+            kind: 'selector',
+            collection: 'Imported HTML',
+            createdByPostId: 43,
+            createdByPostTitle: 'Old Promo',
+            createdByPostExists: true,
+            edited: true,
+            selectedByDefault: false
+          }
+        ];
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true,
+            data: {
+              success: true,
+              items,
+              count: items.length,
+              selectorCount: items.length,
+              variableCount: 0,
+              editedCount: items.filter((i) => i.edited).length,
+              prunedRegistryCount: 0,
+              hasUndoSnapshot: false
+            }
+          })
+        });
+        return;
+      }
+
+      if (action === 'oxy_html_unused_selectors_remove') {
+        const parsed = JSON.parse(fields.data || '{}');
+        const reqIds = Array.isArray(parsed.ids) ? parsed.ids : [];
+        if (Array.isArray(postedImports.__maintenanceRemoveCalls)) {
+          postedImports.__maintenanceRemoveCalls.push(reqIds);
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true,
+            data: {
+              success: true,
+              removed: reqIds.map((id) => ({ id, name: id === 'sel-orphan-1' ? 'ohc-orphan-card' : 'ohc-edited-btn', kind: 'selector' })),
+              removedCount: reqIds.length,
+              removedSelectors: reqIds.length,
+              removedVariables: 0,
+              skippedIds: [],
+              skippedCount: 0,
+              canRestore: reqIds.length > 0,
+              notices: []
+            }
+          })
+        });
+        return;
+      }
+
+      if (action === 'oxy_html_unused_selectors_restore') {
+        if (postedImports.__maintenanceRestoreCount !== undefined) {
+          postedImports.__maintenanceRestoreCount += 1;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true,
+            data: {
+              success: true,
+              restored: [{ id: 'sel-orphan-1', name: 'ohc-orphan-card', kind: 'selector' }],
+              restoredCount: 1,
+              restoredSelectors: 1,
+              restoredVariables: 0,
+              skipped: [],
+              notices: []
+            }
+          })
+        });
+        return;
+      }
+
       await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Unknown action: ' + String(action) }) });
     } catch (err) {
       console.error('MOCK AJAX ERROR:', err);
@@ -476,6 +571,81 @@ async function runHostileRegressions(browser, baseUrl, tracker) {
 
     await context.close();
     process.stdout.write(`ok - hostile-regression [C6-M3-H2-clobber-and-rtl]\n`);
+  }
+
+  // 8. Maintenance flow: collapsed by default, preview table (edited unchecked), in-page confirm (no window.confirm), remove, undo, empty state
+  {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+    const page = await context.newPage();
+    const posted = [];
+    posted.__maintenanceRemoveCalls = [];
+    posted.__maintenanceRestoreCount = 0;
+    posted.__maintenanceEmpty = false;
+    let dialogTriggered = false;
+    page.on('dialog', async (dialog) => {
+      dialogTriggered = true;
+      await dialog.dismiss();
+    });
+    await setupAjaxMock(page, posted);
+    await page.goto(`${baseUrl}/admin.html`, { waitUntil: 'load' });
+
+    const initiallyOpen = await page.evaluate(() => document.getElementById('ohc-maintenance-details').open);
+    assert.equal(initiallyOpen, false, 'Maintenance section must be collapsed by default');
+
+    await page.click('#ohc-maintenance-heading');
+    await page.click('#ohc-find-unused-btn');
+    await page.waitForSelector('#ohc-unused-table-wrap:not([hidden])', { timeout: 5000 });
+
+    const summaryText = await page.textContent('#ohc-unused-summary');
+    assert.ok((summaryText || '').includes('2 unused imported items found'), `Unexpected summary: ${summaryText}`);
+
+    const rowState = await page.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll('#ohc-unused-tbody tr'));
+      return rows.map((tr) => ({
+        checked: tr.querySelector('input[type="checkbox"]').checked,
+        value: tr.querySelector('input[type="checkbox"]').value,
+        text: tr.textContent
+      }));
+    });
+    assert.equal(rowState.length, 2, 'Expected 2 unused selector rows');
+    assert.equal(rowState[0].value, 'sel-orphan-1');
+    assert.equal(rowState[0].checked, true, 'Unedited unused class should be selected by default');
+    assert.equal(rowState[1].value, 'sel-edited-2');
+    assert.equal(rowState[1].checked, false, 'Edited unused class must NOT be selected by default');
+    assert.ok(rowState[1].text.includes('Yes'), 'Edited column should mark edited class as Yes');
+
+    // Click Remove selected -> in-page confirmation (never window.confirm)
+    await page.click('#ohc-remove-unused-btn');
+    await page.waitForSelector('#ohc-unused-confirm:not([hidden])', { timeout: 5000 });
+    assert.equal(dialogTriggered, false, 'Removal confirmation must be in-page, never window.confirm');
+
+    await page.click('#ohc-unused-confirm-yes');
+    await page.waitForSelector('#ohc-restore-unused-btn', { timeout: 5000 });
+
+    assert.deepEqual(posted.__maintenanceRemoveCalls, [['sel-orphan-1']], 'Only checked unedited ID should be sent for removal');
+    const resultText = await page.textContent('#ohc-maintenance-result');
+    assert.ok((resultText || '').includes('Removed 1 unused imported item'), `Unexpected removal message: ${resultText}`);
+
+    // Click Undo removal -> restores last cleanup snapshot
+    await page.click('#ohc-restore-unused-btn');
+    await page.waitForFunction(
+      () => (document.getElementById('ohc-maintenance-result').textContent || '').includes('Restored 1 item'),
+      { timeout: 5000 }
+    );
+    assert.equal(posted.__maintenanceRestoreCount, 1, 'Undo removal must invoke oxy_html_unused_selectors_restore');
+
+    // Empty state check
+    posted.__maintenanceEmpty = true;
+    await page.click('#ohc-find-unused-btn');
+    await page.waitForFunction(
+      () => (document.getElementById('ohc-unused-summary').textContent || '').includes('No unused imported classes'),
+      { timeout: 5000 }
+    );
+    const tableHiddenOnEmpty = await page.evaluate(() => document.getElementById('ohc-unused-table-wrap').hidden);
+    assert.equal(tableHiddenOnEmpty, true, 'Table should stay hidden on empty state');
+
+    await context.close();
+    process.stdout.write(`ok - admin-ui [maintenance-unused-classes-flow]\n`);
   }
 }
 

@@ -93,6 +93,9 @@ final class ToolPageTest extends TestCase
         $this->assertSame('modern', $localized['l10n']['siteInfo']['hostReset']);
         $this->assertSame($this->runtime->hostResetUrl, $localized['l10n']['siteInfo']['hostResetUrl']);
         $this->assertTrue($localized['l10n']['siteInfo']['canImport']);
+        $this->assertTrue($localized['l10n']['siteInfo']['canManageUnused']);
+        $this->assertArrayHasKey('unusedNoneFound', $localized['l10n']['strings']);
+        $this->assertArrayHasKey('unusedUndoRemoval', $localized['l10n']['strings']);
         $this->assertIsArray($localized['l10n']['strings']['findingLabels'] ?? null);
         $this->assertArrayHasKey('removed_script', $localized['l10n']['strings']['findingLabels']);
         $this->assertArrayHasKey('escaped_css_style_close', $localized['l10n']['strings']['findingLabels']);
@@ -123,6 +126,9 @@ final class ToolPageTest extends TestCase
         $this->assertStringContainsString('id="ohc-browser-notice"', $html);
         $this->assertStringContainsString('id="ohc-failed-resources-gate"', $html);
         $this->assertStringContainsString('id="ohc-continue-failed-resources"', $html);
+        $this->assertStringContainsString('id="ohc-maintenance-details"', $html);
+        $this->assertStringNotContainsString('<details class="ohc-maintenance" id="ohc-maintenance-details" open', $html);
+        $this->assertStringContainsString('Find unused imported classes', $html);
     }
 
     public function testRenderPageAndConfigWarnWhenUserLacksUnfilteredHtmlCapability(): void

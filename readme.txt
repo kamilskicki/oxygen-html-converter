@@ -33,7 +33,8 @@ Not affiliated with or endorsed by Oxygen Builder / Soflyy.
 * Compiles source HTML using a two-stage sandbox (`sandbox="allow-scripts"`, no `allow-same-origin`, CSP enforced; page scripts never share a nonce or runtime with the compiler).
 * Previews the exact frozen payload to be imported in a scriptless iframe (`sandbox=""`) scaled cleanly across `1440 / 1100 / 900 / 600 / 390px` alongside a parent-verified report (elements, classes, CSS sizes, links, external hosts, hidden elements, snapped breakpoints, leftover CSS reasons, removed scripts, reveal fixups, warnings).
 * Imports into a new draft page or an existing page, template, header, footer, block, part, or popup with opt-in replacement of your previous import and cross-post-safe selective one-level undo.
-* Exposes WordPress 6.9+ Abilities (`oxygen-html-converter/import-compiled` and `oxygen-html-converter/undo-import`) for MCP agents.
+* Exposes WordPress 6.9+ Abilities (`oxygen-html-converter/import-compiled`, `oxygen-html-converter/undo-import`, `oxygen-html-converter/list-unused-classes`, and `oxygen-html-converter/remove-unused-classes`) for MCP agents.
+* Includes a manual, previewable **Maintenance > Find unused imported classes** tool (with in-page confirmation and one-step **Undo removal**) to clean up classes left behind after deleting imported pages.
 * Keeps pages imported by 0.9.x styled via a read-only legacy style emitter until they are re-imported.
 
 = Known limits =
@@ -69,6 +70,10 @@ Oxygen 6.2 only loads its `html-to-page` importer and design-store lock API when
 
 No. Analysis uses a two-stage opaque-origin `sandbox="allow-scripts"` iframe architecture with Content-Security-Policy headers and `DOMParser` pre-filtering. The admin UI supports only **Tailwind + icon libraries** (exact pattern-validated HTTPS CDN URLs plus pure-data `tailwind.config` literals, never granting any nonce to page scripts) and **None**, compiles in a separate scriptless iframe, and strips all scripts before server import. Note that an opaque-origin iframe cannot read WordPress cookies or admin DOM, but loaded remote subresources can still issue uncredentialed network requests from the administrator's browser.
 
+= What happens to imported classes if I delete an imported page? =
+
+Deleting an imported page does not delete its classes; use **Maintenance > Find unused imported classes** at the bottom of **Tools > HTML Importer for Oxygen**. It scans for plugin-created classes and variables that are not referenced by any post's import journal, any non-revision/non-auto-draft Oxygen tree (trashed posts still count as references), or active selector rules. Classes edited since import are flagged and unselected by default, and removals can be undone immediately via **Undo removal**.
+
 == Screenshots ==
 
 1. Tools > HTML Importer for Oxygen source input and collapsed advanced options.
@@ -81,7 +86,7 @@ No. Analysis uses a two-stage opaque-origin `sandbox="allow-scripts"` iframe arc
 * Closed beta release renamed to **HTML Importer for Oxygen** and reshaped around a browser-side HTML/CSS/Tailwind compiler and Oxygen 6.2's first-party `html-to-page` importer.
 * Added single-screen **Tools > HTML Importer for Oxygen** tool with two-stage sandboxed compiler, scriptless scaled responsive preview, parent-verified report, target search, opt-in replace, idempotency protection, and cross-post-safe selective undo.
 * Added independent server-side `DialectSanitizer` + `CssTokenizer` (strict prefix/scoping enforcement, safe CSS SVG data URIs, byte-exact `@property` syntax) and diff-based `ImportJournal` with cross-post ownership tracking.
-* Added WordPress 6.9+ Abilities `oxygen-html-converter/import-compiled` and `oxygen-html-converter/undo-import`.
+* Added WordPress 6.9+ Abilities `oxygen-html-converter/import-compiled`, `oxygen-html-converter/undo-import`, `oxygen-html-converter/list-unused-classes`, and `oxygen-html-converter/remove-unused-classes`, plus the manual **Maintenance > Find unused imported classes** cleanup tool with one-step undo.
 * Added read-only `LegacyStyleEmitter` with per-user dismissible notice and automatic legacy CSS retirement on re-import.
 * Defaults: 1px breakpoint snapping enabled by default (opt out via Strict breakpoints); `unfiltered_html` capability required by default (filterable via `oxy_html_converter_import_requires_unfiltered_html`).
 * Breaking changes: removed Oxygen 6.1 support (use 0.9.x there), builder Ctrl+V paste and modal, batch conversion, site-kit/brand-library import, component auto-extraction, WindPress mode, 0.9.x rollback snapshots/manifests, the "run all scripts" admin UI option, non-Chromium admin UI support during the beta, and all legacy 0.9.x AJAX endpoints and hooks (see CHANGELOG.md for the full list).

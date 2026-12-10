@@ -315,3 +315,63 @@
     font-weight: 600;
     color: #8a2424;
 }
+
+.ohc-maintenance > summary {
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+    user-select: none;
+}
+
+.ohc-maintenance-body {
+    margin-top: 12px;
+}
+
+.ohc-unused-results {
+    margin-top: 14px;
+}
+
+.ohc-unused-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 8px;
+}
+
+.ohc-unused-table th,
+.ohc-unused-table td {
+    padding: 8px 10px;
+    text-align: left;
+    vertical-align: middle;
+}
+
+.ohc-col-check {
+    width: 34px;
+}
+
+.ohc-unused-kind-badge {
+    font-size: 12px;
+    color: #50575e;
+}
+
+.ohc-unused-row-edited {
+    background-color: #fcf9e8;
+}
+
+.ohc-inline-confirm {
+    margin-top: 12px;
+    padding: 12px 14px;
+    background: #fcf9e8;
+    border: 1px solid #dba617;
+    border-left: 4px solid #dba617;
+    border-radius: 2px;
+}
+
+.ohc-inline-confirm-text {
+    margin: 0 0 8px;
+    font-weight: 500;
+}
+
+.ohc-maintenance-result {
+    margin-top: 14px;
+}
