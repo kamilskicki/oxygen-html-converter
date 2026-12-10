@@ -11,6 +11,8 @@ Import HTML, CSS, and Tailwind pages natively into Oxygen Builder 6.2+ using a s
 
 == Description ==
 
+**Requirements:** WordPress 6.9+, PHP 8.2+ (with `dom` and `libxml`), Oxygen Builder 6.2+ in Oxygen mode with **Oxygen > Settings > Agents & MCP** enabled, and a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for the admin screen during the beta. **Oxygen 6.1 and older are not supported** (use the `0.9.x` release line there).
+
 HTML Importer for Oxygen compiles pasted or uploaded HTML pages (plain CSS, inline styles, or Tailwind CDN markup) inside a sandboxed browser iframe into Oxygen 6.2 dialect HTML and CSS, then sanitises and imports them through Oxygen Builder's first-party `html-to-page` importer.
 
 Imported pages are stored in Oxygen's native document tree, global selectors, variables, and (when non-breakpoint CSS or web font rules exist) a single native `OxygenElements\CssCode` element. Nothing imported by version 1.0+ depends on this plugin at runtime.
@@ -22,7 +24,8 @@ Not affiliated with or endorsed by Oxygen Builder / Soflyy.
 * WordPress 6.9 or newer.
 * PHP 8.2 or newer with the `dom` and `libxml` extensions.
 * Oxygen Builder 6.2 or newer running in Oxygen mode with **Oxygen > Settings > Agents & MCP** enabled.
-* A Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) when using the **Tools > HTML Importer for Oxygen** beta admin screen.
+* Oxygen 6.1 and older (and Breakdance mode) are not supported — use the `0.9.x` release line there.
+* A Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for the **Tools > HTML Importer for Oxygen** admin screen during the beta.
 
 = What it does =
 
@@ -39,7 +42,7 @@ Not affiliated with or endorsed by Oxygen Builder / Soflyy.
 * JavaScript is stripped before import; interactive behaviors do not carry over. Admin analysis supports Tailwind + icon libraries (default) and None.
 * External images and web fonts remain remote URLs (protocol-relative URLs normalize to `https://`; `@import` is restricted to web-font hosts, filterable via `oxy_html_converter_allowed_import_hosts`). Relative URLs are listed in the report; failed stylesheets/scripts require explicit confirmation before import.
 * Breakpoints within 1px of Oxygen's registered widths snap to Oxygen bands unless Strict breakpoints is enabled.
-* Oxygen 6.1 and Breakdance mode are not supported.
+* Oxygen 6.1 and older (use 0.9.x there) and Breakdance mode are not supported.
 
 == Installation ==
 
@@ -52,7 +55,7 @@ Not affiliated with or endorsed by Oxygen Builder / Soflyy.
 
 = Does this require Oxygen Builder 6.2+? =
 
-Yes. Version 1.0 delegates document tree, selector, and variable storage to Oxygen 6.2's first-party `html-to-page` importer. Oxygen 6.1 and Breakdance mode are not supported.
+Yes. Version 1.0 delegates document tree, selector, and variable storage to Oxygen 6.2's first-party `html-to-page` importer. Oxygen 6.1 and older (use the `0.9.x` release line there) and Breakdance mode are not supported.
 
 = Do imported pages stop working if I deactivate this plugin? =
 

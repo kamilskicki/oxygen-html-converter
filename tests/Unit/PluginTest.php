@@ -70,7 +70,13 @@ final class PluginTest extends TestCase
         $notices = (string) ob_get_clean();
 
         $this->assertStringContainsString('notice-error', $notices);
+        $this->assertStringContainsString('HTML Importer for Oxygen:', $notices);
         $this->assertStringContainsString('Oxygen Builder 6.2.0 or newer is required (detected 6.1.3).', $notices);
+        $this->assertStringContainsString('WordPress 6.9+', $notices);
+        $this->assertStringContainsString('PHP 8.2+', $notices);
+        $this->assertStringContainsString('Agents & MCP', $notices);
+        $this->assertStringContainsString('0.9.x', $notices);
+        $this->assertStringContainsString('Chromium-based browser', $notices);
     }
 
     public function testHidesUnsupportedNoticeFromUsersWithoutRequiredCapability(): void

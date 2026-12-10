@@ -8,12 +8,11 @@ Not affiliated with or endorsed by Oxygen Builder / Soflyy.
 
 ## Requirements
 
-- WordPress **6.9+**
-- PHP **8.2+** with `dom` and `libxml` extensions
-- Oxygen Builder **6.2+** running in Oxygen mode with **Oxygen → Settings → Agents & MCP** enabled
-- **Chromium-based browser** (Chrome, Edge, Brave, Opera, or Chromium) for the **Tools → HTML Importer for Oxygen** beta admin screen (required for deterministic CSS compilation; non-Chromium browsers show a notice and disable Analyze)
-
-Oxygen 6.1 and Breakdance mode are not supported.
+- **WordPress 6.9+**
+- **PHP 8.2+** with `dom` and `libxml` extensions
+- **Oxygen Builder 6.2+** running in Oxygen mode with **Oxygen → Settings → Agents & MCP** enabled
+- **Oxygen 6.1 and older are not supported** (use the `0.9.x` release line there; Breakdance mode is also not supported)
+- **Chromium-based browser** (Chrome, Edge, Brave, Opera, or Chromium) for the **Tools → HTML Importer for Oxygen** admin screen during the beta (required for deterministic CSS compilation; non-Chromium browsers show a notice and disable Analyze)
 
 ## What It Does
 

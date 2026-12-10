@@ -147,7 +147,11 @@ final class ToolPage
 
             <?php if (!$supported && $unsupportedReason !== null) : ?>
                 <div class="notice notice-error ohc-runtime-notice" role="alert">
-                    <p><strong><?php echo esc_html__('Importer unavailable:', 'oxygen-html-converter'); ?></strong> <?php echo esc_html($unsupportedReason); ?></p>
+                    <p>
+                        <strong><?php echo esc_html__('Importer unavailable:', 'oxygen-html-converter'); ?></strong>
+                        <?php echo esc_html($unsupportedReason); ?>
+                        <?php echo esc_html__('Requirements: WordPress 6.9+, PHP 8.2+, Oxygen Builder 6.2+ with "Agents & MCP" enabled (Oxygen 6.1 and older are not supported — use 0.9.x there), and a Chromium-based browser for the admin screen during the beta.', 'oxygen-html-converter'); ?>
+                    </p>
                 </div>
             <?php endif; ?>
 
