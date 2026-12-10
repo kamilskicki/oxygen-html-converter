@@ -137,10 +137,10 @@ final class ImportJournalTest extends TestCase
         $this->assertArrayNotHasKey(ImportJournal::legacySnapshotOptionKey(99), $GLOBALS['__wp_options']);
     }
 
-    public function testRegistriesCapGrowthPruneMissingIdsAndMigrateAutoloadToFalse(): void
+    public function testRegistriesRemainUncappedPruneMissingIdsAndMigrateAutoloadToFalse(): void
     {
         $GLOBALS['__wp_options_autoload'] = [];
-        $journal = new ImportJournal(maxRegistryEntries: 3);
+        $journal = new ImportJournal();
 
         // Simulate legacy autoload=true rows in wp_options before read/write.
         $GLOBALS['__wp_options'][ImportJournal::SELECTOR_REGISTRY_OPTION_KEY] = wp_json_encode([
@@ -159,35 +159,66 @@ final class ImportJournalTest extends TestCase
         $this->assertArrayHasKey('ohc-var-legacy', $journal->readVariableRegistry());
         $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::VARIABLE_REGISTRY_OPTION_KEY]);
 
-        // Recording more entries than maxRegistryEntries evicts the oldest entries, reports the count, and stays non-autoloaded.
-        $evictedSel = $journal->recordSelectorsInRegistry([
+        // Recording additional entries keeps all entries without eviction and stays non-autoloaded.
+        $journal->recordSelectorsInRegistry([
             'ohc-1' => ['id' => 'sel-1', 'hash' => 'h1', 'cssHash' => 'ch1'],
             'ohc-2' => ['id' => 'sel-2', 'hash' => 'h2', 'cssHash' => 'ch2'],
             'ohc-3' => ['id' => 'sel-3', 'hash' => 'h3', 'cssHash' => 'ch3'],
         ]);
-        $this->assertSame(1, $evictedSel);
-        $this->assertSame(3, $journal->maxRegistryEntries());
         $selReg = $journal->readSelectorRegistry();
-        $this->assertSame(['ohc-1', 'ohc-2', 'ohc-3'], array_keys($selReg));
+        $this->assertSame(['ohc-legacy', 'ohc-1', 'ohc-2', 'ohc-3'], array_keys($selReg));
         $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::SELECTOR_REGISTRY_OPTION_KEY]);
 
-        $evictedVar = $journal->recordVariablesInRegistry([
+        $journal->recordVariablesInRegistry([
             'ohc-v1' => ['id' => 'var-1', 'hash' => 'hv1'],
             'ohc-v2' => ['id' => 'var-2', 'hash' => 'hv2'],
             'ohc-v3' => ['id' => 'var-3', 'hash' => 'hv3'],
         ]);
-        $this->assertSame(1, $evictedVar);
         $varReg = $journal->readVariableRegistry();
-        $this->assertSame(['ohc-v1', 'ohc-v2', 'ohc-v3'], array_keys($varReg));
+        $this->assertSame(['ohc-var-legacy', 'ohc-v1', 'ohc-v2', 'ohc-v3'], array_keys($varReg));
         $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::VARIABLE_REGISTRY_OPTION_KEY]);
 
         // Pruning drops any entry whose ID is absent from Oxygen's design store.
-        $this->assertSame(2, $journal->pruneSelectorsMissingIds(['sel-2' => true]));
+        $this->assertSame(3, $journal->pruneSelectorsMissingIds(['sel-2' => true]));
         $this->assertSame(['ohc-2'], array_keys($journal->readSelectorRegistry()));
-        $this->assertSame(2, $journal->pruneVariablesMissingIds(['var-3' => true]));
+        $this->assertSame(3, $journal->pruneVariablesMissingIds(['var-3' => true]));
         $this->assertSame(['ohc-v3'], array_keys($journal->readVariableRegistry()));
-        $this->assertSame(0, $journal->recordSelectorsInRegistry([
-            'ohc-4' => ['id' => 'sel-4', 'hash' => 'h4', 'cssHash' => 'ch4'],
-        ]));
+    }
+
+    public function testRegistriesRoundTrip20000EntriesWithoutEviction(): void
+    {
+        $GLOBALS['__wp_options_autoload'] = [];
+        $journal = new ImportJournal();
+
+        $selEntries = [];
+        $varEntries = [];
+        for ($i = 1; $i <= 20000; $i++) {
+            $selEntries['ohc-sel-' . $i] = [
+                'id' => 'sid-' . $i,
+                'hash' => 'h' . $i,
+                'cssHash' => 'c' . $i,
+                'createdByPostId' => ($i % 50) + 1,
+            ];
+            $varEntries['ohc-var-' . $i] = [
+                'id' => 'vid-' . $i,
+                'hash' => 'vh' . $i,
+                'createdByPostId' => ($i % 50) + 1,
+            ];
+        }
+
+        $journal->recordSelectorsInRegistry($selEntries);
+        $journal->recordVariablesInRegistry($varEntries);
+
+        $loadedSel = $journal->readSelectorRegistry();
+        $loadedVar = $journal->readVariableRegistry();
+
+        $this->assertCount(20000, $loadedSel);
+        $this->assertCount(20000, $loadedVar);
+        $this->assertSame('sid-1', $loadedSel['ohc-sel-1']['id']);
+        $this->assertSame('sid-20000', $loadedSel['ohc-sel-20000']['id']);
+        $this->assertSame('vid-1', $loadedVar['ohc-var-1']['id']);
+        $this->assertSame('vid-20000', $loadedVar['ohc-var-20000']['id']);
+        $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::SELECTOR_REGISTRY_OPTION_KEY]);
+        $this->assertFalse($GLOBALS['__wp_options_autoload'][ImportJournal::VARIABLE_REGISTRY_OPTION_KEY]);
     }
 }

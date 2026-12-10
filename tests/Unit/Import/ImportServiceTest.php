@@ -1579,49 +1579,6 @@ final class ImportServiceTest extends TestCase
         $this->assertArrayNotHasKey('ohc-recreated', $this->journal->readSelectorRegistry());
     }
 
-    public function testSurfacesRegistryCapEvictionNoticesOnImport(): void
-    {
-        $cappedJournal = new ImportJournal(maxRegistryEntries: 2);
-        $cappedService = new ImportService($this->runtime, new DialectSanitizer(), $cappedJournal);
-
-        // Seed 2 existing live selectors & variables so the registries are already at cap (2).
-        $this->runtime->designStore['selectors'] = [
-            ['id' => 'sel-seed-1', 'name' => 'ohc-seed-1', 'type' => 'class', 'collection' => 'Imported HTML', 'properties' => []],
-            ['id' => 'sel-seed-2', 'name' => 'ohc-seed-2', 'type' => 'class', 'collection' => 'Imported HTML', 'properties' => []],
-        ];
-        $this->runtime->designStore['variables'] = [
-            ['id' => 'var-seed-1', 'cssVariableName' => 'ohc-v1', 'type' => 'color', 'value' => '#111', 'collection' => 'Imported HTML'],
-            ['id' => 'var-seed-2', 'cssVariableName' => 'ohc-v2', 'type' => 'color', 'value' => '#222', 'collection' => 'Imported HTML'],
-        ];
-        $cappedJournal->recordSelectorsInRegistry([
-            'ohc-seed-1' => ['id' => 'sel-seed-1', 'hash' => 'h1', 'cssHash' => 'ch1'],
-            'ohc-seed-2' => ['id' => 'sel-seed-2', 'hash' => 'h2', 'cssHash' => 'ch2'],
-        ]);
-        $cappedJournal->recordVariablesInRegistry([
-            'ohc-v1' => ['id' => 'var-seed-1', 'hash' => 'hv1'],
-            'ohc-v2' => ['id' => 'var-seed-2', 'hash' => 'hv2'],
-        ]);
-
-        // Next import creates 1 new selector and 1 new variable, evicting 1 oldest entry from each registry.
-        $this->runtime->nextVariablesToCreate = [
-            ['id' => 'var-new-3', 'cssVariableName' => 'ohc-v3', 'type' => 'color', 'value' => '#333'],
-        ];
-        $res = $cappedService->import(
-            new DialectPayload('<div class="ohc-new-3">Hi</div>', '.ohc-new-3 { color: #333; }'),
-            ImportTarget::createDraft('Cap Eviction Notice Test', 'page')
-        );
-
-        $this->assertTrue($res->success);
-        $this->assertNotEmpty(array_filter(
-            $res->notices,
-            static fn (string $n): bool => str_contains($n, 'Class tracking registry') && str_contains($n, '2-entry limit') && str_contains($n, '1 oldest entry')
-        ));
-        $this->assertNotEmpty(array_filter(
-            $res->notices,
-            static fn (string $n): bool => str_contains($n, 'Variable tracking registry') && str_contains($n, '2-entry limit') && str_contains($n, '1 oldest entry')
-        ));
-    }
-
     private function createExistingPostWithUserSections(): int
     {
         $postId = (int) wp_insert_post([

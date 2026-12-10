@@ -27,32 +27,20 @@ final class ImportJournal
     public const CLEANUP_SNAPSHOT_OPTION_KEY = 'ohc_cleanup_snapshot';
     public const LEGACY_SNAPSHOT_OPTION_PREFIX = 'ohc_import_snapshot_';
     public const DEFAULT_MAX_JOURNAL_BYTES = 262144; // 256 KiB
-    public const DEFAULT_MAX_REGISTRY_ENTRIES = 5000;
     public const SCHEMA_VERSION = 2;
 
     public const STATUS_PENDING = 'pending';
     public const STATUS_COMPLETED = 'completed';
 
     private int $maxJournalBytes;
-    private int $maxRegistryEntries;
 
     public function __construct(
-        int $maxJournalBytes = self::DEFAULT_MAX_JOURNAL_BYTES,
-        int $maxRegistryEntries = self::DEFAULT_MAX_REGISTRY_ENTRIES
+        int $maxJournalBytes = self::DEFAULT_MAX_JOURNAL_BYTES
     ) {
         if ($maxJournalBytes < 1) {
             throw new InvalidArgumentException(esc_html__('Journal byte limit must be a positive integer.', 'oxygen-html-converter'));
         }
-        if ($maxRegistryEntries < 1) {
-            throw new InvalidArgumentException(esc_html__('Registry entry limit must be a positive integer.', 'oxygen-html-converter'));
-        }
         $this->maxJournalBytes = $maxJournalBytes;
-        $this->maxRegistryEntries = $maxRegistryEntries;
-    }
-
-    public function maxRegistryEntries(): int
-    {
-        return $this->maxRegistryEntries;
     }
 
     /**
@@ -322,12 +310,11 @@ final class ImportJournal
      * Record or update creation signatures for selectors created/updated by this plugin.
      *
      * @param array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}> $entries
-     * @return int Number of oldest entries evicted because the registry exceeded `maxRegistryEntries`.
      */
-    public function recordSelectorsInRegistry(array $entries): int
+    public function recordSelectorsInRegistry(array $entries): void
     {
         if ($entries === []) {
-            return 0;
+            return;
         }
         $registry = $this->readSelectorRegistry();
         $changed = false;
@@ -352,9 +339,8 @@ final class ImportJournal
             }
         }
         if ($changed) {
-            return $this->writeSelectorRegistry($registry);
+            $this->writeSelectorRegistry($registry);
         }
-        return 0;
     }
 
     /**
@@ -409,27 +395,19 @@ final class ImportJournal
      * Replace the entire selector registry option (used for rollback).
      *
      * @param array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}> $registry
-     * @return int Number of oldest entries evicted because the registry exceeded `maxRegistryEntries`.
      */
-    public function writeSelectorRegistry(array $registry): int
+    public function writeSelectorRegistry(array $registry): void
     {
         if ($registry === []) {
             if (function_exists('delete_option')) {
                 delete_option(self::SELECTOR_REGISTRY_OPTION_KEY);
             }
-            return 0;
-        }
-        $evicted = 0;
-        $total = count($registry);
-        if ($total > $this->maxRegistryEntries) {
-            $evicted = $total - $this->maxRegistryEntries;
-            $registry = array_slice($registry, -$this->maxRegistryEntries, null, true);
+            return;
         }
         $encoded = wp_json_encode($registry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (is_string($encoded)) {
             $this->writeNonAutoloadedOption(self::SELECTOR_REGISTRY_OPTION_KEY, $encoded);
         }
-        return $evicted;
     }
 
     /**
@@ -474,12 +452,11 @@ final class ImportJournal
      * Record or update creation signatures for variables created/updated by this plugin.
      *
      * @param array<string, array{id: string, hash: string, createdByPostId?: int}> $entries
-     * @return int Number of oldest entries evicted because the registry exceeded `maxRegistryEntries`.
      */
-    public function recordVariablesInRegistry(array $entries): int
+    public function recordVariablesInRegistry(array $entries): void
     {
         if ($entries === []) {
-            return 0;
+            return;
         }
         $registry = $this->readVariableRegistry();
         $changed = false;
@@ -503,9 +480,8 @@ final class ImportJournal
             }
         }
         if ($changed) {
-            return $this->writeVariableRegistry($registry);
+            $this->writeVariableRegistry($registry);
         }
-        return 0;
     }
 
     /**
@@ -559,27 +535,19 @@ final class ImportJournal
      * Replace the entire variable registry option (used for rollback).
      *
      * @param array<string, array{id: string, hash: string, createdByPostId?: int}> $registry
-     * @return int Number of oldest entries evicted because the registry exceeded `maxRegistryEntries`.
      */
-    public function writeVariableRegistry(array $registry): int
+    public function writeVariableRegistry(array $registry): void
     {
         if ($registry === []) {
             if (function_exists('delete_option')) {
                 delete_option(self::VARIABLE_REGISTRY_OPTION_KEY);
             }
-            return 0;
-        }
-        $evicted = 0;
-        $total = count($registry);
-        if ($total > $this->maxRegistryEntries) {
-            $evicted = $total - $this->maxRegistryEntries;
-            $registry = array_slice($registry, -$this->maxRegistryEntries, null, true);
+            return;
         }
         $encoded = wp_json_encode($registry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (is_string($encoded)) {
             $this->writeNonAutoloadedOption(self::VARIABLE_REGISTRY_OPTION_KEY, $encoded);
         }
-        return $evicted;
     }
 
     /**

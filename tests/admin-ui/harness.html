@@ -135,7 +135,7 @@
       <details class="ohc-maintenance" id="ohc-maintenance-details">
         <summary id="ohc-maintenance-heading">Maintenance</summary>
         <div class="ohc-maintenance-body">
-          <p class="description">Deleting an imported page does not delete its classes. Scan for plugin-created classes and variables that are no longer used by any page, template, trashed post, or active selector rule. Up to 5,000 most recently tracked classes and variables are remembered; older entries beyond that limit may not be detected by this scan.</p>
+          <p class="description">Unreferenced, unmodified classes and variables created by an import are removed automatically when that page is permanently deleted, replaced, or undone (human-created and user-edited classes are never deleted). Use this scan to find and remove any remaining unused plugin-created classes or variables.</p>
           <div class="ohc-actions">
             <button type="button" id="ohc-find-unused-btn" class="button button-secondary">Find unused imported classes</button>
             <span id="ohc-maintenance-status" class="ohc-inline-status" role="status" aria-live="polite"></span>
