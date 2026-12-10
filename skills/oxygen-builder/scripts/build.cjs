@@ -662,6 +662,8 @@ async function buildPage(opts) {
   let variablesCollection = opts.variablesCollection || (report && report.variables_collection) || collection;
 
   let postId = opts.postId;
+  const createdFreshPost = !opts.postId;
+  let createdStatus = null;
   let url = null;
   let oldIds = [];
   let deletedPreviousIds = [];
@@ -758,6 +760,7 @@ async function buildPage(opts) {
       throw new Error(`oxygen/create-post did not return a post_id: ${JSON.stringify(created)}`);
     }
     postId = created.post_id;
+    createdStatus = created.status || 'draft';
     url = created.url || null;
   }
 
@@ -766,9 +769,39 @@ async function buildPage(opts) {
   if (collection) h2pInput.collection = collection;
   if (variablesCollection) h2pInput.variables_collection = variablesCollection;
 
-  const imported = await runAbility(cfg, 'oxygen/html-to-page', h2pInput);
-  if (!imported || imported.success !== true || !Array.isArray(imported.inserted_element_ids) || imported.inserted_element_ids.length === 0) {
-    throw new Error(`oxygen/html-to-page failed: ${JSON.stringify(imported)}`);
+  let imported;
+  try {
+    imported = await runAbility(cfg, 'oxygen/html-to-page', h2pInput);
+    if (!imported || imported.success !== true || !Array.isArray(imported.inserted_element_ids) || imported.inserted_element_ids.length === 0) {
+      throw new Error(`oxygen/html-to-page failed: ${JSON.stringify(imported)}`);
+    }
+  } catch (err) {
+    const baseMsg = err && err.message ? err.message : String(err);
+    if (createdFreshPost) {
+      const msg =
+        `Import failed into freshly created post_id=${postId} (${baseMsg}). ` +
+        `Post ${postId} is an empty draft that can be deleted (e.g. via oxygen/change-post-status with status "trash").`;
+      const wrapped = new Error(msg);
+      wrapped.exitCode = 3;
+      wrapped.post_id = postId;
+      wrapped.empty_draft = true;
+      wrapped.state = 'empty_draft_created';
+      wrapped.jsonOutput = {
+        success: false,
+        verdict: 'error',
+        state: 'empty_draft_created',
+        error: msg,
+        post_id: postId,
+        url,
+        status: createdStatus || 'draft',
+        empty_draft: true,
+        prefix,
+        collection: collection || 'Default',
+        note: `Post ${postId} is an empty draft that can be deleted.`,
+      };
+      throw wrapped;
+    }
+    throw err;
   }
 
   // 3. Only AFTER new content imported cleanly, delete previous root children on rebuild
@@ -776,11 +809,42 @@ async function buildPage(opts) {
     const newIdSet = new Set(imported.inserted_element_ids.map((id) => Number(id)));
     const toDelete = oldIds.filter((id) => !newIdSet.has(Number(id)));
     if (toDelete.length > 0) {
-      await runAbility(cfg, 'oxygen/edit-post', {
-        post_id: postId,
-        operations: toDelete.map((element_id) => ({ op: 'delete', payload: { element_id } })),
-      });
-      deletedPreviousIds = toDelete;
+      try {
+        const editRes = await runAbility(cfg, 'oxygen/edit-post', {
+          post_id: postId,
+          operations: toDelete.map((element_id) => ({ op: 'delete', payload: { element_id } })),
+        });
+        if (editRes && editRes.success === false) {
+          throw new Error(`oxygen/edit-post failed: ${JSON.stringify(editRes)}`);
+        }
+        deletedPreviousIds = toDelete;
+      } catch (err) {
+        const baseMsg = err && err.message ? err.message : String(err);
+        const msg =
+          `Rebuild partial state on post ${postId}: new content imported (inserted_element_ids=[${imported.inserted_element_ids.join(', ')}]), ` +
+          `but deleting old root children failed (${baseMsg}). The page now contains old and new content; ` +
+          `old element ids: [${toDelete.join(', ')}].`;
+        const wrapped = new Error(msg);
+        wrapped.exitCode = 3;
+        wrapped.post_id = postId;
+        wrapped.old_element_ids = toDelete;
+        wrapped.inserted_element_ids = imported.inserted_element_ids;
+        wrapped.state = 'duplicate_root_content';
+        wrapped.jsonOutput = {
+          success: false,
+          verdict: 'error',
+          state: 'duplicate_root_content',
+          error: msg,
+          post_id: postId,
+          url,
+          prefix,
+          collection: collection || 'Default',
+          inserted_element_ids: imported.inserted_element_ids,
+          old_element_ids: toDelete,
+          note: `Page now contains old and new content. Delete old element ids [${toDelete.join(', ')}] via oxygen/edit-post or re-run rebuild.`,
+        };
+        throw wrapped;
+      }
     }
   }
 
@@ -797,9 +861,9 @@ async function buildPage(opts) {
     });
   }
 
-  // 5. Update post status / fetch URL
-  let finalStatus = opts.status;
-  if (opts.status !== 'draft' || !opts.postId) {
+  // 5. Update post status / fetch URL (apply --status on rebuilds too and record real status)
+  let finalStatus = createdStatus || opts.status;
+  if (opts.postId || opts.status !== 'draft') {
     const pub = await runAbility(cfg, 'oxygen/change-post-status', {
       post_id: postId,
       status: opts.status,
@@ -809,8 +873,14 @@ async function buildPage(opts) {
     }
     finalStatus = pub.status || opts.status;
     if (pub.url) url = pub.url;
+    if (!url || !pub.status) {
+      const details = await runAbility(cfg, 'oxygen/get-post-details', { post_id: postId }).catch(() => null);
+      if (details && details.status && !pub.status) finalStatus = details.status;
+      if (details && details.url && !url) url = details.url;
+    }
   } else {
     const details = await runAbility(cfg, 'oxygen/get-post-details', { post_id: postId }).catch(() => null);
+    if (details && details.status) finalStatus = details.status;
     if (details && details.url) url = details.url;
   }
 
@@ -891,7 +961,10 @@ module.exports = {
 
 if (require.main === module) {
   main().catch((err) => {
+    if (err && err.jsonOutput) {
+      console.log(JSON.stringify(err.jsonOutput, null, 2));
+    }
     console.error(err && err.message ? err.message : String(err));
-    process.exit(1);
+    process.exit(Number.isInteger(err && err.exitCode) ? err.exitCode : 1);
   });
 }

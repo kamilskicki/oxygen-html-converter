@@ -2007,6 +2007,211 @@ async function runAll() {
       assert.strictEqual(runner.exitCodeForVerdict(result.verdict), 3);
     });
 
+    await test('L1 regression: edit-post failure reports old+new content with old IDs & exits 3; failed fresh import reports empty draft post_id; rebuild applies --status and records real status', async () => {
+      const l1Dir = path.join(tmp, 'l1-dir');
+      fs.mkdirSync(l1Dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(l1Dir, 'fragment.html'),
+        '<style>.l1-page { color: #111; }</style><div class="l1-page" data-oxy-skill-prefix="l1-" data-oxy-skill-collection="l1">hi</div>',
+        'utf8'
+      );
+      fs.writeFileSync(path.join(l1Dir, 'report.json'), JSON.stringify({ prefix: 'l1-', collection: 'l1', variables_collection: 'l1' }), 'utf8');
+
+      const dummyCfg = { url: 'https://mock.test', user: 'u', password: 'p', insecure: false };
+      const markedTree = {
+        root: {
+          id: 1,
+          children: [
+            {
+              id: 21,
+              data: {
+                properties: {
+                  settings: {
+                    advanced: {
+                      attributes: [
+                        { name: 'data-oxy-skill-prefix', value: 'l1-' },
+                        { name: 'data-oxy-skill-collection', value: 'l1' },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            { id: 22, data: { properties: {} } },
+          ],
+        },
+      };
+
+      // (a) Deleting old root children fails after successful import -> error + JSON say old and new content, list old IDs, exit 3
+      const failEditRun = async (_cfg, ab) => {
+        if (ab === 'oxygen/get-post-tree') return markedTree;
+        if (ab === 'oxygen/html-to-page') return { success: true, inserted_element_ids: [99] };
+        if (ab === 'oxygen/edit-post') throw new Error('edit-post 500');
+        throw new Error(`Unexpected ${ab}`);
+      };
+      let err9a = null;
+      try {
+        await build.buildPage({ inputPath: l1Dir, postId: 55, status: 'publish', postType: 'page', pruneStale: true, cfg: dummyCfg, runAbility: failEditRun });
+      } catch (e) {
+        err9a = e;
+      }
+      assert(err9a, 'expected edit-post failure to throw');
+      assert(/old and new content/i.test(err9a.message), `error must say page contains old and new content: ${err9a.message}`);
+      assert(err9a.message.includes('21') && err9a.message.includes('22'), `error must list old element ids: ${err9a.message}`);
+      assert.strictEqual(err9a.exitCode, 3);
+      assert.deepStrictEqual(err9a.jsonOutput.old_element_ids, [21, 22]);
+      assert(/old and new content/i.test(err9a.jsonOutput.note));
+
+      // Through runPipeline: returns verdict: "error" (exit 3) with old_element_ids and old+new message
+      const pipe9a = await runner.runPipeline({
+        input: refFile,
+        prefix: 'l1-',
+        postId: 55,
+        outDir: l1Dir,
+        skipConvert: true,
+        status: 'publish',
+        postType: 'page',
+        widths: [1440],
+        extraWidths: [],
+        verify: false,
+        pruneStale: true,
+        cfg: dummyCfg,
+        runAbility: failEditRun,
+      });
+      assert.strictEqual(pipe9a.result.verdict, 'error');
+      assert.strictEqual(runner.exitCodeForVerdict(pipe9a.result.verdict), 3);
+      assert.deepStrictEqual(pipe9a.result.old_element_ids, [21, 22]);
+      assert(/old and new content/i.test(pipe9a.result.error));
+
+      // Also verify real CLI process exit code 3 + stdout JSON via mock HTTP abilities server
+      const srv = http.createServer((req, res) => {
+        const u = new URL(req.url, 'http://127.0.0.1');
+        if (req.method === 'GET' && !u.pathname.endsWith('/run')) {
+          const ab = u.pathname.replace(/^\/wp-json\/wp-abilities\/v1\/abilities\//, '');
+          const readonly = ab === 'oxygen/get-post-tree';
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ name: ab, meta: { annotations: { readonly } } }));
+          return;
+        }
+        if (u.pathname.includes('oxygen/get-post-tree/run')) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(markedTree));
+          return;
+        }
+        if (u.pathname.includes('oxygen/html-to-page/run')) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ success: true, inserted_element_ids: [99] }));
+          return;
+        }
+        if (u.pathname.includes('oxygen/edit-post/run')) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ code: 'internal_error', message: 'simulated edit-post 500' }));
+          return;
+        }
+        res.writeHead(404);
+        res.end('{}');
+      });
+      await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+      const { port } = srv.address();
+      try {
+        const cli9a = await new Promise((resolve, reject) => {
+          const child = spawn(
+            process.execPath,
+            [path.join(SCRIPTS_DIR, 'build.cjs'), l1Dir, '--post-id', '55'],
+            {
+              env: { ...process.env, OXY_URL: `http://127.0.0.1:${port}`, OXY_USER: 'u', OXY_APP_PASSWORD: 'p' },
+              stdio: ['ignore', 'pipe', 'pipe'],
+            }
+          );
+          let stdout = '';
+          let stderr = '';
+          child.stdout.on('data', (c) => { stdout += c; });
+          child.stderr.on('data', (c) => { stderr += c; });
+          child.on('error', reject);
+          child.on('close', (code) => resolve({ status: code, stdout, stderr }));
+        });
+        assert.strictEqual(cli9a.status, 3, `build.cjs CLI must exit 3 on partial rebuild delete failure; got ${cli9a.status}; stderr=${cli9a.stderr}`);
+        assert(/old and new content/i.test(cli9a.stderr), `stderr must state old and new content: ${cli9a.stderr}`);
+        const parsed9a = JSON.parse(cli9a.stdout);
+        assert.deepStrictEqual(parsed9a.old_element_ids, [21, 22]);
+        assert(/old and new content/i.test(parsed9a.error));
+      } finally {
+        await new Promise((resolve) => srv.close(resolve));
+      }
+
+      // (b) Failed import into a freshly created post reports post_id and says it is an empty draft that can be deleted
+      const failFreshRun = async (_cfg, ab) => {
+        if (ab === 'oxygen/get-css-selectors') return { selectors: [] };
+        if (ab === 'oxygen/get-css-variables') return { variables: [] };
+        if (ab === 'oxygen/create-post') return { post_id: 777, status: 'draft', url: 'https://mock.test/?p=777' };
+        if (ab === 'oxygen/html-to-page') throw new Error('import 500');
+        throw new Error(`Unexpected ${ab}`);
+      };
+      let err9b = null;
+      try {
+        await build.buildPage({ inputPath: l1Dir, title: 'Fresh Fail', status: 'publish', postType: 'page', cfg: dummyCfg, runAbility: failFreshRun });
+      } catch (e) {
+        err9b = e;
+      }
+      assert(err9b, 'expected fresh import failure to throw');
+      assert(err9b.message.includes('777') && /empty draft/i.test(err9b.message) && /deleted/i.test(err9b.message), `unexpected 9b message: ${err9b.message}`);
+      assert.strictEqual(err9b.exitCode, 3);
+      assert.strictEqual(err9b.jsonOutput.post_id, 777);
+      assert.strictEqual(err9b.jsonOutput.empty_draft, true);
+
+      // (c) --status draft on a rebuild MUST call change-post-status and record the post's real status in build.json
+      const statusCalls = [];
+      const buildJsonPath = path.join(l1Dir, 'build-9c.json');
+      const res9c = await build.buildPage({
+        inputPath: l1Dir,
+        postId: 55,
+        status: 'draft',
+        postType: 'page',
+        pruneStale: false,
+        outPath: buildJsonPath,
+        cfg: dummyCfg,
+        runAbility: async (_cfg, ab, input) => {
+          if (ab === 'oxygen/get-post-tree') return markedTree;
+          if (ab === 'oxygen/html-to-page') return { success: true, inserted_element_ids: [99] };
+          if (ab === 'oxygen/edit-post') return { success: true };
+          if (ab === 'oxygen/change-post-status') {
+            statusCalls.push(input);
+            return { success: true, status: 'draft', url: 'https://mock.test/?p=55' };
+          }
+          if (ab === 'oxygen/get-css-selectors') return { selectors: [] };
+          if (ab === 'oxygen/get-css-variables') return { variables: [] };
+          throw new Error(`Unexpected ${ab}`);
+        },
+      });
+      assert.strictEqual(statusCalls.length, 1, 'rebuild with --status draft must call oxygen/change-post-status');
+      assert.deepStrictEqual(statusCalls[0], { post_id: 55, status: 'draft' });
+      assert.strictEqual(res9c.status, 'draft');
+      const saved9c = JSON.parse(fs.readFileSync(buildJsonPath, 'utf8'));
+      assert.strictEqual(saved9c.status, 'draft');
+
+      // And if change-post-status reports a different real status, build.json records the real status returned by the server
+      const res9cReal = await build.buildPage({
+        inputPath: l1Dir,
+        postId: 55,
+        status: 'publish',
+        postType: 'page',
+        pruneStale: false,
+        outPath: buildJsonPath,
+        cfg: dummyCfg,
+        runAbility: async (_cfg, ab) => {
+          if (ab === 'oxygen/get-post-tree') return markedTree;
+          if (ab === 'oxygen/html-to-page') return { success: true, inserted_element_ids: [100] };
+          if (ab === 'oxygen/edit-post') return { success: true };
+          if (ab === 'oxygen/change-post-status') return { success: true, status: 'pending', url: 'https://mock.test/?p=55' };
+          if (ab === 'oxygen/get-css-selectors') return { selectors: [] };
+          if (ab === 'oxygen/get-css-variables') return { variables: [] };
+          throw new Error(`Unexpected ${ab}`);
+        },
+      });
+      assert.strictEqual(res9cReal.status, 'pending');
+      assert.strictEqual(JSON.parse(fs.readFileSync(buildJsonPath, 'utf8')).status, 'pending');
+    });
+
     await test('Standalone copy without Playwright: --help exits 0 and missing Playwright prints single-line error with no stack trace', () => {
       // Copy skills/oxygen-builder outside the repo (in /tmp) where no node_modules/playwright exists
       const isolated = makeTempDir('oxy-no-pw-');

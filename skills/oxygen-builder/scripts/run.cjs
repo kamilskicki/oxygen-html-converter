@@ -346,26 +346,42 @@ async function runPipeline(opts) {
 
   // 3. Build / rebuild
   const buildOutPath = path.join(outDir, 'build.json');
-  const buildResult = await buildFn({
-    inputPath: outDir,
-    title: opts.title,
-    postId: opts.postId,
-    status: opts.status,
-    postType: opts.postType,
-    collection: opts.collection,
-    variablesCollection: opts.variablesCollection,
-    prefix: prefix || (convertReport && convertReport.prefix) || null,
-    patchFiles: opts.patchFiles || [],
-    pruneStale: opts.pruneStale,
-    force: opts.force,
-    forcePrefix: opts.forcePrefix,
-    outPath: buildOutPath,
-    envFile: opts.envFile,
-    cfg,
-    runAbility,
-    insecure: cfg.insecure,
-    callLog: cfg.callLog,
-  });
+  let buildResult;
+  try {
+    buildResult = await buildFn({
+      inputPath: outDir,
+      title: opts.title,
+      postId: opts.postId,
+      status: opts.status,
+      postType: opts.postType,
+      collection: opts.collection,
+      variablesCollection: opts.variablesCollection,
+      prefix: prefix || (convertReport && convertReport.prefix) || null,
+      patchFiles: opts.patchFiles || [],
+      pruneStale: opts.pruneStale,
+      force: opts.force,
+      forcePrefix: opts.forcePrefix,
+      outPath: buildOutPath,
+      envFile: opts.envFile,
+      cfg,
+      runAbility,
+      insecure: cfg.insecure,
+      callLog: cfg.callLog,
+    });
+  } catch (err) {
+    if (err && err.jsonOutput) {
+      const errResult = {
+        ...err.jsonOutput,
+        verdict: 'error',
+        error: err.message,
+        mode: (convertReport && convertReport.mode) || null,
+        out_dir: outDir,
+        elapsed_ms: Date.now() - started,
+      };
+      return { result: errResult, convertReport, buildResult: null, verifyFull: null };
+    }
+    throw err;
+  }
 
   const remaps = (convertReport && convertReport.breakpoint_remaps) || buildResult.breakpoint_remaps || [];
   const notes = (convertReport && convertReport.non_native_notes) || buildResult.non_native_notes || [];
@@ -446,6 +462,9 @@ async function main(argv = process.argv.slice(2)) {
     process.exit(EXIT_CODES.PASS);
   }
   const { result } = await runPipeline(opts);
+  if (result.verdict === 'error' && result.error) {
+    console.error(result.error);
+  }
   console.log(JSON.stringify(result, null, opts.full ? 2 : 0));
   process.exit(exitCodeForVerdict(result.verdict));
 }
