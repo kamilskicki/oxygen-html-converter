@@ -115,6 +115,20 @@
         var resultSection = document.getElementById('ohc-result-section');
         var resultContainer = document.getElementById('ohc-result-container');
 
+        var findUnusedBtn = document.getElementById('ohc-find-unused-btn');
+        var maintenanceStatus = document.getElementById('ohc-maintenance-status');
+        var unusedResults = document.getElementById('ohc-unused-results');
+        var unusedSummary = document.getElementById('ohc-unused-summary');
+        var unusedTableWrap = document.getElementById('ohc-unused-table-wrap');
+        var unusedSelectAll = document.getElementById('ohc-unused-select-all');
+        var unusedTbody = document.getElementById('ohc-unused-tbody');
+        var removeUnusedBtn = document.getElementById('ohc-remove-unused-btn');
+        var unusedConfirm = document.getElementById('ohc-unused-confirm');
+        var unusedConfirmText = document.getElementById('ohc-unused-confirm-text');
+        var unusedConfirmYes = document.getElementById('ohc-unused-confirm-yes');
+        var unusedConfirmCancel = document.getElementById('ohc-unused-confirm-cancel');
+        var maintenanceResult = document.getElementById('ohc-maintenance-result');
+
         if (!htmlInput || !analyzeBtn || !importBtn) {
             return;
         }
@@ -133,11 +147,14 @@
             compilerSource: config.compilerSource || null,
             hostResetCssCache: {},
             targetsById: {},
-            searchTimer: null
+            searchTimer: null,
+            unusedItems: [],
+            selectedUnusedIds: {},
+            maintenanceBusy: false
         };
 
         if (!state.browserSupported) {
-            var browserMsg = strings.unsupportedBrowser || 'Unsupported browser: HTML to Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages.';
+            var browserMsg = strings.unsupportedBrowser || 'Unsupported browser: HTML Importer for Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages.';
             if (browserNoticeEl) {
                 while (browserNoticeEl.firstChild) {
                     browserNoticeEl.removeChild(browserNoticeEl.firstChild);
@@ -233,6 +250,382 @@
             var forceBtn = document.getElementById('ohc-force-replace-btn');
             if (forceBtn) forceBtn.disabled = busy;
             updateImportButtonState();
+            updateMaintenanceButtons();
+        }
+
+        function canManageUnused() {
+            if (siteInfo.canManageUnused !== undefined) {
+                return Boolean(siteInfo.canManageUnused);
+            }
+            return Boolean(siteInfo.supported) && siteInfo.canImport !== false;
+        }
+
+        function getSelectedUnusedIds() {
+            var ids = [];
+            for (var i = 0; i < state.unusedItems.length; i++) {
+                var item = state.unusedItems[i];
+                if (item && item.id && state.selectedUnusedIds[item.id]) {
+                    ids.push(String(item.id));
+                }
+            }
+            return ids;
+        }
+
+        function setMaintenanceStatus(message, isError) {
+            if (!maintenanceStatus) return;
+            maintenanceStatus.textContent = message || '';
+            maintenanceStatus.className = 'ohc-inline-status' + (message ? ' is-visible' : '') + (isError ? ' is-error' : '');
+        }
+
+        function updateMaintenanceButtons() {
+            var disabledAll = state.busy || state.maintenanceBusy || !canManageUnused();
+            if (findUnusedBtn) {
+                findUnusedBtn.disabled = disabledAll;
+            }
+            var selectedCount = getSelectedUnusedIds().length;
+            if (removeUnusedBtn) {
+                removeUnusedBtn.disabled = disabledAll || selectedCount === 0;
+            }
+            if (unusedConfirmYes) {
+                unusedConfirmYes.disabled = disabledAll || selectedCount === 0;
+            }
+            if (unusedConfirmCancel) {
+                unusedConfirmCancel.disabled = state.busy || state.maintenanceBusy;
+            }
+            var restoreBtn = document.getElementById('ohc-restore-unused-btn');
+            if (restoreBtn) {
+                restoreBtn.disabled = disabledAll;
+            }
+            if (unusedSelectAll) {
+                var total = state.unusedItems.length;
+                unusedSelectAll.checked = total > 0 && selectedCount === total;
+                unusedSelectAll.indeterminate = selectedCount > 0 && selectedCount < total;
+                unusedSelectAll.disabled = disabledAll || total === 0;
+            }
+        }
+
+        function setMaintenanceBusy(busy) {
+            state.maintenanceBusy = busy;
+            updateMaintenanceButtons();
+        }
+
+        function formatCreatedForPage(item) {
+            var pid = item && item.createdByPostId ? Number(item.createdByPostId) : 0;
+            if (!pid || pid < 1) {
+                return strings.unusedCreatedForUnknown || 'Unknown';
+            }
+            if (item.createdByPostExists && item.createdByPostTitle) {
+                return fmt(
+                    strings.unusedCreatedForPageTitle || '{title} (#{id})',
+                    { title: String(item.createdByPostTitle), id: pid }
+                );
+            }
+            if (item.createdByPostExists) {
+                return fmt(
+                    strings.unusedCreatedForPageIdOnly || 'Post #{id}',
+                    { id: pid }
+                );
+            }
+            return fmt(
+                strings.unusedCreatedForPageDeleted || 'Post #{id} (deleted)',
+                { id: pid }
+            );
+        }
+
+        function hideUnusedConfirm() {
+            if (unusedConfirm) {
+                unusedConfirm.hidden = true;
+            }
+        }
+
+        function renderUnusedTable() {
+            if (!unusedResults || !unusedSummary || !unusedTableWrap || !unusedTbody) {
+                return;
+            }
+            hideUnusedConfirm();
+            while (unusedTbody.firstChild) {
+                unusedTbody.removeChild(unusedTbody.firstChild);
+            }
+
+            var items = state.unusedItems;
+            unusedResults.hidden = false;
+
+            if (items.length === 0) {
+                unusedSummary.textContent = strings.unusedNoneFound || 'No unused imported classes or variables were found.';
+                unusedTableWrap.hidden = true;
+                updateMaintenanceButtons();
+                return;
+            }
+
+            var editedCount = 0;
+            for (var i = 0; i < items.length; i++) {
+                if (items[i] && items[i].edited) {
+                    editedCount++;
+                }
+            }
+
+            var countText = items.length === 1
+                ? (strings.unusedCountSingular || '1 unused imported item found.')
+                : fmt(strings.unusedCountPlural || '{count} unused imported items found.', { count: items.length });
+            if (editedCount > 0) {
+                var editedNote = editedCount === 1
+                    ? (strings.unusedEditedNoteSingular || '(1 edited since import, unselected by default)')
+                    : fmt(strings.unusedEditedNotePlural || '({count} edited since import, unselected by default)', { count: editedCount });
+                countText += ' ' + editedNote;
+            }
+            unusedSummary.textContent = countText;
+
+            for (var r = 0; r < items.length; r++) {
+                (function (item) {
+                    var tr = document.createElement('tr');
+                    if (item.edited) {
+                        tr.className = 'ohc-unused-row-edited';
+                    }
+
+                    var tdCheck = document.createElement('td');
+                    tdCheck.className = 'ohc-col-check';
+                    var cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.className = 'ohc-unused-item-cb';
+                    cb.value = String(item.id || '');
+                    cb.checked = Boolean(state.selectedUnusedIds[item.id]);
+                    cb.setAttribute(
+                        'aria-label',
+                        fmt(strings.unusedSelectCheckboxLabel || 'Select {name}', { name: String(item.name || item.id || '') })
+                    );
+                    cb.addEventListener('change', function () {
+                        if (cb.checked) {
+                            state.selectedUnusedIds[item.id] = true;
+                        } else {
+                            delete state.selectedUnusedIds[item.id];
+                        }
+                        hideUnusedConfirm();
+                        updateMaintenanceButtons();
+                    });
+                    tdCheck.appendChild(cb);
+                    tr.appendChild(tdCheck);
+
+                    var tdName = document.createElement('td');
+                    var code = document.createElement('code');
+                    code.textContent = String(item.name || item.id || '');
+                    tdName.appendChild(code);
+                    if (item.kind === 'variable') {
+                        var badge = document.createElement('span');
+                        badge.className = 'ohc-unused-kind-badge';
+                        badge.textContent = ' ' + (strings.unusedVariableBadge || '(variable)');
+                        tdName.appendChild(badge);
+                    }
+                    tr.appendChild(tdName);
+
+                    var tdPage = document.createElement('td');
+                    tdPage.textContent = formatCreatedForPage(item);
+                    tr.appendChild(tdPage);
+
+                    var tdEdited = document.createElement('td');
+                    tdEdited.textContent = item.edited
+                        ? (strings.unusedEditedYes || 'Yes')
+                        : (strings.unusedEditedNo || 'No');
+                    tr.appendChild(tdEdited);
+
+                    unusedTbody.appendChild(tr);
+                })(items[r]);
+            }
+
+            unusedTableWrap.hidden = false;
+            updateMaintenanceButtons();
+        }
+
+        function renderMaintenanceResult(message, isError, notices, showUndo) {
+            if (!maintenanceResult) return;
+            while (maintenanceResult.firstChild) {
+                maintenanceResult.removeChild(maintenanceResult.firstChild);
+            }
+            var box = document.createElement('div');
+            box.className = 'ohc-result-box' + (isError ? ' is-error' : '');
+
+            var p = document.createElement('p');
+            p.textContent = String(message || '');
+            box.appendChild(p);
+
+            if (Array.isArray(notices) && notices.length > 0) {
+                var ul = document.createElement('ul');
+                ul.className = 'ohc-report-list';
+                for (var i = 0; i < notices.length; i++) {
+                    var li = document.createElement('li');
+                    li.textContent = String(notices[i]);
+                    ul.appendChild(li);
+                }
+                box.appendChild(ul);
+            }
+
+            if (showUndo) {
+                var actions = document.createElement('div');
+                actions.className = 'ohc-result-actions';
+                var undoBtn = document.createElement('button');
+                undoBtn.type = 'button';
+                undoBtn.id = 'ohc-restore-unused-btn';
+                undoBtn.className = 'button button-secondary';
+                undoBtn.textContent = strings.unusedUndoRemoval || 'Undo removal';
+                undoBtn.addEventListener('click', function () {
+                    handleRestoreUnused();
+                });
+                actions.appendChild(undoBtn);
+                box.appendChild(actions);
+            }
+
+            maintenanceResult.appendChild(box);
+            maintenanceResult.hidden = false;
+            updateMaintenanceButtons();
+        }
+
+        async function handleFindUnused() {
+            if (!canManageUnused()) return;
+            setMaintenanceBusy(true);
+            hideUnusedConfirm();
+            setMaintenanceStatus(strings.maintenanceScanning || 'Scanning for unused imported classes…', false);
+            try {
+                var res = await postAjax('oxy_html_unused_selectors_preview', {});
+                var data = (res.json && res.json.data) ? res.json.data : {};
+                if (res.json && res.json.success) {
+                    var items = Array.isArray(data.items) ? data.items : [];
+                    state.unusedItems = items;
+                    state.selectedUnusedIds = {};
+                    for (var i = 0; i < items.length; i++) {
+                        if (items[i] && items[i].id && items[i].selectedByDefault && !items[i].edited) {
+                            state.selectedUnusedIds[items[i].id] = true;
+                        }
+                    }
+                    setMaintenanceStatus('', false);
+                    renderUnusedTable();
+                } else {
+                    var errMsg = (strings.maintenanceScanFailed || 'Could not scan for unused classes:') + ' ' + (data.error || strings.unknownError || 'Unknown error');
+                    setMaintenanceStatus(errMsg, true);
+                }
+            } catch (err) {
+                setMaintenanceStatus(
+                    (strings.maintenanceScanFailed || 'Could not scan for unused classes:') + ' ' + (err && err.message ? err.message : String(err)),
+                    true
+                );
+            } finally {
+                setMaintenanceBusy(false);
+            }
+        }
+
+        function handlePromptRemoveUnused() {
+            var selectedIds = getSelectedUnusedIds();
+            if (selectedIds.length === 0 || !unusedConfirm || !unusedConfirmText) {
+                return;
+            }
+            var selectedSet = {};
+            for (var i = 0; i < selectedIds.length; i++) {
+                selectedSet[selectedIds[i]] = true;
+            }
+            var editedSelected = 0;
+            for (var j = 0; j < state.unusedItems.length; j++) {
+                var it = state.unusedItems[j];
+                if (it && selectedSet[it.id] && it.edited) {
+                    editedSelected++;
+                }
+            }
+
+            var promptText = selectedIds.length === 1
+                ? (strings.unusedConfirmPromptSingular || 'Remove 1 selected unused item from Oxygen? You can undo the last removal immediately afterward.')
+                : fmt(
+                    strings.unusedConfirmPromptPlural || 'Remove {count} selected unused items from Oxygen? You can undo the last removal immediately afterward.',
+                    { count: selectedIds.length }
+                );
+            if (editedSelected > 0) {
+                promptText += ' ' + (editedSelected === 1
+                    ? (strings.unusedConfirmIncludesEditedSingular || 'Includes 1 item edited since import.')
+                    : fmt(strings.unusedConfirmIncludesEditedPlural || 'Includes {count} items edited since import.', { count: editedSelected })
+                );
+            }
+            unusedConfirmText.textContent = promptText;
+            unusedConfirm.hidden = false;
+            updateMaintenanceButtons();
+        }
+
+        async function handleConfirmRemoveUnused() {
+            var selectedIds = getSelectedUnusedIds();
+            if (selectedIds.length === 0) return;
+
+            setMaintenanceBusy(true);
+            hideUnusedConfirm();
+            setMaintenanceStatus(strings.unusedRemoving || 'Removing selected unused classes…', false);
+            try {
+                var res = await postAjax('oxy_html_unused_selectors_remove', {
+                    data: JSON.stringify({ ids: selectedIds })
+                });
+                var data = (res.json && res.json.data) ? res.json.data : {};
+                if (res.json && res.json.success) {
+                    var removedList = Array.isArray(data.removed) ? data.removed : [];
+                    var removedCount = Number(data.removedCount) || removedList.length;
+                    var removedIdMap = {};
+                    for (var i = 0; i < removedList.length; i++) {
+                        if (removedList[i] && removedList[i].id) {
+                            removedIdMap[removedList[i].id] = true;
+                            delete state.selectedUnusedIds[removedList[i].id];
+                        }
+                    }
+                    state.unusedItems = state.unusedItems.filter(function (item) {
+                        return !(item && item.id && removedIdMap[item.id]);
+                    });
+                    renderUnusedTable();
+                    setMaintenanceStatus('', false);
+
+                    var msg;
+                    if (removedCount === 0) {
+                        msg = strings.unusedNoneRemoved || 'No items were removed because the selected items are now in use or already gone.';
+                    } else if (removedCount === 1) {
+                        msg = strings.unusedRemovedSingular || 'Removed 1 unused imported item from Oxygen.';
+                    } else {
+                        msg = fmt(strings.unusedRemovedPlural || 'Removed {count} unused imported items from Oxygen.', { count: removedCount });
+                    }
+                    renderMaintenanceResult(
+                        msg,
+                        false,
+                        Array.isArray(data.notices) ? data.notices : [],
+                        Boolean(data.canRestore && removedCount > 0)
+                    );
+                } else {
+                    var failMsg = (strings.unusedRemoveFailed || 'Removal failed:') + ' ' + (data.error || strings.unknownError || 'Unknown error');
+                    setMaintenanceStatus(failMsg, true);
+                    renderMaintenanceResult(failMsg, true, [], false);
+                }
+            } catch (err) {
+                var errMsg = (strings.unusedRemoveFailed || 'Removal failed:') + ' ' + (err && err.message ? err.message : String(err));
+                setMaintenanceStatus(errMsg, true);
+                renderMaintenanceResult(errMsg, true, [], false);
+            } finally {
+                setMaintenanceBusy(false);
+            }
+        }
+
+        async function handleRestoreUnused() {
+            setMaintenanceBusy(true);
+            setMaintenanceStatus(strings.unusedRestoring || 'Restoring removed classes…', false);
+            try {
+                var res = await postAjax('oxy_html_unused_selectors_restore', {});
+                var data = (res.json && res.json.data) ? res.json.data : {};
+                if (res.json && res.json.success) {
+                    var restoredCount = Number(data.restoredCount) || 0;
+                    var msg = restoredCount === 1
+                        ? (strings.unusedRestoredSingular || 'Restored 1 item from the last cleanup.')
+                        : fmt(strings.unusedRestoredPlural || 'Restored {count} items from the last cleanup.', { count: restoredCount });
+                    setMaintenanceStatus('', false);
+                    renderMaintenanceResult(msg, false, Array.isArray(data.notices) ? data.notices : [], false);
+                } else {
+                    var failMsg = (strings.unusedRestoreFailed || 'Restore failed:') + ' ' + (data.error || strings.unknownError || 'Unknown error');
+                    setMaintenanceStatus(failMsg, true);
+                    renderMaintenanceResult(failMsg, true, [], false);
+                }
+            } catch (err) {
+                var errMsg = (strings.unusedRestoreFailed || 'Restore failed:') + ' ' + (err && err.message ? err.message : String(err));
+                setMaintenanceStatus(errMsg, true);
+                renderMaintenanceResult(errMsg, true, [], false);
+            } finally {
+                setMaintenanceBusy(false);
+            }
         }
 
         function onTargetChanged() {
@@ -480,7 +873,7 @@
                 if (previewFrame) {
                     previewFrame.srcdoc = compiled.previewDocument;
                 }
-                reportUi.renderAnalysisReport(reportContainer, compiled.report, strings, compiled.facts);
+                reportUi.renderAnalysisReport(reportContainer, compiled.report, strings, compiled.facts, siteInfo.breakpoints);
                 var failedRes = (compiled.report && Array.isArray(compiled.report.failedResources))
                     ? compiled.report.failedResources
                     : [];
@@ -837,7 +1230,54 @@
             handleImport(false);
         });
 
+        if (findUnusedBtn) {
+            findUnusedBtn.addEventListener('click', function () {
+                handleFindUnused();
+            });
+        }
+
+        if (unusedSelectAll) {
+            unusedSelectAll.addEventListener('change', function () {
+                var checkAll = Boolean(unusedSelectAll.checked);
+                state.selectedUnusedIds = {};
+                if (checkAll) {
+                    for (var i = 0; i < state.unusedItems.length; i++) {
+                        if (state.unusedItems[i] && state.unusedItems[i].id) {
+                            state.selectedUnusedIds[state.unusedItems[i].id] = true;
+                        }
+                    }
+                }
+                if (unusedTbody) {
+                    var boxes = unusedTbody.querySelectorAll('.ohc-unused-item-cb');
+                    for (var j = 0; j < boxes.length; j++) {
+                        boxes[j].checked = checkAll;
+                    }
+                }
+                hideUnusedConfirm();
+                updateMaintenanceButtons();
+            });
+        }
+
+        if (removeUnusedBtn) {
+            removeUnusedBtn.addEventListener('click', function () {
+                handlePromptRemoveUnused();
+            });
+        }
+
+        if (unusedConfirmYes) {
+            unusedConfirmYes.addEventListener('click', function () {
+                handleConfirmRemoveUnused();
+            });
+        }
+
+        if (unusedConfirmCancel) {
+            unusedConfirmCancel.addEventListener('click', function () {
+                hideUnusedConfirm();
+            });
+        }
+
         updateImportButtonState();
+        updateMaintenanceButtons();
     }
 
     var appApi = {

@@ -32,6 +32,9 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
     /** @var list<string>|null */
     public ?array $allowedPostTypes = null;
 
+    /** Optional override for Oxygen design-store capability check; null falls back to manage_options. */
+    public ?bool $canManageDesignStore = null;
+
     /** @var array<int, array<string, mixed>> */
     public array $trees = [];
 
@@ -165,6 +168,14 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
         }
         $filtered = array_values(array_filter($defaults, static fn (string $t): bool => post_type_exists($t)));
         return $filtered !== [] ? $filtered : ['page', 'post'];
+    }
+
+    public function canManageDesignStore(): bool
+    {
+        if ($this->canManageDesignStore !== null) {
+            return $this->canManageDesignStore;
+        }
+        return function_exists('current_user_can') && current_user_can('manage_options');
     }
 
     public function withDesignLock(callable $callback): mixed
@@ -455,6 +466,14 @@ final class FakeOxygenRuntime implements OxygenRuntimeInterface
         foreach ($this->trees as $pid => $tree) {
             if ($pid === $excludePostId) {
                 continue;
+            }
+            if (isset($GLOBALS['__wp_posts'][$pid]) && is_object($GLOBALS['__wp_posts'][$pid])) {
+                $postObj = $GLOBALS['__wp_posts'][$pid];
+                $postType = is_string($postObj->post_type ?? null) ? $postObj->post_type : '';
+                $postStatus = is_string($postObj->post_status ?? null) ? $postObj->post_status : '';
+                if ($postType === 'revision' || $postStatus === 'auto-draft') {
+                    continue;
+                }
             }
             $rawTree = wp_json_encode($tree);
             if (!is_string($rawTree) || $rawTree === '') {

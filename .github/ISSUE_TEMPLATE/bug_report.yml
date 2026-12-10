@@ -32,7 +32,7 @@ body:
       label: Steps to reproduce
       description: Provide exact steps. If the bug depends on Builder actions, include open, edit, save, and reopen steps.
       placeholder: |
-        1. Open Tools -> Oxygen HTML Converter
+        1. Open Tools -> HTML Importer for Oxygen
         2. Paste the attached HTML
         3. Import into Oxygen Builder
         4. Save and reopen the page

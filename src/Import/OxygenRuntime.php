@@ -18,6 +18,8 @@ use WP_Error;
  */
 final class OxygenRuntime implements OxygenRuntimeInterface
 {
+    public const MIN_WP_VERSION = '6.9';
+    public const MIN_PHP_VERSION = '8.2.0';
     public const MIN_OXYGEN_VERSION = '6.2.0';
     public const CSS_CODE_ELEMENT_TYPE = 'OxygenElements\\CssCode';
 
@@ -59,6 +61,12 @@ final class OxygenRuntime implements OxygenRuntimeInterface
         'OxygenElements\\ContainerLink' => true,
     ];
 
+    public function __construct(
+        private readonly ?string $wpVersionOverride = null,
+        private readonly ?string $phpVersionOverride = null,
+    ) {
+    }
+
     public function version(): ?string
     {
         if (defined('__BREAKDANCE_VERSION') && is_string(__BREAKDANCE_VERSION) && trim(__BREAKDANCE_VERSION) !== '') {
@@ -77,49 +85,69 @@ final class OxygenRuntime implements OxygenRuntimeInterface
 
     public function unsupportedReason(): ?string
     {
-        $hasPlugin = defined('__BREAKDANCE_PLUGIN_FILE__') || defined('__BREAKDANCE_VERSION') || defined('BREAKDANCE_VERSION');
-        if (!$hasPlugin || !defined('BREAKDANCE_MODE')) {
-            return __('Oxygen Builder is not active.', 'oxygen-html-converter');
+        $missing = [];
+
+        $wpVersion = $this->wpVersionOverride;
+        if ($wpVersion === null && isset($GLOBALS['wp_version']) && is_string($GLOBALS['wp_version']) && trim($GLOBALS['wp_version']) !== '') {
+            $wpVersion = trim($GLOBALS['wp_version']);
         }
-        if (BREAKDANCE_MODE !== 'oxygen') {
-            return __('Oxygen Builder must be running in Oxygen mode (Breakdance mode is not supported).', 'oxygen-html-converter');
+        if ($wpVersion !== null && version_compare($wpVersion, self::MIN_WP_VERSION, '<')) {
+            $missing[] = sprintf(
+                /* translators: 1: minimum required WordPress version, 2: detected WordPress version. */
+                __('WordPress %1$s or newer is required (detected %2$s).', 'oxygen-html-converter'),
+                self::MIN_WP_VERSION,
+                $wpVersion
+            );
         }
 
-        $version = $this->version();
-        if ($version === null || version_compare($version, self::MIN_OXYGEN_VERSION, '<')) {
-            return sprintf(
-                /* translators: 1: minimum required Oxygen version, 2: detected Oxygen version. */
-                __('Oxygen Builder %1$s or newer is required (detected %2$s).', 'oxygen-html-converter'),
-                self::MIN_OXYGEN_VERSION,
-                $version ?? __('unknown', 'oxygen-html-converter')
+        $phpVersion = $this->phpVersionOverride ?? PHP_VERSION;
+        if (version_compare($phpVersion, self::MIN_PHP_VERSION, '<')) {
+            $missing[] = sprintf(
+                /* translators: 1: minimum required PHP version, 2: detected PHP version. */
+                __('PHP %1$s or newer is required (detected %2$s).', 'oxygen-html-converter'),
+                '8.2',
+                $phpVersion
             );
         }
 
         if (!class_exists(DOMDocument::class) || !extension_loaded('libxml')) {
-            return __('The PHP "dom" and "libxml" extensions are required to import HTML.', 'oxygen-html-converter');
+            $missing[] = __('The PHP "dom" and "libxml" extensions are required to import HTML.', 'oxygen-html-converter');
         }
 
-        if (function_exists('\Breakdance\Admin\SettingsPage\AgentsAndMcpTab\isMcpEnabled') && !\Breakdance\Admin\SettingsPage\AgentsAndMcpTab\isMcpEnabled()) {
-            return __('Oxygen\'s "Agents & MCP" access is disabled. Enable it in Oxygen → Settings → Agents & MCP to use the importer.', 'oxygen-html-converter');
+        $hasPlugin = defined('__BREAKDANCE_PLUGIN_FILE__') || defined('__BREAKDANCE_VERSION') || defined('BREAKDANCE_VERSION');
+        if (!$hasPlugin || !defined('BREAKDANCE_MODE')) {
+            $missing[] = __('Oxygen Builder 6.2 or newer is not active.', 'oxygen-html-converter');
+        } elseif (BREAKDANCE_MODE !== 'oxygen') {
+            $missing[] = __('Oxygen Builder must be running in Oxygen mode (Breakdance mode is not supported).', 'oxygen-html-converter');
+        } else {
+            $version = $this->version();
+            if ($version === null || version_compare($version, self::MIN_OXYGEN_VERSION, '<')) {
+                $missing[] = sprintf(
+                    /* translators: 1: minimum required Oxygen version, 2: detected Oxygen version. */
+                    __('Oxygen Builder %1$s or newer is required (detected %2$s). Oxygen 6.1 and older are not supported (use 0.9.x there).', 'oxygen-html-converter'),
+                    self::MIN_OXYGEN_VERSION,
+                    $version ?? __('unknown', 'oxygen-html-converter')
+                );
+            } elseif (function_exists('\Breakdance\Admin\SettingsPage\AgentsAndMcpTab\isMcpEnabled') && !\Breakdance\Admin\SettingsPage\AgentsAndMcpTab\isMcpEnabled()) {
+                $missing[] = __('Oxygen\'s "Agents & MCP" setting is disabled. Enable it in Oxygen → Settings → Agents & MCP to use the importer.', 'oxygen-html-converter');
+            } elseif (!function_exists('breakdance_mcp_with_design_lock')) {
+                $missing[] = __('Oxygen\'s design-store lock API is unavailable. Enable "Agents & MCP" in Oxygen → Settings → Agents & MCP.', 'oxygen-html-converter');
+            } elseif (!$this->hasAbilityEntryPoint() && !$this->hasLockedFunctionEntryPoint()) {
+                $missing[] = __('Oxygen\'s first-party html-to-page importer is unavailable. Enable "Agents & MCP" in Oxygen → Settings → Agents & MCP.', 'oxygen-html-converter');
+            } elseif (
+                !function_exists('\Breakdance\Data\get_tree')
+                || (!function_exists('breakdance_mcp_save_tree') && !function_exists('\Breakdance\Data\save_document'))
+                || !function_exists('\Breakdance\BreakdanceOxygen\Selectors\getOxySelectors')
+                || !function_exists('\Breakdance\BreakdanceOxygen\Selectors\saveSelectors')
+                || !function_exists('\Breakdance\Variables\getVariables')
+                || !function_exists('\Breakdance\Variables\saveVariables')
+            ) {
+                $missing[] = __('Required Oxygen Builder tree or design-store APIs are unavailable.', 'oxygen-html-converter');
+            }
         }
 
-        if (!function_exists('breakdance_mcp_with_design_lock')) {
-            return __('Oxygen\'s design-store lock API is unavailable. Ensure "Agents & MCP" access is enabled in Oxygen settings.', 'oxygen-html-converter');
-        }
-
-        if (!$this->hasAbilityEntryPoint() && !$this->hasLockedFunctionEntryPoint()) {
-            return __('Oxygen\'s first-party html-to-page importer is unavailable. Ensure "Agents & MCP" access is enabled in Oxygen settings.', 'oxygen-html-converter');
-        }
-
-        if (
-            !function_exists('\Breakdance\Data\get_tree')
-            || (!function_exists('breakdance_mcp_save_tree') && !function_exists('\Breakdance\Data\save_document'))
-            || !function_exists('\Breakdance\BreakdanceOxygen\Selectors\getOxySelectors')
-            || !function_exists('\Breakdance\BreakdanceOxygen\Selectors\saveSelectors')
-            || !function_exists('\Breakdance\Variables\getVariables')
-            || !function_exists('\Breakdance\Variables\saveVariables')
-        ) {
-            return __('Required Oxygen Builder tree or design-store APIs are unavailable.', 'oxygen-html-converter');
+        if ($missing !== []) {
+            return implode(' ', $missing);
         }
 
         return null;
@@ -295,6 +323,17 @@ final class OxygenRuntime implements OxygenRuntimeInterface
         }
 
         return $allowed !== [] ? $allowed : ['page', 'post'];
+    }
+
+    public function canManageDesignStore(): bool
+    {
+        if (function_exists('\Breakdance\Permissions\hasMinimumPermission')) {
+            return (bool) \Breakdance\Permissions\hasMinimumPermission('full');
+        }
+        if (function_exists('current_user_can')) {
+            return current_user_can('manage_options');
+        }
+        return false;
     }
 
     /**
@@ -596,8 +635,17 @@ final class OxygenRuntime implements OxygenRuntimeInterface
 
         if (isset($GLOBALS['__wp_post_meta']) && is_array($GLOBALS['__wp_post_meta'])) {
             foreach ($GLOBALS['__wp_post_meta'] as $rawPostId => $meta) {
-                if (!is_numeric($rawPostId) || (int) $rawPostId === $excludePostId || !is_array($meta)) {
+                $pid = is_numeric($rawPostId) ? (int) $rawPostId : 0;
+                if ($pid < 1 || $pid === $excludePostId || !is_array($meta)) {
                     continue;
+                }
+                if (isset($GLOBALS['__wp_posts'][$pid]) && is_object($GLOBALS['__wp_posts'][$pid])) {
+                    $postObj = $GLOBALS['__wp_posts'][$pid];
+                    $postType = is_string($postObj->post_type ?? null) ? $postObj->post_type : '';
+                    $postStatus = is_string($postObj->post_status ?? null) ? $postObj->post_status : '';
+                    if ($postType === 'revision' || $postStatus === 'auto-draft') {
+                        continue;
+                    }
                 }
                 $rawTree = $meta[$metaKey] ?? null;
                 if (is_array($rawTree)) {

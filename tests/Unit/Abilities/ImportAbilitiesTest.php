@@ -72,8 +72,10 @@ final class ImportAbilitiesTest extends TestCase
         $this->assertArrayHasKey(ImportAbilities::CATEGORY, $GLOBALS['__wp_registered_ability_categories']);
         $this->assertArrayHasKey(ImportAbilities::ABILITY_IMPORT_COMPILED, $GLOBALS['__wp_registered_abilities']);
         $this->assertArrayHasKey(ImportAbilities::ABILITY_UNDO_IMPORT, $GLOBALS['__wp_registered_abilities']);
+        $this->assertArrayHasKey(ImportAbilities::ABILITY_LIST_UNUSED_CLASSES, $GLOBALS['__wp_registered_abilities']);
+        $this->assertArrayHasKey(ImportAbilities::ABILITY_REMOVE_UNUSED_CLASSES, $GLOBALS['__wp_registered_abilities']);
 
-        foreach ([ImportAbilities::ABILITY_IMPORT_COMPILED, ImportAbilities::ABILITY_UNDO_IMPORT] as $name) {
+        foreach ([ImportAbilities::ABILITY_IMPORT_COMPILED, ImportAbilities::ABILITY_UNDO_IMPORT, ImportAbilities::ABILITY_REMOVE_UNUSED_CLASSES] as $name) {
             $def = $GLOBALS['__wp_registered_abilities'][$name];
             $this->assertSame(ImportAbilities::CATEGORY, $def['category']);
             $this->assertTrue($def['meta']['mcp']['public']);
@@ -82,6 +84,17 @@ final class ImportAbilitiesTest extends TestCase
             $this->assertIsCallable($def['permission_callback']);
             $this->assertIsCallable($def['execute_callback']);
         }
+
+        $listDef = $GLOBALS['__wp_registered_abilities'][ImportAbilities::ABILITY_LIST_UNUSED_CLASSES];
+        $this->assertSame(ImportAbilities::CATEGORY, $listDef['category']);
+        $this->assertTrue($listDef['meta']['mcp']['public']);
+        $this->assertTrue($listDef['meta']['annotations']['readonly']);
+        $this->assertFalse($listDef['meta']['annotations']['destructive']);
+        $this->assertIsCallable($listDef['permission_callback']);
+        $this->assertIsCallable($listDef['execute_callback']);
+
+        $removeDef = $GLOBALS['__wp_registered_abilities'][ImportAbilities::ABILITY_REMOVE_UNUSED_CLASSES];
+        $this->assertSame(['ids'], $removeDef['input_schema']['required']);
     }
 
     public function testPermissionCallbackEnforcesCapabilityUnfilteredHtmlAndEditPost(): void
@@ -154,5 +167,52 @@ final class ImportAbilitiesTest extends TestCase
         $unsupported = $this->abilities->executeImportCompiled(['html' => '<div>Hi</div>']);
         $this->assertInstanceOf(WP_Error::class, $unsupported);
         $this->assertStringContainsString('MCP is disabled', $unsupported->get_error_message());
+    }
+
+    public function testListAndRemoveUnusedClassesAbilitiesAndPermissions(): void
+    {
+        $rec = [
+            'id' => 'sel-ab-1',
+            'name' => 'ohc-ability-orphan',
+            'type' => 'class',
+            'collection' => 'Imported HTML',
+            'properties' => ['breakpoint_base' => ['opacity' => '1']],
+            'children' => [],
+        ];
+        $this->runtime->designStore['selectors'] = [$rec];
+        $this->journal->recordSelectorsInRegistry([
+            'ohc-ability-orphan' => ['id' => 'sel-ab-1', 'hash' => ImportJournal::hashValue($rec), 'cssHash' => '', 'createdByPostId' => 77],
+        ]);
+
+        // Permission check enforces required capability, unfiltered_html, and Oxygen design capability.
+        $this->assertTrue($this->abilities->canExecuteCleanup());
+
+        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'unfiltered_html';
+        $this->assertFalse($this->abilities->canExecuteCleanup());
+
+        $GLOBALS['__wp_current_user_can'] = true;
+        $this->runtime->canManageDesignStore = false;
+        $this->assertFalse($this->abilities->canExecuteCleanup());
+
+        $this->runtime->canManageDesignStore = null;
+
+        // Read-only list ability returns unused class without removing it.
+        $listed = $this->abilities->executeListUnusedClasses([]);
+        $this->assertIsArray($listed);
+        $this->assertTrue($listed['success']);
+        $this->assertSame(1, $listed['count']);
+        $this->assertSame('sel-ab-1', $listed['items'][0]['id']);
+        $this->assertCount(1, $this->runtime->designStore['selectors']);
+
+        // Remove ability rejects empty/missing ids.
+        $emptyErr = $this->abilities->executeRemoveUnusedClasses(['ids' => []]);
+        $this->assertInstanceOf(WP_Error::class, $emptyErr);
+
+        // Explicit ids removes only the requested unused class.
+        $removed = $this->abilities->executeRemoveUnusedClasses(['ids' => ['sel-ab-1']]);
+        $this->assertIsArray($removed);
+        $this->assertTrue($removed['success']);
+        $this->assertSame(1, $removed['removedCount']);
+        $this->assertSame([], $this->runtime->designStore['selectors']);
     }
 }

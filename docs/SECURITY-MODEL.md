@@ -1,6 +1,6 @@
 # Security Model
 
-Oxygen HTML Converter treats all pasted, uploaded, or agent-supplied HTML and CSS as untrusted input at both client and server boundaries. This document states the exact guarantees enforced by the plugin and the explicit boundaries of what browser sandboxing does **not** prevent.
+HTML Importer for Oxygen treats all pasted, uploaded, or agent-supplied HTML and CSS as untrusted input at both client and server boundaries. This document states the exact guarantees enforced by the plugin and the explicit boundaries of what browser sandboxing does **not** prevent.
 
 ## 1. Two-Stage Browser Sandbox (Analysis & Preview)
 

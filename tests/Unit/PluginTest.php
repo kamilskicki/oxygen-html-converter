@@ -47,6 +47,9 @@ final class PluginTest extends TestCase
         $this->assertArrayHasKey('wp_ajax_oxy_html_undo_import', $GLOBALS['__test_wp_filters']);
         $this->assertArrayHasKey('wp_ajax_oxy_html_search_targets', $GLOBALS['__test_wp_filters']);
         $this->assertArrayHasKey('wp_ajax_oxy_html_site_info', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayHasKey('wp_ajax_oxy_html_unused_selectors_preview', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayHasKey('wp_ajax_oxy_html_unused_selectors_remove', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayHasKey('wp_ajax_oxy_html_unused_selectors_restore', $GLOBALS['__test_wp_filters']);
         $this->assertArrayHasKey('wp_abilities_api_categories_init', $GLOBALS['__test_wp_filters']);
         $this->assertArrayHasKey('wp_abilities_api_init', $GLOBALS['__test_wp_filters']);
 
@@ -70,7 +73,13 @@ final class PluginTest extends TestCase
         $notices = (string) ob_get_clean();
 
         $this->assertStringContainsString('notice-error', $notices);
+        $this->assertStringContainsString('HTML Importer for Oxygen:', $notices);
         $this->assertStringContainsString('Oxygen Builder 6.2.0 or newer is required (detected 6.1.3).', $notices);
+        $this->assertStringContainsString('WordPress 6.9+', $notices);
+        $this->assertStringContainsString('PHP 8.2+', $notices);
+        $this->assertStringContainsString('Agents & MCP', $notices);
+        $this->assertStringContainsString('0.9.x', $notices);
+        $this->assertStringContainsString('Chromium-based browser', $notices);
     }
 
     public function testHidesUnsupportedNoticeFromUsersWithoutRequiredCapability(): void
@@ -135,7 +144,8 @@ final class PluginTest extends TestCase
         $notices = (string) ob_get_clean();
 
         $this->assertStringContainsString('notice-warning', $notices);
-        $this->assertStringContainsString('0.9.x version of Oxygen HTML Converter Pro', $notices);
+        $this->assertStringContainsString('HTML Importer for Oxygen:', $notices);
+        $this->assertStringContainsString('0.9.x version of the legacy Pro add-on', $notices);
 
         // Hidden for unauthorized users.
         $GLOBALS['__wp_current_user_can'] = false;

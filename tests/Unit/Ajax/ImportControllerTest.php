@@ -70,6 +70,9 @@ final class ImportControllerTest extends TestCase
         $this->assertArrayHasKey('wp_ajax_oxy_html_undo_import', $GLOBALS['__test_wp_filters']);
         $this->assertArrayHasKey('wp_ajax_oxy_html_search_targets', $GLOBALS['__test_wp_filters']);
         $this->assertArrayHasKey('wp_ajax_oxy_html_site_info', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayHasKey('wp_ajax_oxy_html_unused_selectors_preview', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayHasKey('wp_ajax_oxy_html_unused_selectors_remove', $GLOBALS['__test_wp_filters']);
+        $this->assertArrayHasKey('wp_ajax_oxy_html_unused_selectors_restore', $GLOBALS['__test_wp_filters']);
     }
 
     public function testRejectsInvalidNonceAndInsufficientCapabilityWith403(): void
@@ -292,5 +295,75 @@ final class ImportControllerTest extends TestCase
         $this->assertTrue($second['success']);
         $this->assertSame($first['data']['postId'], $second['data']['postId']);
         $this->assertCount(1, $GLOBALS['__wp_posts']);
+    }
+
+    public function testUnusedSelectorsAjaxPreviewRemoveRestoreAndAuthFailures(): void
+    {
+        $rec = [
+            'id' => 'sel-ajax-1',
+            'name' => 'ohc-ajax-orphan',
+            'type' => 'class',
+            'collection' => 'Imported HTML',
+            'properties' => ['breakpoint_base' => ['typography' => ['color' => '#333']]],
+            'children' => [],
+        ];
+        $this->runtime->designStore['selectors'] = [$rec];
+        $this->journal->recordSelectorsInRegistry([
+            'ohc-ajax-orphan' => ['id' => 'sel-ajax-1', 'hash' => ImportJournal::hashValue($rec), 'cssHash' => '', 'createdByPostId' => 88],
+        ]);
+
+        // Nonce failure returns 403 on all 3 maintenance endpoints.
+        $GLOBALS['__wp_check_ajax_referer'] = false;
+        $this->controller->handleUnusedSelectorsPreview();
+        $this->assertFalse($GLOBALS['__wp_send_json_last']['success']);
+        $this->assertSame(403, $GLOBALS['__wp_send_json_last']['status_code']);
+        $this->assertSame('invalid_nonce', $GLOBALS['__wp_send_json_last']['data']['errorCode']);
+
+        $this->controller->handleUnusedSelectorsRemove();
+        $this->assertSame(403, $GLOBALS['__wp_send_json_last']['status_code']);
+        $this->assertSame('invalid_nonce', $GLOBALS['__wp_send_json_last']['data']['errorCode']);
+
+        $this->controller->handleUnusedSelectorsRestore();
+        $this->assertSame(403, $GLOBALS['__wp_send_json_last']['status_code']);
+        $this->assertSame('invalid_nonce', $GLOBALS['__wp_send_json_last']['data']['errorCode']);
+
+        // Missing unfiltered_html returns 403 capability_denied.
+        $GLOBALS['__wp_check_ajax_referer'] = true;
+        $GLOBALS['__wp_current_user_can'] = static fn (string $cap): bool => $cap !== 'unfiltered_html';
+        $this->controller->handleUnusedSelectorsPreview();
+        $this->assertFalse($GLOBALS['__wp_send_json_last']['success']);
+        $this->assertSame(403, $GLOBALS['__wp_send_json_last']['status_code']);
+        $this->assertSame('capability_denied', $GLOBALS['__wp_send_json_last']['data']['errorCode']);
+
+        // Authorized preview -> remove -> restore round trip.
+        $GLOBALS['__wp_current_user_can'] = true;
+        $this->controller->handleUnusedSelectorsPreview();
+        $preview = $GLOBALS['__wp_send_json_last'];
+        $this->assertTrue($preview['success']);
+        $this->assertSame(1, $preview['data']['count']);
+        $this->assertSame('sel-ajax-1', $preview['data']['items'][0]['id']);
+
+        // Missing ids field rejected with 400.
+        $_POST = ['data' => (string) wp_json_encode([])];
+        $this->controller->handleUnusedSelectorsRemove();
+        $this->assertFalse($GLOBALS['__wp_send_json_last']['success']);
+        $this->assertSame(400, $GLOBALS['__wp_send_json_last']['status_code']);
+
+        // Explicit remove succeeds.
+        $_POST = ['data' => (string) wp_json_encode(['ids' => ['sel-ajax-1']])];
+        $this->controller->handleUnusedSelectorsRemove();
+        $removed = $GLOBALS['__wp_send_json_last'];
+        $this->assertTrue($removed['success']);
+        $this->assertSame(1, $removed['data']['removedCount']);
+        $this->assertTrue($removed['data']['canRestore']);
+        $this->assertSame([], $this->runtime->designStore['selectors']);
+
+        // Restore succeeds and brings record back byte-identical.
+        $_POST = [];
+        $this->controller->handleUnusedSelectorsRestore();
+        $restored = $GLOBALS['__wp_send_json_last'];
+        $this->assertTrue($restored['success']);
+        $this->assertSame(1, $restored['data']['restoredCount']);
+        $this->assertSame([$rec], $this->runtime->designStore['selectors']);
     }
 }

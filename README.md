@@ -1,17 +1,18 @@
-# Oxygen HTML Converter
+# HTML Importer for Oxygen
 
 Compile foreign HTML, CSS, and Tailwind pages in your browser into Oxygen 6.2 dialect HTML/CSS and import them natively through Oxygen Builder's own `html-to-page` importer.
 
 Imported pages are stored in Oxygen's native document tree, selectors, variables, and (when needed) a single native `OxygenElements\CssCode` element. Nothing imported by `1.0.0-beta.1` depends on this plugin at runtime.
 
+Not affiliated with or endorsed by Oxygen Builder / Soflyy.
+
 ## Requirements
 
-- WordPress **6.9+**
-- PHP **8.2+** with `dom` and `libxml` extensions
-- Oxygen Builder **6.2+** running in Oxygen mode with **Oxygen → Settings → Agents & MCP** enabled
-- **Chromium-based browser** (Chrome, Edge, Brave, Opera, or Chromium) for the **Tools → HTML to Oxygen** beta admin screen (required for deterministic CSS compilation; non-Chromium browsers show a notice and disable Analyze)
-
-Oxygen 6.1 and Breakdance mode are not supported.
+- **WordPress 6.9+**
+- **PHP 8.2+** with `dom` and `libxml` extensions
+- **Oxygen Builder 6.2+** running in Oxygen mode with **Oxygen → Settings → Agents & MCP** enabled
+- **Oxygen 6.1 and older are not supported** (use the `0.9.x` release line there; Breakdance mode is also not supported)
+- **Chromium-based browser** (Chrome, Edge, Brave, Opera, or Chromium) for the **Tools → HTML Importer for Oxygen** admin screen during the beta (required for deterministic CSS compilation; non-Chromium browsers show a notice and disable Analyze)
 
 ## What It Does
 
@@ -29,12 +30,15 @@ Oxygen 6.1 and Breakdance mode are not supported.
 - Does not generate dynamic data loops, WooCommerce templates, reusable components, or site-kit/brand libraries (use Oxygen's first-party tools for those).
 - Does not intercept `Ctrl+V` inside the Oxygen builder.
 
-## Admin Workflow (`Tools → HTML to Oxygen`)
+## Admin Workflow (`Tools → HTML Importer for Oxygen`)
 
 1. Paste HTML or upload a `.html`/`.htm` file. Optionally expand **Advanced options** (class prefix, scripts policy during analysis, strict breakpoints).
 2. Click **Analyze** to compile in the two-stage sandbox, inspect the scriptless scaled preview across `1440 / 1100 / 900 / 600 / 390px` (rendered directly from the exact frozen payload to be imported), and review the parent-verified analysis report.
 3. Choose **New draft page** or **Existing page or template** (with **Replace my previous import on this page** shown when a prior import journal exists).
 4. Click **Import into Oxygen**. On success, open **Edit in Oxygen**, **View page**, or **Undo this import**.
+5. To clean up orphaned global classes left behind after deleting imported pages, expand **Maintenance** at the bottom of the screen and click **Find unused imported classes** (preview, select, confirm removal in-page, with one-step **Undo removal**).
+
+> Deleting an imported page does not delete its classes; use **Maintenance → Find unused imported classes**.
 
 ## CLI & AI Agent Workflow
 
@@ -46,14 +50,16 @@ node bin/ohc-compile.cjs page.html --out out/ [--base-url https://example.com/] 
 
 This writes `out/dialect.html`, `out/leftover.css`, `out/compiled.html`, and `out/report.json`. By default the CLI exits non-zero if any stylesheet or allowed script fails to load (including Tailwind CDN failures); pass `--allow-failed-resources` to override. `--scripts=all` is available in the CLI only and marked **experimental**.
 
-When WordPress 6.9+ Abilities API is available, the plugin registers two MCP-exposed abilities under category `oxygen-html-converter`:
+When WordPress 6.9+ Abilities API is available, the plugin registers four MCP-exposed abilities under category `oxygen-html-converter`:
 
 - `oxygen-html-converter/import-compiled` — accepts `{ html, css, leftoverCss, report, target, options }`, sanitises on the server, imports through Oxygen's importer, stores leftover CSS in a `CssCode` element, and journals for replace/undo.
 - `oxygen-html-converter/undo-import` — accepts `{ postId, force }` and selectively reverts the last recorded import on that post.
+- `oxygen-html-converter/list-unused-classes` — read-only inspection listing plugin-created Oxygen classes and variables that are no longer referenced by any import journal, non-revision/non-auto-draft post tree (including trashed posts), or active selector rule.
+- `oxygen-html-converter/remove-unused-classes` — destructive ability accepting explicit `{ ids }` to remove verified-unused classes/variables under Oxygen's design lock, storing a one-level restore snapshot in `ohc_cleanup_snapshot`.
 
 ## Known Limits
 
-- **Browser requirement (beta)**: The **Tools → HTML to Oxygen** admin screen supports Chromium-based browsers only for the `1.0.0-beta.1` release to avoid cross-engine CSSOM/UA metric divergence.
+- **Browser requirement (beta)**: The **Tools → HTML Importer for Oxygen** admin screen supports Chromium-based browsers only for the `1.0.0-beta.1` release to avoid cross-engine CSSOM/UA metric divergence.
 - **Scripts removed**: Interactive JS behavior (counters, toggles, custom scripts) does not run on imported pages. In the admin UI, analysis supports **Tailwind + icon libraries** (default) and **None**; the CLI additionally retains `--scripts=all` as an **experimental** option.
 - **RTL & logical properties**: `dir` and `lang` from `<html>`/`<body>` are preserved onto the imported root wrapper, logical properties and RTL list indentation are handled, and `inset-inline*` rules under RTL route cleanly to `leftoverCss` where Oxygen's native mapper assumes LTR.
 - **Shadow DOM & custom elements**: Open declarative shadow roots are flattened with scoped `<style>` rules; closed shadow roots and empty custom elements emit a loud warning in the report.

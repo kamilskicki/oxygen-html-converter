@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1544 500" role="img" aria-labelledby="title desc" shape-rendering="geometricPrecision">
-  <title id="title">HTML Converter WordPress.org banner</title>
-  <desc id="desc">An HTML-to-Oxygen conversion symbol beside the HTML Converter wordmark on a clean blue gradient background.</desc>
-  <metadata>Original HTML Converter project artwork. Licensed GPL-2.0-or-later.</metadata>
+  <title id="title">HTML Importer for Oxygen WordPress.org banner</title>
+  <desc id="desc">An HTML-to-Oxygen import symbol beside the HTML Importer for Oxygen wordmark on a clean blue gradient background.</desc>
+  <metadata>Original HTML Importer for Oxygen project artwork. Licensed GPL-2.0-or-later.</metadata>
 
   <defs>
     <linearGradient id="background" x1="0" y1="0" x2="1544" y2="500" gradientUnits="userSpaceOnUse">
@@ -45,9 +45,9 @@
   <!-- Wordmark: sized to remain comfortably legible in the 772 x 250 export. -->
   <g font-family="Segoe UI, Arial, Helvetica, sans-serif">
     <text x="603" y="252" font-size="104" font-weight="750" letter-spacing="-3">
-      <tspan fill="#FFFFFF">HTML</tspan><tspan dx="22" fill="#78E7D7">Converter</tspan>
+      <tspan fill="#FFFFFF">HTML</tspan><tspan dx="22" fill="#78E7D7">Importer</tspan>
     </text>
-    <text x="610" y="326" fill="#E2E8F0" font-size="36" font-weight="450" letter-spacing=".2">HTML in. Native Oxygen out.</text>
+    <text x="610" y="326" fill="#E2E8F0" font-size="36" font-weight="450" letter-spacing=".2">For Oxygen Builder — HTML in. Native Oxygen out.</text>
   </g>
   <rect x="610" y="369" width="248" height="8" rx="4" fill="url(#rule)"/>
 </svg>

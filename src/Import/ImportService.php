@@ -186,6 +186,568 @@ final class ImportService
     }
 
     /**
+     * Find plugin-created selectors and variables that still exist in Oxygen's design
+     * store, are not used in any post's import journal, are not referenced in any
+     * non-revision, non-auto-draft post's Oxygen tree (including trashed posts), and
+     * are not referenced by any in-use selector or variable rules.
+     *
+     * Dangling registry entries pointing at records already deleted from Oxygen's store
+     * are pruned harmlessly under the design lock.
+     *
+     * @return array<string, mixed>
+     */
+    public function findUnusedImportedSelectors(): array
+    {
+        $capabilityError = $this->checkCleanupCapabilities();
+        if ($capabilityError !== null) {
+            return [
+                'success' => false,
+                'items' => [],
+                'count' => 0,
+                'selectorCount' => 0,
+                'variableCount' => 0,
+                'editedCount' => 0,
+                'prunedRegistryCount' => 0,
+                'hasUndoSnapshot' => false,
+                'error' => $capabilityError['message'],
+                'errorCode' => $capabilityError['code'],
+            ];
+        }
+
+        if (!$this->runtime->isSupported()) {
+            $reason = $this->runtime->unsupportedReason() ?? __('Oxygen Builder 6.2 or newer is required for this importer.', 'oxygen-html-converter');
+            return [
+                'success' => false,
+                'items' => [],
+                'count' => 0,
+                'selectorCount' => 0,
+                'variableCount' => 0,
+                'editedCount' => 0,
+                'prunedRegistryCount' => 0,
+                'hasUndoSnapshot' => false,
+                'error' => $reason,
+                'errorCode' => 'runtime_unsupported',
+            ];
+        }
+
+        try {
+            return $this->runtime->withDesignLock(function (): array {
+                $analysis = $this->computeUnusedDesignTokensLocked(true);
+                $items = $analysis['items'];
+                $selectorCount = 0;
+                $variableCount = 0;
+                $editedCount = 0;
+                foreach ($items as $item) {
+                    if ($item['kind'] === 'variable') {
+                        $variableCount++;
+                    } else {
+                        $selectorCount++;
+                    }
+                    if ($item['edited']) {
+                        $editedCount++;
+                    }
+                }
+
+                return [
+                    'success' => true,
+                    'items' => $items,
+                    'count' => count($items),
+                    'selectorCount' => $selectorCount,
+                    'variableCount' => $variableCount,
+                    'editedCount' => $editedCount,
+                    'prunedRegistryCount' => $analysis['prunedRegistryCount'],
+                    'hasUndoSnapshot' => $this->journal->readCleanupSnapshot() !== null,
+                    'error' => null,
+                    'errorCode' => null,
+                ];
+            });
+        } catch (Throwable $e) {
+            return [
+                'success' => false,
+                'items' => [],
+                'count' => 0,
+                'selectorCount' => 0,
+                'variableCount' => 0,
+                'editedCount' => 0,
+                'prunedRegistryCount' => 0,
+                'hasUndoSnapshot' => false,
+                'error' => $e->getMessage(),
+                'errorCode' => 'design_lock_failed',
+            ];
+        }
+    }
+
+    /**
+     * Remove a caller-selected subset of unused plugin-created selectors/variables.
+     *
+     * Re-computes the live unused set inside Oxygen's design lock and removes ONLY the
+     * intersection with `$ids`, so a stale preview can never delete a class that became
+     * used. Stores a one-level snapshot of removed records in `ohc_cleanup_snapshot`
+     * (non-autoloaded), drops removed entries from the registries, and regenerates CSS once.
+     *
+     * @param list<mixed>          $ids
+     * @param array<string, mixed> $options
+     * @return array<string, mixed>
+     */
+    public function removeUnusedImportedSelectors(array $ids, array $options = []): array
+    {
+        unset($options);
+
+        $capabilityError = $this->checkCleanupCapabilities();
+        if ($capabilityError !== null) {
+            return [
+                'success' => false,
+                'removed' => [],
+                'removedCount' => 0,
+                'removedSelectors' => 0,
+                'removedVariables' => 0,
+                'skippedIds' => [],
+                'skippedCount' => 0,
+                'canRestore' => false,
+                'notices' => [],
+                'error' => $capabilityError['message'],
+                'errorCode' => $capabilityError['code'],
+            ];
+        }
+
+        if (!$this->runtime->isSupported()) {
+            $reason = $this->runtime->unsupportedReason() ?? __('Oxygen Builder 6.2 or newer is required for this importer.', 'oxygen-html-converter');
+            return [
+                'success' => false,
+                'removed' => [],
+                'removedCount' => 0,
+                'removedSelectors' => 0,
+                'removedVariables' => 0,
+                'skippedIds' => [],
+                'skippedCount' => 0,
+                'canRestore' => false,
+                'notices' => [],
+                'error' => $reason,
+                'errorCode' => 'runtime_unsupported',
+            ];
+        }
+
+        $requestedIds = [];
+        foreach ($ids as $rawId) {
+            if (is_string($rawId)) {
+                $trimmed = trim($rawId);
+                if ($trimmed !== '') {
+                    $requestedIds[] = $trimmed;
+                }
+            }
+        }
+        $requestedIds = array_values(array_unique($requestedIds));
+
+        if ($requestedIds === []) {
+            return [
+                'success' => false,
+                'removed' => [],
+                'removedCount' => 0,
+                'removedSelectors' => 0,
+                'removedVariables' => 0,
+                'skippedIds' => [],
+                'skippedCount' => 0,
+                'canRestore' => $this->journal->readCleanupSnapshot() !== null,
+                'notices' => [],
+                'error' => __('Select at least one unused class or variable to remove.', 'oxygen-html-converter'),
+                'errorCode' => 'empty_ids',
+            ];
+        }
+
+        try {
+            return $this->runtime->withDesignLock(function () use ($requestedIds): array {
+                $analysis = $this->computeUnusedDesignTokensLocked(true);
+                $store = $analysis['store'];
+                $unusedSelectorsById = $analysis['unusedSelectorsById'];
+                $unusedVariablesById = $analysis['unusedVariablesById'];
+
+                $removeSelIds = [];
+                $removeVarIds = [];
+                $skippedIds = [];
+                $removedItems = [];
+                $selSnapshots = [];
+                $varSnapshots = [];
+                $removedSelRegKeys = [];
+                $removedVarRegKeys = [];
+
+                foreach ($requestedIds as $reqId) {
+                    if (isset($unusedSelectorsById[$reqId])) {
+                        $entry = $unusedSelectorsById[$reqId];
+                        $removeSelIds[$reqId] = true;
+                        $removedItems[] = [
+                            'id' => $reqId,
+                            'name' => $entry['name'],
+                            'kind' => 'selector',
+                        ];
+                        $selSnapshots[] = [
+                            'index' => $entry['index'],
+                            'record' => $entry['record'],
+                            'registryKey' => $entry['registryKey'],
+                            'registryEntry' => $entry['registryEntry'],
+                        ];
+                        if ($entry['registryKey'] !== '') {
+                            $removedSelRegKeys[] = $entry['registryKey'];
+                        }
+                        if ($entry['name'] !== '' && $entry['name'] !== $entry['registryKey']) {
+                            $removedSelRegKeys[] = $entry['name'];
+                        }
+                    } elseif (isset($unusedVariablesById[$reqId])) {
+                        $entry = $unusedVariablesById[$reqId];
+                        $removeVarIds[$reqId] = true;
+                        $removedItems[] = [
+                            'id' => $reqId,
+                            'name' => $entry['name'],
+                            'kind' => 'variable',
+                        ];
+                        $varSnapshots[] = [
+                            'index' => $entry['index'],
+                            'record' => $entry['record'],
+                            'registryKey' => $entry['registryKey'],
+                            'registryEntry' => $entry['registryEntry'],
+                        ];
+                        if ($entry['registryKey'] !== '') {
+                            $removedVarRegKeys[] = $entry['registryKey'];
+                        }
+                        if ($entry['name'] !== '' && $entry['name'] !== $entry['registryKey']) {
+                            $removedVarRegKeys[] = $entry['name'];
+                        }
+                    } else {
+                        $skippedIds[] = $reqId;
+                    }
+                }
+
+                $notices = [];
+                if ($skippedIds !== []) {
+                    $skippedCount = count($skippedIds);
+                    $notices[] = sprintf(
+                        /* translators: %d: number of skipped selector or variable IDs. */
+                        _n(
+                            '%d selected item is now in use or no longer removable and was skipped.',
+                            '%d selected items are now in use or no longer removable and were skipped.',
+                            $skippedCount,
+                            'oxygen-html-converter'
+                        ),
+                        $skippedCount
+                    );
+                }
+
+                if ($removeSelIds === [] && $removeVarIds === []) {
+                    return [
+                        'success' => true,
+                        'removed' => [],
+                        'removedCount' => 0,
+                        'removedSelectors' => 0,
+                        'removedVariables' => 0,
+                        'skippedIds' => $skippedIds,
+                        'skippedCount' => count($skippedIds),
+                        'canRestore' => $this->journal->readCleanupSnapshot() !== null,
+                        'notices' => $notices,
+                        'error' => null,
+                        'errorCode' => null,
+                    ];
+                }
+
+                $nextSelectors = [];
+                foreach ($store['selectors'] as $rec) {
+                    $recId = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+                    if ($recId !== '' && isset($removeSelIds[$recId])) {
+                        continue;
+                    }
+                    $nextSelectors[] = $rec;
+                }
+
+                $nextVariables = [];
+                foreach ($store['variables'] as $rec) {
+                    $recId = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+                    if ($recId !== '' && isset($removeVarIds[$recId])) {
+                        continue;
+                    }
+                    $nextVariables[] = $rec;
+                }
+
+                $snapshot = [
+                    'version' => 1,
+                    'timestamp' => time(),
+                    'userId' => function_exists('get_current_user_id') ? (int) get_current_user_id() : 0,
+                    'selectors' => $selSnapshots,
+                    'variables' => $varSnapshots,
+                ];
+
+                $savedSelectors = false;
+                $savedVariables = false;
+                try {
+                    if ($removeSelIds !== []) {
+                        $this->runtime->saveSelectors($nextSelectors, $store['selectorCollections']);
+                        $savedSelectors = true;
+                    }
+                    if ($removeVarIds !== []) {
+                        $this->runtime->saveVariables($nextVariables, $store['variableCollections']);
+                        $savedVariables = true;
+                    }
+
+                    $this->journal->saveCleanupSnapshot($snapshot);
+
+                    if ($removedSelRegKeys !== []) {
+                        $this->journal->removeSelectorsFromRegistry(array_values(array_unique($removedSelRegKeys)));
+                    }
+                    if ($removedVarRegKeys !== []) {
+                        $this->journal->removeVariablesFromRegistry(array_values(array_unique($removedVarRegKeys)));
+                    }
+
+                    $this->runtime->regenerateCss(0);
+                } catch (Throwable $e) {
+                    if ($savedSelectors) {
+                        try {
+                            $this->runtime->saveSelectors($store['selectors'], $store['selectorCollections']);
+                        } catch (Throwable) {
+                            // Best-effort rollback.
+                        }
+                    }
+                    if ($savedVariables) {
+                        try {
+                            $this->runtime->saveVariables($store['variables'], $store['variableCollections']);
+                        } catch (Throwable) {
+                            // Best-effort rollback.
+                        }
+                    }
+                    throw $e;
+                }
+
+                return [
+                    'success' => true,
+                    'removed' => $removedItems,
+                    'removedCount' => count($removedItems),
+                    'removedSelectors' => count($removeSelIds),
+                    'removedVariables' => count($removeVarIds),
+                    'skippedIds' => $skippedIds,
+                    'skippedCount' => count($skippedIds),
+                    'canRestore' => true,
+                    'snapshotTimestamp' => $snapshot['timestamp'],
+                    'notices' => $notices,
+                    'error' => null,
+                    'errorCode' => null,
+                ];
+            });
+        } catch (Throwable $e) {
+            return [
+                'success' => false,
+                'removed' => [],
+                'removedCount' => 0,
+                'removedSelectors' => 0,
+                'removedVariables' => 0,
+                'skippedIds' => [],
+                'skippedCount' => 0,
+                'canRestore' => $this->journal->readCleanupSnapshot() !== null,
+                'notices' => [],
+                'error' => $e->getMessage(),
+                'errorCode' => 'cleanup_failed',
+            ];
+        }
+    }
+
+    /**
+     * Restore the selectors and variables removed by the most recent cleanup run
+     * (`ohc_cleanup_snapshot`) byte-identically at their original indices, re-record
+     * their registry entries, clear the snapshot, and regenerate CSS once.
+     *
+     * @return array<string, mixed>
+     */
+    public function restoreLastCleanup(): array
+    {
+        $capabilityError = $this->checkCleanupCapabilities();
+        if ($capabilityError !== null) {
+            return [
+                'success' => false,
+                'restored' => [],
+                'restoredCount' => 0,
+                'restoredSelectors' => 0,
+                'restoredVariables' => 0,
+                'skipped' => [],
+                'notices' => [],
+                'error' => $capabilityError['message'],
+                'errorCode' => $capabilityError['code'],
+            ];
+        }
+
+        if (!$this->runtime->isSupported()) {
+            $reason = $this->runtime->unsupportedReason() ?? __('Oxygen Builder 6.2 or newer is required for this importer.', 'oxygen-html-converter');
+            return [
+                'success' => false,
+                'restored' => [],
+                'restoredCount' => 0,
+                'restoredSelectors' => 0,
+                'restoredVariables' => 0,
+                'skipped' => [],
+                'notices' => [],
+                'error' => $reason,
+                'errorCode' => 'runtime_unsupported',
+            ];
+        }
+
+        try {
+            return $this->runtime->withDesignLock(function (): array {
+                $snapshot = $this->journal->readCleanupSnapshot();
+                $selSnapshots = is_array($snapshot['selectors'] ?? null) ? $snapshot['selectors'] : [];
+                $varSnapshots = is_array($snapshot['variables'] ?? null) ? $snapshot['variables'] : [];
+
+                if ($snapshot === null || ($selSnapshots === [] && $varSnapshots === [])) {
+                    return [
+                        'success' => false,
+                        'restored' => [],
+                        'restoredCount' => 0,
+                        'restoredSelectors' => 0,
+                        'restoredVariables' => 0,
+                        'skipped' => [],
+                        'notices' => [],
+                        'error' => __('There is no cleanup snapshot available to restore.', 'oxygen-html-converter'),
+                        'errorCode' => 'no_cleanup_snapshot',
+                    ];
+                }
+
+                $liveStore = $this->runtime->readDesignStore();
+
+                [$nextSelectors, $nextSelCols, $restoredSelEntries, $skippedSel] = $this->reinsertCleanupSnapshots(
+                    $liveStore['selectors'],
+                    $liveStore['selectorCollections'],
+                    $selSnapshots,
+                    'name'
+                );
+
+                [$nextVariables, $nextVarCols, $restoredVarEntries, $skippedVar] = $this->reinsertCleanupSnapshots(
+                    $liveStore['variables'],
+                    $liveStore['variableCollections'],
+                    $varSnapshots,
+                    'cssVariableName'
+                );
+
+                $savedSelectors = false;
+                $savedVariables = false;
+                try {
+                    if ($restoredSelEntries !== []) {
+                        $this->runtime->saveSelectors($nextSelectors, $nextSelCols);
+                        $savedSelectors = true;
+                    }
+                    if ($restoredVarEntries !== []) {
+                        $this->runtime->saveVariables($nextVariables, $nextVarCols);
+                        $savedVariables = true;
+                    }
+
+                    $selRegRestore = [];
+                    foreach ($restoredSelEntries as $entry) {
+                        $regKey = $entry['registryKey'];
+                        $regEntry = $entry['registryEntry'];
+                        if ($regKey !== '' && is_array($regEntry) && is_string($regEntry['id'] ?? null) && is_string($regEntry['hash'] ?? null)) {
+                            $row = [
+                                'id' => $regEntry['id'],
+                                'hash' => $regEntry['hash'],
+                                'cssHash' => is_string($regEntry['cssHash'] ?? null) ? $regEntry['cssHash'] : '',
+                            ];
+                            if (isset($regEntry['createdByPostId']) && is_numeric($regEntry['createdByPostId']) && (int) $regEntry['createdByPostId'] > 0) {
+                                $row['createdByPostId'] = (int) $regEntry['createdByPostId'];
+                            }
+                            $selRegRestore[$regKey] = $row;
+                        }
+                    }
+                    if ($selRegRestore !== []) {
+                        $this->journal->recordSelectorsInRegistry($selRegRestore);
+                    }
+
+                    $varRegRestore = [];
+                    foreach ($restoredVarEntries as $entry) {
+                        $regKey = $entry['registryKey'];
+                        $regEntry = $entry['registryEntry'];
+                        if ($regKey !== '' && is_array($regEntry) && is_string($regEntry['id'] ?? null) && is_string($regEntry['hash'] ?? null)) {
+                            $row = [
+                                'id' => $regEntry['id'],
+                                'hash' => $regEntry['hash'],
+                            ];
+                            if (isset($regEntry['createdByPostId']) && is_numeric($regEntry['createdByPostId']) && (int) $regEntry['createdByPostId'] > 0) {
+                                $row['createdByPostId'] = (int) $regEntry['createdByPostId'];
+                            }
+                            $varRegRestore[$regKey] = $row;
+                        }
+                    }
+                    if ($varRegRestore !== []) {
+                        $this->journal->recordVariablesInRegistry($varRegRestore);
+                    }
+
+                    $this->journal->deleteCleanupSnapshot();
+
+                    if ($savedSelectors || $savedVariables) {
+                        $this->runtime->regenerateCss(0);
+                    }
+                } catch (Throwable $e) {
+                    if ($savedSelectors) {
+                        try {
+                            $this->runtime->saveSelectors($liveStore['selectors'], $liveStore['selectorCollections']);
+                        } catch (Throwable) {
+                            // Best-effort rollback.
+                        }
+                    }
+                    if ($savedVariables) {
+                        try {
+                            $this->runtime->saveVariables($liveStore['variables'], $liveStore['variableCollections']);
+                        } catch (Throwable) {
+                            // Best-effort rollback.
+                        }
+                    }
+                    throw $e;
+                }
+
+                $restoredItems = [];
+                foreach ($restoredSelEntries as $entry) {
+                    $restoredItems[] = [
+                        'id' => $entry['id'],
+                        'name' => $entry['name'],
+                        'kind' => 'selector',
+                    ];
+                }
+                foreach ($restoredVarEntries as $entry) {
+                    $restoredItems[] = [
+                        'id' => $entry['id'],
+                        'name' => $entry['name'],
+                        'kind' => 'variable',
+                    ];
+                }
+
+                $skipped = array_merge($skippedSel, $skippedVar);
+                $notices = [];
+                if ($skipped !== []) {
+                    $notices[] = sprintf(
+                        /* translators: %s: comma-separated list of already-present selector or variable names. */
+                        __('Skipped restoring items that already exist in Oxygen: %s', 'oxygen-html-converter'),
+                        implode(', ', $skipped)
+                    );
+                }
+
+                return [
+                    'success' => true,
+                    'restored' => $restoredItems,
+                    'restoredCount' => count($restoredItems),
+                    'restoredSelectors' => count($restoredSelEntries),
+                    'restoredVariables' => count($restoredVarEntries),
+                    'skipped' => $skipped,
+                    'notices' => $notices,
+                    'error' => null,
+                    'errorCode' => null,
+                ];
+            });
+        } catch (Throwable $e) {
+            return [
+                'success' => false,
+                'restored' => [],
+                'restoredCount' => 0,
+                'restoredSelectors' => 0,
+                'restoredVariables' => 0,
+                'skipped' => [],
+                'notices' => [],
+                'error' => $e->getMessage(),
+                'errorCode' => 'restore_failed',
+            ];
+        }
+    }
+
+    /**
      * @param array<string, mixed> $options
      */
     private function executeImportLocked(
@@ -215,6 +777,7 @@ final class ImportService
 
         $beforeStore = $this->runtime->readDesignStore();
         $beforeRegistry = $this->journal->readSelectorRegistry();
+        $beforeVarRegistry = $this->journal->readVariableRegistry();
         $allJournals = $this->journal->readAllCompleted();
         $incomingCssHashes = $this->extractSelectorCssHashes($sanitized->css);
 
@@ -521,21 +1084,28 @@ final class ImportService
 
             $registryUpdates = [];
             foreach ($diff['createdSelectors'] as $createdEntry) {
-                if ($createdEntry['name'] !== '' && isset($createdEntry['cssHash']) && $createdEntry['cssHash'] !== '') {
+                if ($createdEntry['name'] !== '') {
                     $registryUpdates[$createdEntry['name']] = [
                         'id' => $createdEntry['id'],
                         'hash' => $createdEntry['hash'],
-                        'cssHash' => $createdEntry['cssHash'],
+                        'cssHash' => is_string($createdEntry['cssHash'] ?? null) ? $createdEntry['cssHash'] : '',
+                        'createdByPostId' => $postId,
                     ];
                 }
             }
             foreach ($diff['overwrittenSelectors'] as $ovEntry) {
                 if ($ovEntry['name'] !== '' && isset($incomingCssHashes[$ovEntry['name']])) {
-                    $registryUpdates[$ovEntry['name']] = [
+                    $ovUpdate = [
                         'id' => $ovEntry['id'],
                         'hash' => $ovEntry['afterHash'],
                         'cssHash' => $incomingCssHashes[$ovEntry['name']],
                     ];
+                    if (isset($beforeRegistry[$ovEntry['name']]['createdByPostId']) && $beforeRegistry[$ovEntry['name']]['createdByPostId'] > 0) {
+                        $ovUpdate['createdByPostId'] = $beforeRegistry[$ovEntry['name']]['createdByPostId'];
+                    } else {
+                        $ovUpdate['createdByPostId'] = $postId;
+                    }
+                    $registryUpdates[$ovEntry['name']] = $ovUpdate;
                 }
             }
             if ($registryUpdates !== []) {
@@ -551,6 +1121,48 @@ final class ImportService
                 }
                 if ($prunedNames !== []) {
                     $this->journal->removeSelectorsFromRegistry($prunedNames);
+                }
+            }
+
+            $varRegistryUpdates = [];
+            foreach ($diff['createdVariables'] as $createdVarEntry) {
+                $varRegKey = $createdVarEntry['name'] !== '' ? $createdVarEntry['name'] : $createdVarEntry['id'];
+                if ($varRegKey !== '') {
+                    $varRegistryUpdates[$varRegKey] = [
+                        'id' => $createdVarEntry['id'],
+                        'hash' => $createdVarEntry['hash'],
+                        'createdByPostId' => $postId,
+                    ];
+                }
+            }
+            foreach ($diff['overwrittenVariables'] as $ovVarEntry) {
+                $varRegKey = $ovVarEntry['name'] !== '' ? $ovVarEntry['name'] : $ovVarEntry['id'];
+                if ($varRegKey !== '' && isset($beforeVarRegistry[$varRegKey])) {
+                    $varUpdate = [
+                        'id' => $ovVarEntry['id'],
+                        'hash' => $ovVarEntry['afterHash'],
+                    ];
+                    if (isset($beforeVarRegistry[$varRegKey]['createdByPostId']) && $beforeVarRegistry[$varRegKey]['createdByPostId'] > 0) {
+                        $varUpdate['createdByPostId'] = $beforeVarRegistry[$varRegKey]['createdByPostId'];
+                    }
+                    $varRegistryUpdates[$varRegKey] = $varUpdate;
+                }
+            }
+            if ($varRegistryUpdates !== []) {
+                $this->journal->recordVariablesInRegistry($varRegistryUpdates);
+            }
+            if ($prunedDuringReplace['variables'] !== []) {
+                $prunedVarNames = [];
+                foreach ($prunedDuringReplace['variables'] as $prunedVarEntry) {
+                    $pvName = is_string($prunedVarEntry['record']['cssVariableName'] ?? null) && $prunedVarEntry['record']['cssVariableName'] !== ''
+                        ? $prunedVarEntry['record']['cssVariableName']
+                        : (is_string($prunedVarEntry['record']['id'] ?? null) ? $prunedVarEntry['record']['id'] : '');
+                    if ($pvName !== '' && !isset($varRegistryUpdates[$pvName])) {
+                        $prunedVarNames[] = $pvName;
+                    }
+                }
+                if ($prunedVarNames !== []) {
+                    $this->journal->removeVariablesFromRegistry($prunedVarNames);
                 }
             }
 
@@ -592,6 +1204,7 @@ final class ImportService
                 update_post_meta($postId, LegacyStyleEmitter::PAGE_META_KEY, wp_slash($legacyPageStylesSnapshot));
             }
             $this->journal->writeSelectorRegistry($beforeRegistry);
+            $this->journal->writeVariableRegistry($beforeVarRegistry);
             $rolledBack = $this->rollbackAfterFailureLocked(
                 $postId,
                 $createdDraft,
@@ -681,9 +1294,14 @@ final class ImportService
         $remainingPostTree = $this->runtime->readTree($postId);
         /** @var list<string> $removedSelectorNames */
         $removedSelectorNames = [];
-        $diffStats = $this->revertDesignStoreDiff($record, $notices, $postId, $remainingPostTree, true, $removedSelectorNames);
+        /** @var list<string> $removedVariableNames */
+        $removedVariableNames = [];
+        $diffStats = $this->revertDesignStoreDiff($record, $notices, $postId, $remainingPostTree, true, $removedSelectorNames, $removedVariableNames);
         if ($removedSelectorNames !== []) {
             $this->journal->removeSelectorsFromRegistry($removedSelectorNames);
+        }
+        if ($removedVariableNames !== []) {
+            $this->journal->removeVariablesFromRegistry($removedVariableNames);
         }
 
         $restoredLegacyPageStyles = 0;
@@ -1606,6 +2224,7 @@ final class ImportService
      * @param array<string, mixed>|null $remainingPostTree
      * @param bool                      $checkCrossPostRefs
      * @param list<string>|null         $removedSelectorNamesOut
+     * @param list<string>|null         $removedVariableNamesOut
      * @return array<string, int>
      */
     private function revertDesignStoreDiff(
@@ -1614,7 +2233,8 @@ final class ImportService
         int $postId = 0,
         ?array $remainingPostTree = null,
         bool $checkCrossPostRefs = false,
-        ?array &$removedSelectorNamesOut = null
+        ?array &$removedSelectorNamesOut = null,
+        ?array &$removedVariableNamesOut = null
     ): array {
         $createdSel = is_array($diff['createdSelectors'] ?? null) ? $diff['createdSelectors'] : [];
         $overwrittenSel = is_array($diff['overwrittenSelectors'] ?? null) ? $diff['overwrittenSelectors'] : [];
@@ -1717,6 +2337,8 @@ final class ImportService
         }
 
         if ($hasVar) {
+            /** @var list<string> $removedVarNames */
+            $removedVarNames = [];
             [$nextVar, $changed, $stats['removedVariables'], $stats['restoredVariables'], $stats['keptEditedVariables']]
                 = $this->applySelectiveRecordRevert(
                     $liveStore['variables'],
@@ -1732,8 +2354,14 @@ final class ImportService
                     $allJournals,
                     $updatedJournals,
                     $unusedBackups,
-                    $notices
+                    $notices,
+                    $removedVarNames
                 );
+            if ($removedVariableNamesOut !== null && $removedVarNames !== []) {
+                foreach ($removedVarNames as $removedVarName) {
+                    $removedVariableNamesOut[] = $removedVarName;
+                }
+            }
             [$nextCols, $colChanged] = $this->pruneUnusedCollections($liveStore['variableCollections'], $createdVarCols, $nextVar);
             if ($changed || $colChanged) {
                 $this->runtime->saveVariables($nextVar, $nextCols);
@@ -2060,7 +2688,7 @@ final class ImportService
      * @param array<string, string>                                                $incomingCssHashes
      * @param array<string, mixed>|null                                            $previousCompleted
      * @param array<int, array<string, mixed>>                                     $allJournals
-     * @param array<string, array{id: string, hash: string, cssHash: string}>      $selectorRegistry
+     * @param array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}> $selectorRegistry
      * @return array{conflicts: list<string>, reusedNames: list<string>, reusedEditedNames: list<string>}
      */
     private function analyzeExistingSelectors(
@@ -2139,7 +2767,7 @@ final class ImportService
 
             // Same plugin-created selector name + creation CSS signature matches incoming payload
             // => reuse the site's current version untouched so user edits always win.
-            if ($known !== null && $known['cssHash'] === $incomingHash) {
+            if ($known !== null && $known['cssHash'] !== '' && $known['cssHash'] === $incomingHash) {
                 $reusedNames[] = $selName;
                 if (ImportJournal::hashValue($sel) !== $known['hash']) {
                     $reusedEditedNames[] = $selName;
@@ -2754,6 +3382,658 @@ final class ImportService
             }
         }
         return false;
+    }
+
+    /**
+     * Compute unused plugin-created selectors and variables under Oxygen's design lock.
+     *
+     * @return array{
+     *     store: array{
+     *         selectors: list<array<string, mixed>>,
+     *         selectorCollections: list<string>,
+     *         variables: list<array<string, mixed>>,
+     *         variableCollections: list<string>
+     *     },
+     *     items: list<array{
+     *         id: string,
+     *         name: string,
+     *         kind: string,
+     *         collection: string,
+     *         createdByPostId: int|null,
+     *         createdByPostTitle: string|null,
+     *         createdByPostExists: bool,
+     *         edited: bool,
+     *         selectedByDefault: bool
+     *     }>,
+     *     unusedSelectorsById: array<string, array{
+     *         index: int,
+     *         name: string,
+     *         record: array<string, mixed>,
+     *         registryKey: string,
+     *         registryEntry: array<string, mixed>|null
+     *     }>,
+     *     unusedVariablesById: array<string, array{
+     *         index: int,
+     *         name: string,
+     *         record: array<string, mixed>,
+     *         registryKey: string,
+     *         registryEntry: array<string, mixed>|null
+     *     }>,
+     *     prunedRegistryCount: int
+     * }
+     */
+    private function computeUnusedDesignTokensLocked(bool $pruneMissingRegistry): array
+    {
+        $store = $this->runtime->readDesignStore();
+        $selRegistry = $this->journal->readSelectorRegistry();
+        $varRegistry = $this->journal->readVariableRegistry();
+        $allJournals = $this->journal->readAllCompleted();
+
+        /** @var array<string, int> $liveSelIdxById */
+        $liveSelIdxById = [];
+        /** @var array<string, int> $liveSelIdxByName */
+        $liveSelIdxByName = [];
+        foreach ($store['selectors'] as $idx => $rec) {
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            $name = is_string($rec['name'] ?? null) ? $rec['name'] : '';
+            if ($id !== '') {
+                $liveSelIdxById[$id] = $idx;
+            }
+            if ($name !== '') {
+                $liveSelIdxByName[$name] = $idx;
+            }
+        }
+
+        /** @var array<string, int> $liveVarIdxById */
+        $liveVarIdxById = [];
+        /** @var array<string, int> $liveVarIdxByName */
+        $liveVarIdxByName = [];
+        foreach ($store['variables'] as $idx => $rec) {
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            $name = is_string($rec['cssVariableName'] ?? null) ? $rec['cssVariableName'] : '';
+            if ($id !== '') {
+                $liveVarIdxById[$id] = $idx;
+            }
+            if ($name !== '') {
+                $liveVarIdxByName[$name] = $idx;
+            }
+        }
+
+        // Prune dangling registry entries that point at records no longer in Oxygen's store.
+        $prunedRegistryCount = 0;
+        if ($pruneMissingRegistry) {
+            $danglingSelKeys = [];
+            foreach ($selRegistry as $regName => $regEntry) {
+                if (!isset($liveSelIdxById[$regEntry['id']]) && !isset($liveSelIdxByName[$regName])) {
+                    $danglingSelKeys[] = $regName;
+                }
+            }
+            if ($danglingSelKeys !== []) {
+                $this->journal->removeSelectorsFromRegistry($danglingSelKeys);
+                foreach ($danglingSelKeys as $k) {
+                    unset($selRegistry[$k]);
+                }
+                $prunedRegistryCount += count($danglingSelKeys);
+            }
+
+            $danglingVarKeys = [];
+            foreach ($varRegistry as $regName => $regEntry) {
+                if (!isset($liveVarIdxById[$regEntry['id']]) && !isset($liveVarIdxByName[$regName])) {
+                    $danglingVarKeys[] = $regName;
+                }
+            }
+            if ($danglingVarKeys !== []) {
+                $this->journal->removeVariablesFromRegistry($danglingVarKeys);
+                foreach ($danglingVarKeys as $k) {
+                    unset($varRegistry[$k]);
+                }
+                $prunedRegistryCount += count($danglingVarKeys);
+            }
+        }
+
+        // Map plugin-owned live selectors: store index => metadata.
+        /** @var array<int, array{expectedHash: string, createdByPostId: int|null, registryKey: string, registryEntry: array<string, mixed>|null}> $ownedSelMeta */
+        $ownedSelMeta = [];
+        foreach ($selRegistry as $regName => $regEntry) {
+            $liveIdx = $liveSelIdxById[$regEntry['id']] ?? ($liveSelIdxByName[$regName] ?? null);
+            if ($liveIdx === null) {
+                continue;
+            }
+            $ownedSelMeta[$liveIdx] = [
+                'expectedHash' => $regEntry['hash'],
+                'createdByPostId' => isset($regEntry['createdByPostId']) && $regEntry['createdByPostId'] > 0 ? $regEntry['createdByPostId'] : null,
+                'registryKey' => $regName,
+                'registryEntry' => $regEntry,
+            ];
+        }
+        foreach ($allJournals as $jPostId => $jRec) {
+            foreach (is_array($jRec['createdSelectors'] ?? null) ? $jRec['createdSelectors'] : [] as $entry) {
+                if (!is_array($entry) || !is_string($entry['id'] ?? null) || $entry['id'] === '') {
+                    continue;
+                }
+                $eName = is_string($entry['name'] ?? null) ? $entry['name'] : '';
+                $liveIdx = $liveSelIdxById[$entry['id']] ?? ($eName !== '' ? ($liveSelIdxByName[$eName] ?? null) : null);
+                if ($liveIdx === null) {
+                    continue;
+                }
+                if (!isset($ownedSelMeta[$liveIdx])) {
+                    $ownedSelMeta[$liveIdx] = [
+                        'expectedHash' => is_string($entry['hash'] ?? null) ? $entry['hash'] : '',
+                        'createdByPostId' => $jPostId > 0 ? $jPostId : null,
+                        'registryKey' => $eName,
+                        'registryEntry' => null,
+                    ];
+                } elseif ($ownedSelMeta[$liveIdx]['createdByPostId'] === null && $jPostId > 0) {
+                    $ownedSelMeta[$liveIdx]['createdByPostId'] = $jPostId;
+                }
+            }
+        }
+
+        // Map plugin-owned live variables: store index => metadata.
+        /** @var array<int, array{expectedHash: string, createdByPostId: int|null, registryKey: string, registryEntry: array<string, mixed>|null}> $ownedVarMeta */
+        $ownedVarMeta = [];
+        foreach ($varRegistry as $regName => $regEntry) {
+            $liveIdx = $liveVarIdxById[$regEntry['id']] ?? ($liveVarIdxByName[$regName] ?? null);
+            if ($liveIdx === null) {
+                continue;
+            }
+            $ownedVarMeta[$liveIdx] = [
+                'expectedHash' => $regEntry['hash'],
+                'createdByPostId' => isset($regEntry['createdByPostId']) && $regEntry['createdByPostId'] > 0 ? $regEntry['createdByPostId'] : null,
+                'registryKey' => $regName,
+                'registryEntry' => $regEntry,
+            ];
+        }
+        foreach ($allJournals as $jPostId => $jRec) {
+            foreach (is_array($jRec['createdVariables'] ?? null) ? $jRec['createdVariables'] : [] as $entry) {
+                if (!is_array($entry) || !is_string($entry['id'] ?? null) || $entry['id'] === '') {
+                    continue;
+                }
+                $eName = is_string($entry['name'] ?? null) ? $entry['name'] : '';
+                $liveIdx = $liveVarIdxById[$entry['id']] ?? ($eName !== '' ? ($liveVarIdxByName[$eName] ?? null) : null);
+                if ($liveIdx === null) {
+                    continue;
+                }
+                if (!isset($ownedVarMeta[$liveIdx])) {
+                    $ownedVarMeta[$liveIdx] = [
+                        'expectedHash' => is_string($entry['hash'] ?? null) ? $entry['hash'] : '',
+                        'createdByPostId' => $jPostId > 0 ? $jPostId : null,
+                        'registryKey' => $eName !== '' ? $eName : $entry['id'],
+                        'registryEntry' => null,
+                    ];
+                } elseif ($ownedVarMeta[$liveIdx]['createdByPostId'] === null && $jPostId > 0) {
+                    $ownedVarMeta[$liveIdx]['createdByPostId'] = $jPostId;
+                }
+            }
+        }
+
+        if ($ownedSelMeta === [] && $ownedVarMeta === []) {
+            return [
+                'store' => $store,
+                'items' => [],
+                'unusedSelectorsById' => [],
+                'unusedVariablesById' => [],
+                'prunedRegistryCount' => $prunedRegistryCount,
+            ];
+        }
+
+        // Condition (c): tokens listed in ANY post's completed journal.
+        $journalUsers = $this->indexOtherPostJournalUsers(0, $allJournals);
+
+        // Condition (d): tokens referenced in ANY non-revision, non-auto-draft post's Oxygen tree
+        // (excludePostId = 0 scans all posts including trashed posts).
+        $selNeedles = [];
+        foreach ($ownedSelMeta as $idx => $meta) {
+            $rec = $store['selectors'][$idx];
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            $name = is_string($rec['name'] ?? null) ? $rec['name'] : '';
+            if ($id !== '') {
+                $selNeedles[] = $id;
+            }
+            if ($name !== '') {
+                $selNeedles[] = $name;
+                if (str_starts_with($name, '@keyframes ')) {
+                    $kf = trim(substr($name, strlen('@keyframes ')));
+                    if ($kf !== '') {
+                        $selNeedles[] = $kf;
+                    }
+                }
+                foreach ($this->extractClassTokensFromSelectorName($name) as $clsTok) {
+                    $selNeedles[] = $clsTok;
+                }
+            }
+            if ($meta['registryKey'] !== '' && $meta['registryKey'] !== $name) {
+                $selNeedles[] = $meta['registryKey'];
+            }
+        }
+
+        $varNeedles = [];
+        foreach ($ownedVarMeta as $idx => $meta) {
+            $rec = $store['variables'][$idx];
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            $name = is_string($rec['cssVariableName'] ?? null) ? $rec['cssVariableName'] : '';
+            if ($id !== '') {
+                $varNeedles[] = $id;
+            }
+            if ($name !== '') {
+                $varNeedles[] = $name;
+            }
+            if ($meta['registryKey'] !== '' && $meta['registryKey'] !== $name && $meta['registryKey'] !== $id) {
+                $varNeedles[] = $meta['registryKey'];
+            }
+        }
+
+        $treeRefs = $this->runtime->findReferencedDesignTokensInOtherTrees(
+            0,
+            array_values(array_unique($selNeedles)),
+            array_values(array_unique($varNeedles))
+        );
+
+        // Initial IN-USE selector set: all non-plugin-owned selectors + journal/tree-referenced selectors.
+        /** @var array<int, true> $inUseSelIndices */
+        $inUseSelIndices = [];
+        /** @var list<int> $selQueue */
+        $selQueue = [];
+
+        foreach ($store['selectors'] as $idx => $rec) {
+            if (!isset($ownedSelMeta[$idx])) {
+                $inUseSelIndices[$idx] = true;
+                $selQueue[] = $idx;
+                continue;
+            }
+
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            $name = is_string($rec['name'] ?? null) ? $rec['name'] : '';
+            $regKey = $ownedSelMeta[$idx]['registryKey'];
+
+            $isReferenced = ($id !== '' && (!empty($journalUsers['selectors'][$id]) || isset($treeRefs['selectors'][$id])))
+                || ($name !== '' && (!empty($journalUsers['selectors'][$name]) || isset($treeRefs['selectors'][$name])))
+                || ($regKey !== '' && (!empty($journalUsers['selectors'][$regKey]) || isset($treeRefs['selectors'][$regKey])));
+
+            if (!$isReferenced && $name !== '') {
+                if (str_starts_with($name, '@keyframes ')) {
+                    $kf = trim(substr($name, strlen('@keyframes ')));
+                    if ($kf !== '' && (!empty($journalUsers['selectors'][$kf]) || isset($treeRefs['selectors'][$kf]))) {
+                        $isReferenced = true;
+                    }
+                } else {
+                    foreach ($this->extractClassTokensFromSelectorName($name) as $clsTok) {
+                        if (!empty($journalUsers['selectors'][$clsTok]) || isset($treeRefs['selectors'][$clsTok])) {
+                            $isReferenced = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if ($isReferenced) {
+                $inUseSelIndices[$idx] = true;
+                $selQueue[] = $idx;
+            }
+        }
+
+        // Fixed-point expansion: protect any candidate selector referenced by an in-use
+        // selector's rules (children/ctx/keyframes) or targeting an in-use class.
+        $qHead = 0;
+        while ($qHead < count($selQueue)) {
+            $activeIdx = $selQueue[$qHead++];
+            $activeRec = $store['selectors'][$activeIdx];
+            $activeName = is_string($activeRec['name'] ?? null) ? $activeRec['name'] : '';
+            $activeJson = wp_json_encode($activeRec);
+            $activeJsonStr = is_string($activeJson) ? $activeJson : '';
+
+            foreach (array_keys($ownedSelMeta) as $candIdx) {
+                if (isset($inUseSelIndices[$candIdx])) {
+                    continue;
+                }
+                $candRec = $store['selectors'][$candIdx];
+                $candId = is_string($candRec['id'] ?? null) ? $candRec['id'] : '';
+                $candName = is_string($candRec['name'] ?? null) ? $candRec['name'] : '';
+
+                $referencedByActive = ($candId !== '' && $this->selectorJsonReferencesToken($activeJsonStr, $candId))
+                    || ($candName !== '' && $this->selectorJsonReferencesToken($activeJsonStr, $candName))
+                    || ($activeName !== '' && $candName !== '' && $this->selectorNameMentionsClass($candName, $activeName));
+
+                if ($referencedByActive) {
+                    $inUseSelIndices[$candIdx] = true;
+                    $selQueue[] = $candIdx;
+                }
+            }
+        }
+
+        // Collect JSON of all in-use selectors to detect variable references inside active selectors.
+        $inUseSelectors = [];
+        foreach (array_keys($inUseSelIndices) as $idx) {
+            $inUseSelectors[] = $store['selectors'][$idx];
+        }
+        $inUseSelJson = wp_json_encode($inUseSelectors);
+        $inUseSelJsonStr = is_string($inUseSelJson) ? $inUseSelJson : '';
+
+        // Initial IN-USE variable set + fixed-point expansion across variables.
+        /** @var array<int, true> $inUseVarIndices */
+        $inUseVarIndices = [];
+        /** @var list<int> $varQueue */
+        $varQueue = [];
+
+        foreach ($store['variables'] as $idx => $rec) {
+            if (!isset($ownedVarMeta[$idx])) {
+                $inUseVarIndices[$idx] = true;
+                $varQueue[] = $idx;
+                continue;
+            }
+
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            $name = is_string($rec['cssVariableName'] ?? null) ? $rec['cssVariableName'] : '';
+            $regKey = $ownedVarMeta[$idx]['registryKey'];
+
+            $isReferenced = ($id !== '' && (!empty($journalUsers['variables'][$id]) || isset($treeRefs['variables'][$id])))
+                || ($name !== '' && (!empty($journalUsers['variables'][$name]) || isset($treeRefs['variables'][$name])))
+                || ($regKey !== '' && (!empty($journalUsers['variables'][$regKey]) || isset($treeRefs['variables'][$regKey])))
+                || $this->variableJsonReferencesVariable($inUseSelJsonStr, $id, $name);
+
+            if ($isReferenced) {
+                $inUseVarIndices[$idx] = true;
+                $varQueue[] = $idx;
+            }
+        }
+
+        $vqHead = 0;
+        while ($vqHead < count($varQueue)) {
+            $activeIdx = $varQueue[$vqHead++];
+            $activeJson = wp_json_encode($store['variables'][$activeIdx]);
+            $activeJsonStr = is_string($activeJson) ? $activeJson : '';
+
+            foreach (array_keys($ownedVarMeta) as $candIdx) {
+                if (isset($inUseVarIndices[$candIdx])) {
+                    continue;
+                }
+                $candRec = $store['variables'][$candIdx];
+                $candId = is_string($candRec['id'] ?? null) ? $candRec['id'] : '';
+                $candName = is_string($candRec['cssVariableName'] ?? null) ? $candRec['cssVariableName'] : '';
+                if ($this->variableJsonReferencesVariable($activeJsonStr, $candId, $candName)) {
+                    $inUseVarIndices[$candIdx] = true;
+                    $varQueue[] = $candIdx;
+                }
+            }
+        }
+
+        $items = [];
+        $unusedSelectorsById = [];
+        $unusedVariablesById = [];
+
+        foreach ($ownedSelMeta as $idx => $meta) {
+            if (isset($inUseSelIndices[$idx])) {
+                continue;
+            }
+            $rec = $store['selectors'][$idx];
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            if ($id === '') {
+                continue;
+            }
+            $name = is_string($rec['name'] ?? null) && $rec['name'] !== '' ? $rec['name'] : $id;
+            $collection = is_string($rec['collection'] ?? null) ? $rec['collection'] : '';
+            $edited = $meta['expectedHash'] !== '' && ImportJournal::hashValue($rec) !== $meta['expectedHash'];
+            [$postTitle, $postExists] = $this->resolveCreatedByPostInfo($meta['createdByPostId']);
+
+            $items[] = [
+                'id' => $id,
+                'name' => $name,
+                'kind' => 'selector',
+                'collection' => $collection,
+                'createdByPostId' => $meta['createdByPostId'],
+                'createdByPostTitle' => $postTitle,
+                'createdByPostExists' => $postExists,
+                'edited' => $edited,
+                'selectedByDefault' => !$edited,
+            ];
+            $unusedSelectorsById[$id] = [
+                'index' => $idx,
+                'name' => $name,
+                'record' => $rec,
+                'registryKey' => $meta['registryKey'],
+                'registryEntry' => $meta['registryEntry'],
+            ];
+        }
+
+        foreach ($ownedVarMeta as $idx => $meta) {
+            if (isset($inUseVarIndices[$idx])) {
+                continue;
+            }
+            $rec = $store['variables'][$idx];
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            if ($id === '') {
+                continue;
+            }
+            $name = is_string($rec['cssVariableName'] ?? null) && $rec['cssVariableName'] !== '' ? $rec['cssVariableName'] : $id;
+            $collection = is_string($rec['collection'] ?? null) ? $rec['collection'] : '';
+            $edited = $meta['expectedHash'] !== '' && ImportJournal::hashValue($rec) !== $meta['expectedHash'];
+            [$postTitle, $postExists] = $this->resolveCreatedByPostInfo($meta['createdByPostId']);
+
+            $items[] = [
+                'id' => $id,
+                'name' => $name,
+                'kind' => 'variable',
+                'collection' => $collection,
+                'createdByPostId' => $meta['createdByPostId'],
+                'createdByPostTitle' => $postTitle,
+                'createdByPostExists' => $postExists,
+                'edited' => $edited,
+                'selectedByDefault' => !$edited,
+            ];
+            $unusedVariablesById[$id] = [
+                'index' => $idx,
+                'name' => $name,
+                'record' => $rec,
+                'registryKey' => $meta['registryKey'],
+                'registryEntry' => $meta['registryEntry'],
+            ];
+        }
+
+        usort($items, static function (array $a, array $b): int {
+            if ($a['kind'] !== $b['kind']) {
+                return $a['kind'] === 'selector' ? -1 : 1;
+            }
+            $nameCmp = strcmp($a['name'], $b['name']);
+            return $nameCmp !== 0 ? $nameCmp : strcmp($a['id'], $b['id']);
+        });
+
+        return [
+            'store' => $store,
+            'items' => $items,
+            'unusedSelectorsById' => $unusedSelectorsById,
+            'unusedVariablesById' => $unusedVariablesById,
+            'prunedRegistryCount' => $prunedRegistryCount,
+        ];
+    }
+
+    /**
+     * @return array{0: string|null, 1: bool}
+     */
+    private function resolveCreatedByPostInfo(?int $postId): array
+    {
+        if ($postId === null || $postId < 1 || !function_exists('get_post')) {
+            return [null, false];
+        }
+        $post = get_post($postId);
+        if (!$post) {
+            return [null, false];
+        }
+        $title = is_string($post->post_title ?? null) && trim($post->post_title) !== '' ? trim($post->post_title) : null;
+        return [$title, true];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function extractClassTokensFromSelectorName(string $name): array
+    {
+        if ($name === '' || !str_contains($name, '.')) {
+            return [];
+        }
+        if (preg_match_all('/\.([A-Za-z_-][A-Za-z0-9_-]*)/', $name, $matches)) {
+            return array_values(array_unique($matches[1]));
+        }
+        return [];
+    }
+
+    private function selectorNameMentionsClass(string $compoundName, string $className): bool
+    {
+        if ($compoundName === '' || $className === '' || $compoundName === $className) {
+            return false;
+        }
+        if (!str_contains($compoundName, '.' . $className)) {
+            return false;
+        }
+        return preg_match('/\.' . preg_quote($className, '/') . '(?![A-Za-z0-9_-])/', $compoundName) === 1;
+    }
+
+    private function selectorJsonReferencesToken(string $json, string $token): bool
+    {
+        if ($json === '' || $token === '') {
+            return false;
+        }
+        $candidates = [$token];
+        if (str_starts_with($token, '@keyframes ')) {
+            $kf = trim(substr($token, strlen('@keyframes ')));
+            if ($kf !== '') {
+                $candidates[] = $kf;
+            }
+        }
+        foreach ($candidates as $needle) {
+            if (!str_contains($json, $needle)) {
+                continue;
+            }
+            if (preg_match('/^[A-Za-z0-9_-]+$/', $needle) === 1) {
+                if (preg_match('/(?<![A-Za-z0-9_-])' . preg_quote($needle, '/') . '(?![A-Za-z0-9_-])/', $json) === 1) {
+                    return true;
+                }
+                continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private function variableJsonReferencesVariable(string $json, string $varId, string $varName): bool
+    {
+        if ($json === '') {
+            return false;
+        }
+        if ($varId !== '' && (str_contains($json, '{var-' . $varId . '}') || str_contains($json, '"' . $varId . '"'))) {
+            return true;
+        }
+        if ($varName !== '') {
+            $cssVar = str_starts_with($varName, '--') ? $varName : '--' . $varName;
+            if (str_contains($json, $cssVar) && preg_match('/' . preg_quote($cssVar, '/') . '(?![A-Za-z0-9_-])/', $json) === 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Re-insert removed selector/variable snapshots at their original indices without
+     * overwriting or duplicating any record whose ID or name already exists in the live store.
+     *
+     * @param list<array<string, mixed>> $liveRecords
+     * @param list<string>               $liveCollections
+     * @param list<mixed>                $snapshots
+     * @return array{
+     *     0: list<array<string, mixed>>,
+     *     1: list<string>,
+     *     2: list<array{id: string, name: string, registryKey: string, registryEntry: array<string, mixed>|null}>,
+     *     3: list<string>
+     * }
+     */
+    private function reinsertCleanupSnapshots(
+        array $liveRecords,
+        array $liveCollections,
+        array $snapshots,
+        string $nameField
+    ): array {
+        $existingIds = [];
+        $existingNames = [];
+        foreach ($liveRecords as $rec) {
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            $name = is_string($rec[$nameField] ?? null) ? $rec[$nameField] : '';
+            if ($id !== '') {
+                $existingIds[$id] = true;
+            }
+            if ($name !== '') {
+                $existingNames[$name] = true;
+            }
+        }
+
+        /** @var list<array{index: int, record: array<string, mixed>, registryKey: string, registryEntry: array<string, mixed>|null}> $valid */
+        $valid = [];
+        foreach ($snapshots as $entry) {
+            if (is_array($entry) && is_array($entry['record'] ?? null)) {
+                $valid[] = [
+                    'index' => isset($entry['index']) && is_numeric($entry['index']) ? (int) $entry['index'] : count($liveRecords),
+                    'record' => $entry['record'],
+                    'registryKey' => is_string($entry['registryKey'] ?? null) ? $entry['registryKey'] : '',
+                    'registryEntry' => is_array($entry['registryEntry'] ?? null) ? $entry['registryEntry'] : null,
+                ];
+            }
+        }
+
+        usort($valid, static fn (array $a, array $b): int => $a['index'] <=> $b['index']);
+
+        $nextRecords = $liveRecords;
+        $nextCollections = $liveCollections;
+        $restoredEntries = [];
+        $skipped = [];
+
+        foreach ($valid as $entry) {
+            $rec = $entry['record'];
+            $id = is_string($rec['id'] ?? null) ? $rec['id'] : '';
+            $name = is_string($rec[$nameField] ?? null) && $rec[$nameField] !== '' ? $rec[$nameField] : $id;
+            if ($id === '') {
+                continue;
+            }
+            if (isset($existingIds[$id]) || ($name !== '' && isset($existingNames[$name]))) {
+                $skipped[] = $name;
+                continue;
+            }
+            $insertAt = max(0, min($entry['index'], count($nextRecords)));
+            array_splice($nextRecords, $insertAt, 0, [$rec]);
+            $existingIds[$id] = true;
+            if ($name !== '') {
+                $existingNames[$name] = true;
+            }
+            $col = is_string($rec['collection'] ?? null) ? trim($rec['collection']) : '';
+            if ($col !== '' && !in_array($col, $nextCollections, true)) {
+                $nextCollections[] = $col;
+            }
+            $restoredEntries[] = [
+                'id' => $id,
+                'name' => $name,
+                'registryKey' => $entry['registryKey'],
+                'registryEntry' => $entry['registryEntry'],
+            ];
+        }
+
+        return [$nextRecords, $nextCollections, $restoredEntries, $skipped];
+    }
+
+    /**
+     * Enforce import capabilities (required capability + unfiltered_html policy) plus
+     * Oxygen's global design-store capability for unused-class inspection/cleanup/restore.
+     *
+     * @return array{code: string, message: string}|null
+     */
+    private function checkCleanupCapabilities(): ?array
+    {
+        if (!current_user_can($this->requiredCapability())) {
+            return ['code' => 'capability_denied', 'message' => __('You do not have permission to manage imported Oxygen classes.', 'oxygen-html-converter')];
+        }
+        if ($this->requiresUnfilteredHtml() && !current_user_can('unfiltered_html')) {
+            return ['code' => 'capability_denied', 'message' => __('You need the "unfiltered_html" capability to manage imported Oxygen classes.', 'oxygen-html-converter')];
+        }
+        if (!$this->runtime->canManageDesignStore()) {
+            return ['code' => 'capability_denied', 'message' => __('You do not have Oxygen design-store permission to manage global classes.', 'oxygen-html-converter')];
+        }
+        return null;
     }
 
     /**

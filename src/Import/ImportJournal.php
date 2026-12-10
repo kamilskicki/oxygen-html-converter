@@ -14,6 +14,8 @@ use RuntimeException;
  * - Post meta: `_ohc_import_journal` (one-level diff journal per post, never autoloaded)
  * - Option: `ohc_import_pending` (non-autoloaded map of in-flight imports for crash recovery)
  * - Option: `ohc_selector_registry` (non-autoloaded map of plugin-created selector creation signatures)
+ * - Option: `ohc_variable_registry` (non-autoloaded map of plugin-created variable creation signatures)
+ * - Option: `ohc_cleanup_snapshot` (non-autoloaded snapshot of the last unused-class cleanup run)
  * - Legacy option prefix: `ohc_import_snapshot_<postId>` (cleaned on save/delete/uninstall)
  */
 final class ImportJournal
@@ -21,6 +23,8 @@ final class ImportJournal
     public const META_KEY = '_ohc_import_journal';
     public const PENDING_OPTION_KEY = 'ohc_import_pending';
     public const SELECTOR_REGISTRY_OPTION_KEY = 'ohc_selector_registry';
+    public const VARIABLE_REGISTRY_OPTION_KEY = 'ohc_variable_registry';
+    public const CLEANUP_SNAPSHOT_OPTION_KEY = 'ohc_cleanup_snapshot';
     public const LEGACY_SNAPSHOT_OPTION_PREFIX = 'ohc_import_snapshot_';
     public const DEFAULT_MAX_JOURNAL_BYTES = 262144; // 256 KiB
     public const SCHEMA_VERSION = 2;
@@ -262,9 +266,10 @@ final class ImportJournal
     /**
      * Read the site-wide registry of plugin-created selector creation signatures.
      * Keyed by selector name (`ohc-...`), storing creation `id`, `hash` (design-store
-     * record hash at creation), and `cssHash` (server-computed payload CSS signature).
+     * record hash at creation), `cssHash` (server-computed payload CSS signature, or ''
+     * when unavailable), and optional `createdByPostId`.
      *
-     * @return array<string, array{id: string, hash: string, cssHash: string}>
+     * @return array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}>
      */
     public function readSelectorRegistry(): array
     {
@@ -284,13 +289,16 @@ final class ImportJournal
                 && is_array($entry)
                 && is_string($entry['id'] ?? null) && $entry['id'] !== ''
                 && is_string($entry['hash'] ?? null) && $entry['hash'] !== ''
-                && is_string($entry['cssHash'] ?? null) && $entry['cssHash'] !== ''
             ) {
-                $out[$nameStr] = [
+                $row = [
                     'id' => $entry['id'],
                     'hash' => $entry['hash'],
-                    'cssHash' => $entry['cssHash'],
+                    'cssHash' => is_string($entry['cssHash'] ?? null) ? $entry['cssHash'] : '',
                 ];
+                if (isset($entry['createdByPostId']) && is_numeric($entry['createdByPostId']) && (int) $entry['createdByPostId'] > 0) {
+                    $row['createdByPostId'] = (int) $entry['createdByPostId'];
+                }
+                $out[$nameStr] = $row;
             }
         }
         return $out;
@@ -299,7 +307,7 @@ final class ImportJournal
     /**
      * Record or update creation signatures for selectors created/updated by this plugin.
      *
-     * @param array<string, array{id: string, hash: string, cssHash: string}> $entries
+     * @param array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}> $entries
      */
     public function recordSelectorsInRegistry(array $entries): void
     {
@@ -309,11 +317,21 @@ final class ImportJournal
         $registry = $this->readSelectorRegistry();
         $changed = false;
         foreach ($entries as $name => $entry) {
-            if ($name === '' || $entry['id'] === '' || $entry['hash'] === '' || $entry['cssHash'] === '') {
+            if ($name === '' || $entry['id'] === '' || $entry['hash'] === '') {
                 continue;
             }
-            if (($registry[$name] ?? null) !== $entry) {
-                $registry[$name] = $entry;
+            $normalized = [
+                'id' => $entry['id'],
+                'hash' => $entry['hash'],
+                'cssHash' => $entry['cssHash'],
+            ];
+            if (isset($entry['createdByPostId']) && $entry['createdByPostId'] > 0) {
+                $normalized['createdByPostId'] = $entry['createdByPostId'];
+            } elseif (isset($registry[$name]['createdByPostId']) && $registry[$name]['createdByPostId'] > 0) {
+                $normalized['createdByPostId'] = $registry[$name]['createdByPostId'];
+            }
+            if (($registry[$name] ?? null) !== $normalized) {
+                $registry[$name] = $normalized;
                 $changed = true;
             }
         }
@@ -349,7 +367,7 @@ final class ImportJournal
     /**
      * Replace the entire selector registry option (used for rollback).
      *
-     * @param array<string, array{id: string, hash: string, cssHash: string}> $registry
+     * @param array<string, array{id: string, hash: string, cssHash: string, createdByPostId?: int}> $registry
      */
     public function writeSelectorRegistry(array $registry): void
     {
@@ -362,6 +380,163 @@ final class ImportJournal
         $encoded = wp_json_encode($registry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (is_string($encoded) && function_exists('update_option')) {
             update_option(self::SELECTOR_REGISTRY_OPTION_KEY, $encoded, false);
+        }
+    }
+
+    /**
+     * Read the site-wide registry of plugin-created CSS variable signatures.
+     *
+     * @return array<string, array{id: string, hash: string, createdByPostId?: int}>
+     */
+    public function readVariableRegistry(): array
+    {
+        if (!function_exists('get_option')) {
+            return [];
+        }
+        $decoded = $this->decodeStoredRecord(get_option(self::VARIABLE_REGISTRY_OPTION_KEY, null));
+        if ($decoded === null) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($decoded as $name => $entry) {
+            $nameStr = (string) $name;
+            if (
+                $nameStr !== ''
+                && is_array($entry)
+                && is_string($entry['id'] ?? null) && $entry['id'] !== ''
+                && is_string($entry['hash'] ?? null) && $entry['hash'] !== ''
+            ) {
+                $row = [
+                    'id' => $entry['id'],
+                    'hash' => $entry['hash'],
+                ];
+                if (isset($entry['createdByPostId']) && is_numeric($entry['createdByPostId']) && (int) $entry['createdByPostId'] > 0) {
+                    $row['createdByPostId'] = (int) $entry['createdByPostId'];
+                }
+                $out[$nameStr] = $row;
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Record or update creation signatures for variables created/updated by this plugin.
+     *
+     * @param array<string, array{id: string, hash: string, createdByPostId?: int}> $entries
+     */
+    public function recordVariablesInRegistry(array $entries): void
+    {
+        if ($entries === []) {
+            return;
+        }
+        $registry = $this->readVariableRegistry();
+        $changed = false;
+        foreach ($entries as $name => $entry) {
+            if ($name === '' || $entry['id'] === '' || $entry['hash'] === '') {
+                continue;
+            }
+            $normalized = [
+                'id' => $entry['id'],
+                'hash' => $entry['hash'],
+            ];
+            if (isset($entry['createdByPostId']) && $entry['createdByPostId'] > 0) {
+                $normalized['createdByPostId'] = $entry['createdByPostId'];
+            } elseif (isset($registry[$name]['createdByPostId']) && $registry[$name]['createdByPostId'] > 0) {
+                $normalized['createdByPostId'] = $registry[$name]['createdByPostId'];
+            }
+            if (($registry[$name] ?? null) !== $normalized) {
+                $registry[$name] = $normalized;
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $this->writeVariableRegistry($registry);
+        }
+    }
+
+    /**
+     * Remove variable names from the site-wide creation registry when removed from Oxygen's store.
+     *
+     * @param list<string> $names
+     */
+    public function removeVariablesFromRegistry(array $names): void
+    {
+        if ($names === []) {
+            return;
+        }
+        $registry = $this->readVariableRegistry();
+        $changed = false;
+        foreach ($names as $name) {
+            if ($name !== '' && array_key_exists($name, $registry)) {
+                unset($registry[$name]);
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $this->writeVariableRegistry($registry);
+        }
+    }
+
+    /**
+     * Replace the entire variable registry option (used for rollback).
+     *
+     * @param array<string, array{id: string, hash: string, createdByPostId?: int}> $registry
+     */
+    public function writeVariableRegistry(array $registry): void
+    {
+        if ($registry === []) {
+            if (function_exists('delete_option')) {
+                delete_option(self::VARIABLE_REGISTRY_OPTION_KEY);
+            }
+            return;
+        }
+        $encoded = wp_json_encode($registry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (is_string($encoded) && function_exists('update_option')) {
+            update_option(self::VARIABLE_REGISTRY_OPTION_KEY, $encoded, false);
+        }
+    }
+
+    /**
+     * Read the snapshot of the last unused-class cleanup run, or null if none exists.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function readCleanupSnapshot(): ?array
+    {
+        if (!function_exists('get_option')) {
+            return null;
+        }
+        $decoded = $this->decodeStoredRecord(get_option(self::CLEANUP_SNAPSHOT_OPTION_KEY, null));
+        if ($decoded === null || empty($decoded['version'])) {
+            return null;
+        }
+        return $decoded;
+    }
+
+    /**
+     * Store the snapshot of the last unused-class cleanup run (non-autoloaded).
+     *
+     * @param array<string, mixed> $snapshot
+     */
+    public function saveCleanupSnapshot(array $snapshot): void
+    {
+        $encoded = wp_json_encode($snapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (!is_string($encoded)) {
+            throw new RuntimeException(esc_html__('Failed to encode cleanup snapshot.', 'oxygen-html-converter'));
+        }
+        if (function_exists('update_option')) {
+            update_option(self::CLEANUP_SNAPSHOT_OPTION_KEY, $encoded, false);
+        }
+    }
+
+    /**
+     * Remove the stored cleanup snapshot option.
+     */
+    public function deleteCleanupSnapshot(): void
+    {
+        if (function_exists('delete_option')) {
+            delete_option(self::CLEANUP_SNAPSHOT_OPTION_KEY);
         }
     }
 

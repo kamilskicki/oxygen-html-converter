@@ -5,7 +5,7 @@ This directory contains editable SVG sources, generated PNG exports, and reprodu
 ## Source Artwork
 
 - `icon.svg` uses a bold code-to-Oxygen conversion mark designed to remain clear at 128 x 128.
-- `banner.svg` pairs the same mark with the `HTML Converter` wordmark on a clean blue gradient.
+- `banner.svg` pairs the same mark with the `HTML Importer for Oxygen` wordmark on a clean blue gradient.
 - Both SVGs include accessible titles, descriptions, and license metadata.
 
 ## Required PNG Exports
@@ -34,9 +34,9 @@ The verifier checks PNG file magic, Pillow decoding, exact dimensions, file size
 
 ## Licensing
 
-The SVG artwork and PNG derivatives in this directory are original artwork created for HTML Converter. They are licensed under the GNU General Public License, version 2 or any later version (`GPL-2.0-or-later`), consistent with the plugin.
+The SVG artwork and PNG derivatives in this directory are original artwork created for HTML Importer for Oxygen. They are licensed under the GNU General Public License, version 2 or any later version (`GPL-2.0-or-later`), consistent with the plugin.
 
-Oxygen and Oxygen Builder names and trademarks belong to their respective owner. This independent plugin artwork is not an official Oxygen brand asset.
+Not affiliated with or endorsed by Oxygen Builder / Soflyy. Oxygen and Oxygen Builder names and trademarks belong to their respective owner. This independent plugin artwork is not an official Oxygen brand asset.
 
 ## Publication Notes
 

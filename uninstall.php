@@ -1,6 +1,6 @@
 <?php
 /**
- * Uninstall cleanup for Oxygen HTML Converter.
+ * Uninstall cleanup for HTML Importer for Oxygen.
  *
  * Removes ALL plugin-owned options, post meta, user meta, and transients from
  * both 0.9.x and 1.0+ as enumerated in `OxyHtmlConverter\PluginStorage`.

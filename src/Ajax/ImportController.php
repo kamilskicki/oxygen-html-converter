@@ -43,6 +43,9 @@ final class ImportController
         add_action('wp_ajax_oxy_html_undo_import', [$this, 'handleUndoImport']);
         add_action('wp_ajax_oxy_html_search_targets', [$this, 'handleSearchTargets']);
         add_action('wp_ajax_oxy_html_site_info', [$this, 'handleSiteInfo']);
+        add_action('wp_ajax_oxy_html_unused_selectors_preview', [$this, 'handleUnusedSelectorsPreview']);
+        add_action('wp_ajax_oxy_html_unused_selectors_remove', [$this, 'handleUnusedSelectorsRemove']);
+        add_action('wp_ajax_oxy_html_unused_selectors_restore', [$this, 'handleUnusedSelectorsRestore']);
     }
 
     public function handleImportCompiled(): void
@@ -206,6 +209,96 @@ final class ImportController
         ]);
     }
 
+    public function handleUnusedSelectorsPreview(): void
+    {
+        if (!$this->verifyRequest()) {
+            return;
+        }
+
+        try {
+            $result = $this->importService->findUnusedImportedSelectors();
+        } catch (Throwable $e) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => $this->safeExceptionMessage(
+                    $e,
+                    __('An unexpected error occurred while scanning for unused classes.', 'oxygen-html-converter')
+                ),
+                'errorCode' => 'preview_exception',
+            ], 500);
+            return;
+        }
+
+        $this->sendMaintenanceResult($result);
+    }
+
+    public function handleUnusedSelectorsRemove(): void
+    {
+        if (!$this->verifyRequest()) {
+            return;
+        }
+
+        try {
+            $body = $this->readRequestBody();
+        } catch (InvalidArgumentException $e) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => $e->getMessage(),
+                'errorCode' => 'invalid_request',
+            ], 400);
+            return;
+        }
+
+        $rawIds = $body['ids'] ?? null;
+        if (!is_array($rawIds)) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => __('An explicit list of unused class IDs is required.', 'oxygen-html-converter'),
+                'errorCode' => 'invalid_request',
+            ], 400);
+            return;
+        }
+
+        try {
+            $result = $this->importService->removeUnusedImportedSelectors(array_values($rawIds));
+        } catch (Throwable $e) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => $this->safeExceptionMessage(
+                    $e,
+                    __('An unexpected error occurred while removing unused classes.', 'oxygen-html-converter')
+                ),
+                'errorCode' => 'cleanup_exception',
+            ], 500);
+            return;
+        }
+
+        $this->sendMaintenanceResult($result);
+    }
+
+    public function handleUnusedSelectorsRestore(): void
+    {
+        if (!$this->verifyRequest()) {
+            return;
+        }
+
+        try {
+            $result = $this->importService->restoreLastCleanup();
+        } catch (Throwable $e) {
+            wp_send_json_error([
+                'success' => false,
+                'error' => $this->safeExceptionMessage(
+                    $e,
+                    __('An unexpected error occurred while restoring removed classes.', 'oxygen-html-converter')
+                ),
+                'errorCode' => 'restore_exception',
+            ], 500);
+            return;
+        }
+
+        $this->sendMaintenanceResult($result);
+    }
+
     private function verifyRequest(): bool
     {
         if (!check_ajax_referer(self::NONCE_ACTION, 'nonce', false)) {
@@ -356,6 +449,36 @@ final class ImportController
         };
 
         wp_send_json_error($data, $status);
+    }
+
+    /**
+     * @param array<string, mixed> $result
+     */
+    private function sendMaintenanceResult(array $result): void
+    {
+        if (!empty($result['success'])) {
+            wp_send_json_success($result);
+            return;
+        }
+
+        $errorCode = is_string($result['errorCode'] ?? null) ? $result['errorCode'] : '';
+        if (!(defined('WP_DEBUG') && WP_DEBUG)) {
+            $result['error'] = match ($errorCode) {
+                'design_lock_failed' => __('Oxygen design store is currently locked by another request. Please try again shortly.', 'oxygen-html-converter'),
+                'cleanup_failed' => __('Failed to remove unused classes. Enable WP_DEBUG for technical details.', 'oxygen-html-converter'),
+                'restore_failed' => __('Failed to restore removed classes. Enable WP_DEBUG for technical details.', 'oxygen-html-converter'),
+                default => $result['error'] ?? __('Request failed.', 'oxygen-html-converter'),
+            };
+        }
+
+        $status = match ($errorCode) {
+            'capability_denied' => 403,
+            'empty_ids', 'invalid_request' => 400,
+            'no_cleanup_snapshot' => 404,
+            default => 422,
+        };
+
+        wp_send_json_error($result, $status);
     }
 
     /**

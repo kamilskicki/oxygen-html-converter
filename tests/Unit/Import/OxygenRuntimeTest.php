@@ -34,6 +34,33 @@ final class OxygenRuntimeTest extends TestCase
         $this->assertStringContainsString('Oxygen Builder', (string) $this->runtime->unsupportedReason());
     }
 
+    public function testUnsupportedReasonNamesMissingWordPressAndPhpRequirements(): void
+    {
+        $oldWpRuntime = new OxygenRuntime('6.8.2', '8.2.0');
+        $reasonWp = (string) $oldWpRuntime->unsupportedReason();
+        $this->assertStringContainsString('WordPress 6.9 or newer is required (detected 6.8.2)', $reasonWp);
+        $this->assertStringContainsString('Oxygen Builder', $reasonWp);
+
+        $oldPhpRuntime = new OxygenRuntime('6.9', '8.1.29');
+        $reasonPhp = (string) $oldPhpRuntime->unsupportedReason();
+        $this->assertStringContainsString('PHP 8.2 or newer is required (detected 8.1.29)', $reasonPhp);
+        $this->assertStringNotContainsString('WordPress 6.9', $reasonPhp);
+    }
+
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
+    public function testUnsupportedReasonNamesOxygen61AndSuggests09x(): void
+    {
+        define('__BREAKDANCE_VERSION', '6.1.3');
+        define('BREAKDANCE_MODE', 'oxygen');
+
+        $runtime = new OxygenRuntime('6.9', '8.3.0');
+        $this->assertFalse($runtime->isSupported());
+        $reason = (string) $runtime->unsupportedReason();
+        $this->assertStringContainsString('Oxygen Builder 6.2.0 or newer is required (detected 6.1.3)', $reason);
+        $this->assertStringContainsString('0.9.x', $reason);
+    }
+
     public function testHtmlToPageReturnsWpErrorWhenUnsupported(): void
     {
         $result = $this->runtime->htmlToPage(1, '<div>Hi</div>');

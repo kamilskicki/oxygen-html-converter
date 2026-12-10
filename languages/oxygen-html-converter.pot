@@ -2,7 +2,7 @@
 # This file is distributed under the GPL v2 or later.
 msgid ""
 msgstr ""
-"Project-Id-Version: Oxygen HTML Converter 1.0.0-beta.1\n"
+"Project-Id-Version: HTML Importer for Oxygen 1.0.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://wordpress.org/support/plugin/oxygen-html-converter\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,7 +17,12 @@ msgstr ""
 #. Plugin Name of the plugin
 #: oxygen-html-converter.php
 #: src/Abilities/ImportAbilities.php:52
-msgid "Oxygen HTML Converter"
+#: src/Admin/ToolPage.php:67
+#: src/Admin/ToolPage.php:68
+#: src/Admin/ToolPage.php:77
+#: src/Admin/ToolPage.php:78
+#: src/Admin/ToolPage.php:143
+msgid "HTML Importer for Oxygen"
 msgstr ""
 
 #. Description of the plugin
@@ -108,7 +113,7 @@ msgid "Undo Imported HTML"
 msgstr ""
 
 #: src/Abilities/ImportAbilities.php:184
-msgid "Reverts the last Oxygen HTML Converter import on a post by removing its marked element subtree and selectively deleting unmodified selectors and variables created by the import."
+msgid "Reverts the last HTML Importer for Oxygen import on a post by removing its marked element subtree and selectively deleting unmodified selectors and variables created by the import."
 msgstr ""
 
 #: src/Abilities/ImportAbilities.php:196
@@ -142,14 +147,6 @@ msgstr ""
 #: src/Abilities/ImportAbilities.php:355
 #: src/Admin/ToolPage.php:418
 msgid "Undo failed."
-msgstr ""
-
-#: src/Admin/ToolPage.php:67
-#: src/Admin/ToolPage.php:68
-#: src/Admin/ToolPage.php:77
-#: src/Admin/ToolPage.php:78
-#: src/Admin/ToolPage.php:143
-msgid "HTML to Oxygen"
 msgstr ""
 
 #: src/Admin/ToolPage.php:131
@@ -363,7 +360,7 @@ msgid "Analysis failed:"
 msgstr ""
 
 #: src/Admin/ToolPage.php:405
-msgid "Unsupported browser: HTML to Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages."
+msgid "Unsupported browser: HTML Importer for Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages."
 msgstr ""
 
 #: src/Admin/ToolPage.php:406
@@ -997,41 +994,53 @@ msgstr ""
 msgid "Target post type must be a non-empty post type slug."
 msgstr ""
 
-#: src/Import/OxygenRuntime.php:82
-msgid "Oxygen Builder is not active."
+#. translators: 1: minimum required WordPress version, 2: detected WordPress version.
+#: src/Import/OxygenRuntime.php:96
+#, php-format
+msgid "WordPress %1$s or newer is required (detected %2$s)."
 msgstr ""
 
-#: src/Import/OxygenRuntime.php:85
+#. translators: 1: minimum required PHP version, 2: detected PHP version.
+#: src/Import/OxygenRuntime.php:105
+#, php-format
+msgid "PHP %1$s or newer is required (detected %2$s)."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:112
+msgid "The PHP \"dom\" and \"libxml\" extensions are required to import HTML."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:117
+msgid "Oxygen Builder 6.2 or newer is not active."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:119
 msgid "Oxygen Builder must be running in Oxygen mode (Breakdance mode is not supported)."
 msgstr ""
 
 #. translators: 1: minimum required Oxygen version, 2: detected Oxygen version.
-#: src/Import/OxygenRuntime.php:92
+#: src/Import/OxygenRuntime.php:125
 #, php-format
-msgid "Oxygen Builder %1$s or newer is required (detected %2$s)."
+msgid "Oxygen Builder %1$s or newer is required (detected %2$s). Oxygen 6.1 and older are not supported (use 0.9.x there)."
 msgstr ""
 
-#: src/Import/OxygenRuntime.php:94
+#: src/Import/OxygenRuntime.php:127
 msgid "unknown"
 msgstr ""
 
-#: src/Import/OxygenRuntime.php:99
-msgid "The PHP \"dom\" and \"libxml\" extensions are required to import HTML."
+#: src/Import/OxygenRuntime.php:130
+msgid "Oxygen's \"Agents & MCP\" setting is disabled. Enable it in Oxygen → Settings → Agents & MCP to use the importer."
 msgstr ""
 
-#: src/Import/OxygenRuntime.php:103
-msgid "Oxygen's \"Agents & MCP\" access is disabled. Enable it in Oxygen → Settings → Agents & MCP to use the importer."
+#: src/Import/OxygenRuntime.php:132
+msgid "Oxygen's design-store lock API is unavailable. Enable \"Agents & MCP\" in Oxygen → Settings → Agents & MCP."
 msgstr ""
 
-#: src/Import/OxygenRuntime.php:107
-msgid "Oxygen's design-store lock API is unavailable. Ensure \"Agents & MCP\" access is enabled in Oxygen settings."
+#: src/Import/OxygenRuntime.php:134
+msgid "Oxygen's first-party html-to-page importer is unavailable. Enable \"Agents & MCP\" in Oxygen → Settings → Agents & MCP."
 msgstr ""
 
-#: src/Import/OxygenRuntime.php:111
-msgid "Oxygen's first-party html-to-page importer is unavailable. Ensure \"Agents & MCP\" access is enabled in Oxygen settings."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:122
+#: src/Import/OxygenRuntime.php:143
 msgid "Required Oxygen Builder tree or design-store APIs are unavailable."
 msgstr ""
 
@@ -1098,21 +1107,21 @@ msgstr ""
 #. translators: %d: number of WordPress pages using legacy 0.9.x styles.
 #: src/Legacy/LegacyStyleEmitter.php:296
 #, php-format
-msgid "Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d page and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
-msgid_plural "Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d pages and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
+msgid "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d page and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
+msgid_plural "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d pages and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
 msgstr[0] ""
 msgstr[1] ""
 
 #. translators: %d: number of WordPress pages using legacy 0.9.x styles.
 #: src/Legacy/LegacyStyleEmitter.php:307
 #, php-format
-msgid "Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d page. Keep this plugin active until that page is re-imported."
-msgid_plural "Oxygen HTML Converter is serving legacy 0.9.x runtime CSS for %d pages. Keep this plugin active until those pages are re-imported."
+msgid "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d page. Keep this plugin active until that page is re-imported."
+msgid_plural "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d pages. Keep this plugin active until those pages are re-imported."
 msgstr[0] ""
 msgstr[1] ""
 
 #: src/Legacy/LegacyStyleEmitter.php:316
-msgid "Oxygen HTML Converter is serving legacy 0.9.x global runtime CSS. Keep this plugin active until legacy pages are re-imported."
+msgid "HTML Importer for Oxygen is serving legacy 0.9.x global runtime CSS. Keep this plugin active until legacy pages are re-imported."
 msgstr ""
 
 #: src/Legacy/LegacyStyleEmitter.php:332
@@ -1121,9 +1130,325 @@ msgstr ""
 
 #: src/Plugin.php:88
 #: src/Plugin.php:120
-msgid "Oxygen HTML Converter:"
+msgid "HTML Importer for Oxygen:"
 msgstr ""
 
-#: src/Plugin.php:122
-msgid "An older 0.9.x version of Oxygen HTML Converter Pro is active. Version 1.0 removed the legacy 0.9.x conversion hooks, so the legacy Pro add-on has no effect and should be updated or deactivated."
+#: src/Plugin.php:126
+msgid "An older 0.9.x version of the legacy Pro add-on is active. Version 1.0 removed the legacy 0.9.x conversion hooks, so the legacy Pro add-on has no effect and should be updated or deactivated."
+msgstr ""
+
+#: src/Plugin.php:92
+#: src/Admin/ToolPage.php:154
+msgid "Requirements: WordPress 6.9+, PHP 8.2+, Oxygen Builder 6.2+ with \"Agents & MCP\" enabled (Oxygen 6.1 and older are not supported — use 0.9.x there), and a Chromium-based browser for the admin screen during the beta."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:230
+msgid "List Unused Imported Classes"
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:231
+msgid "Lists plugin-created Oxygen classes and variables that still exist in Oxygen's design store but are not referenced by any import journal, non-revision/non-auto-draft post tree (including trashed posts), or active selector rule. Read-only inspection; removes nothing from Oxygen."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:277
+msgid "Remove Unused Imported Classes"
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:278
+msgid "Removes explicitly specified unused plugin-created Oxygen classes and variables after re-verifying under Oxygen's design lock that each ID is still unused. Stores a one-level restore snapshot in ohc_cleanup_snapshot."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:294
+msgid "Explicit list of unused selector or variable IDs to remove (obtained from list-unused-classes)."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:505
+msgid "An unexpected error occurred while listing unused classes."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:512
+msgid "Could not list unused classes."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:529
+msgid "An explicit non-empty list of unused class IDs is required."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:539
+#: src/Ajax/ImportController.php:279
+msgid "An unexpected error occurred while removing unused classes."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:546
+msgid "Could not remove unused classes."
+msgstr ""
+
+#: src/Ajax/ImportController.php:233
+msgid "An unexpected error occurred while scanning for unused classes."
+msgstr ""
+
+#: src/Ajax/ImportController.php:264
+msgid "An explicit list of unused class IDs is required."
+msgstr ""
+
+#: src/Ajax/ImportController.php:304
+msgid "An unexpected error occurred while restoring removed classes."
+msgstr ""
+
+#: src/Ajax/ImportController.php:487
+msgid "Failed to remove unused classes. Enable WP_DEBUG for technical details."
+msgstr ""
+
+#: src/Ajax/ImportController.php:488
+msgid "Failed to restore removed classes. Enable WP_DEBUG for technical details."
+msgstr ""
+
+#: src/Ajax/ImportController.php:489
+msgid "Request failed."
+msgstr ""
+
+#: src/Import/ImportJournal.php:508
+msgid "Failed to encode cleanup snapshot."
+msgstr ""
+
+#: src/Import/ImportService.php:350
+msgid "Select at least one unused class or variable to remove."
+msgstr ""
+
+#. translators: %d: number of skipped selector or variable IDs.
+#: src/Import/ImportService.php:428
+#, php-format
+msgid "%d selected item is now in use or no longer removable and was skipped."
+msgid_plural "%d selected items are now in use or no longer removable and were skipped."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/Import/ImportService.php:604
+msgid "There is no cleanup snapshot available to restore."
+msgstr ""
+
+#. translators: %s: comma-separated list of already-present selector or variable names.
+#: src/Import/ImportService.php:717
+#, php-format
+msgid "Skipped restoring items that already exist in Oxygen: %s"
+msgstr ""
+
+#: src/Import/ImportService.php:3908
+msgid "You do not have permission to manage imported Oxygen classes."
+msgstr ""
+
+#: src/Import/ImportService.php:3911
+msgid "You need the \"unfiltered_html\" capability to manage imported Oxygen classes."
+msgstr ""
+
+#: src/Import/ImportService.php:3914
+msgid "You do not have Oxygen design-store permission to manage global classes."
+msgstr ""
+
+#: src/Admin/ToolPage.php:373
+msgid "Maintenance"
+msgstr ""
+
+#: src/Admin/ToolPage.php:376
+msgid "Deleting an imported page does not delete its classes. Scan for plugin-created classes and variables that are no longer used by any page, template, trashed post, or active selector rule."
+msgstr ""
+
+#: src/Admin/ToolPage.php:386
+msgid "Find unused imported classes"
+msgstr ""
+
+#: src/Admin/ToolPage.php:401
+msgid "Select all unused imported items"
+msgstr ""
+
+#: src/Admin/ToolPage.php:404
+msgid "Class name"
+msgstr ""
+
+#: src/Admin/ToolPage.php:405
+msgid "Created for page"
+msgstr ""
+
+#: src/Admin/ToolPage.php:406
+msgid "Edited?"
+msgstr ""
+
+#: src/Admin/ToolPage.php:414
+msgid "Remove selected"
+msgstr ""
+
+#: src/Admin/ToolPage.php:422
+msgid "Confirm removal"
+msgstr ""
+
+#: src/Admin/ToolPage.php:425
+msgid "Cancel"
+msgstr ""
+
+#: src/Admin/ToolPage.php:525
+msgid "1 declaration kept as custom CSS because Oxygen's importer would alter it"
+msgstr ""
+
+#: src/Admin/ToolPage.php:526
+msgid "{count} declarations kept as custom CSS because Oxygen's importer would alter them"
+msgstr ""
+
+#: src/Admin/ToolPage.php:527
+msgid "1 rule in an Oxygen breakpoint kept as custom CSS because Oxygen's importer would alter it: {list}"
+msgstr ""
+
+#: src/Admin/ToolPage.php:528
+msgid "{count} rules in Oxygen breakpoints kept as custom CSS because Oxygen's importer would alter them: {list}"
+msgstr ""
+
+#: src/Admin/ToolPage.php:530
+msgid "flex/grid properties on display:none rules"
+msgstr ""
+
+#: src/Admin/ToolPage.php:531
+msgid "incomplete border declarations"
+msgstr ""
+
+#: src/Admin/ToolPage.php:532
+msgid "form controls inside flex/grid containers"
+msgstr ""
+
+#: src/Admin/ToolPage.php:533
+msgid "sibling state rules targeting form controls"
+msgstr ""
+
+#: src/Admin/ToolPage.php:534
+msgid "flex-start/flex-end alignment keywords"
+msgstr ""
+
+#: src/Admin/ToolPage.php:535
+msgid "unencoded SVG data URI backgrounds"
+msgstr ""
+
+#: src/Admin/ToolPage.php:536
+msgid "CSS var() with empty fallback"
+msgstr ""
+
+#: src/Admin/ToolPage.php:537
+msgid "nested calc() expressions"
+msgstr ""
+
+#: src/Admin/ToolPage.php:538
+msgid "RTL logical inset properties"
+msgstr ""
+
+#: src/Admin/ToolPage.php:554
+msgid "Scanning for unused imported classes…"
+msgstr ""
+
+#: src/Admin/ToolPage.php:555
+msgid "Could not scan for unused classes:"
+msgstr ""
+
+#: src/Admin/ToolPage.php:556
+msgid "No unused imported classes or variables were found."
+msgstr ""
+
+#: src/Admin/ToolPage.php:557
+msgid "1 unused imported item found."
+msgstr ""
+
+#: src/Admin/ToolPage.php:558
+msgid "{count} unused imported items found."
+msgstr ""
+
+#: src/Admin/ToolPage.php:559
+msgid "(1 edited since import, unselected by default)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:560
+msgid "({count} edited since import, unselected by default)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:561
+msgid "(variable)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:562
+msgid "{title} (#{id})"
+msgstr ""
+
+#: src/Admin/ToolPage.php:563
+msgid "Post #{id} (deleted)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:564
+msgid "Post #{id}"
+msgstr ""
+
+#: src/Admin/ToolPage.php:565
+msgid "Unknown"
+msgstr ""
+
+#: src/Admin/ToolPage.php:566
+msgid "Yes"
+msgstr ""
+
+#: src/Admin/ToolPage.php:567
+msgid "No"
+msgstr ""
+
+#: src/Admin/ToolPage.php:568
+msgid "Select {name}"
+msgstr ""
+
+#: src/Admin/ToolPage.php:569
+msgid "Remove 1 selected unused item from Oxygen? You can undo the last removal immediately afterward."
+msgstr ""
+
+#: src/Admin/ToolPage.php:570
+msgid "Remove {count} selected unused items from Oxygen? You can undo the last removal immediately afterward."
+msgstr ""
+
+#: src/Admin/ToolPage.php:571
+msgid "Includes 1 item edited since import."
+msgstr ""
+
+#: src/Admin/ToolPage.php:572
+msgid "Includes {count} items edited since import."
+msgstr ""
+
+#: src/Admin/ToolPage.php:573
+msgid "Removing selected unused classes…"
+msgstr ""
+
+#: src/Admin/ToolPage.php:574
+msgid "Removal failed:"
+msgstr ""
+
+#: src/Admin/ToolPage.php:575
+msgid "Removed 1 unused imported item from Oxygen."
+msgstr ""
+
+#: src/Admin/ToolPage.php:576
+msgid "Removed {count} unused imported items from Oxygen."
+msgstr ""
+
+#: src/Admin/ToolPage.php:577
+msgid "No items were removed because the selected items are now in use or already gone."
+msgstr ""
+
+#: src/Admin/ToolPage.php:578
+msgid "Undo removal"
+msgstr ""
+
+#: src/Admin/ToolPage.php:579
+msgid "Restoring removed classes…"
+msgstr ""
+
+#: src/Admin/ToolPage.php:580
+msgid "Restore failed:"
+msgstr ""
+
+#: src/Admin/ToolPage.php:581
+msgid "Restored 1 item from the last cleanup."
+msgstr ""
+
+#: src/Admin/ToolPage.php:582
+msgid "Restored {count} items from the last cleanup."
 msgstr ""

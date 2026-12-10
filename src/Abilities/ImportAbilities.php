@@ -22,6 +22,8 @@ final class ImportAbilities
     public const CATEGORY = 'oxygen-html-converter';
     public const ABILITY_IMPORT_COMPILED = 'oxygen-html-converter/import-compiled';
     public const ABILITY_UNDO_IMPORT = 'oxygen-html-converter/undo-import';
+    public const ABILITY_LIST_UNUSED_CLASSES = 'oxygen-html-converter/list-unused-classes';
+    public const ABILITY_REMOVE_UNUSED_CLASSES = 'oxygen-html-converter/remove-unused-classes';
 
     private OxygenRuntimeInterface $runtime;
     private ImportService $importService;
@@ -49,7 +51,7 @@ final class ImportAbilities
         wp_register_ability_category(
             self::CATEGORY,
             [
-                'label' => __('Oxygen HTML Converter', 'oxygen-html-converter'),
+                'label' => __('HTML Importer for Oxygen', 'oxygen-html-converter'),
                 'description' => __(
                     'Import compiled Oxygen dialect HTML into pages and undo previous imports.',
                     'oxygen-html-converter'
@@ -182,7 +184,7 @@ final class ImportAbilities
             [
                 'label' => __('Undo Imported HTML', 'oxygen-html-converter'),
                 'description' => __(
-                    'Reverts the last Oxygen HTML Converter import on a post by removing its marked element subtree and selectively deleting unmodified selectors and variables created by the import.',
+                    'Reverts the last HTML Importer for Oxygen import on a post by removing its marked element subtree and selectively deleting unmodified selectors and variables created by the import.',
                     'oxygen-html-converter'
                 ),
                 'category' => self::CATEGORY,
@@ -206,6 +208,118 @@ final class ImportAbilities
                 'output_schema' => $this->resultOutputSchema(),
                 'execute_callback' => [$this, 'executeUndoImport'],
                 'permission_callback' => [$this, 'canExecute'],
+                'meta' => $mcpMeta,
+            ]
+        );
+
+        $readOnlyMcpMeta = [
+            'mcp' => [
+                'public' => true,
+            ],
+            'annotations' => [
+                'readonly' => true,
+                'destructive' => false,
+                'idempotent' => true,
+            ],
+            'show_in_rest' => true,
+        ];
+
+        wp_register_ability(
+            self::ABILITY_LIST_UNUSED_CLASSES,
+            [
+                'label' => __('List Unused Imported Classes', 'oxygen-html-converter'),
+                'description' => __(
+                    'Lists plugin-created Oxygen classes and variables that still exist in Oxygen\'s design store but are not referenced by any import journal, non-revision/non-auto-draft post tree (including trashed posts), or active selector rule. Read-only inspection; removes nothing from Oxygen.',
+                    'oxygen-html-converter'
+                ),
+                'category' => self::CATEGORY,
+                'input_schema' => [
+                    'type' => 'object',
+                    'additionalProperties' => false,
+                    'properties' => [],
+                ],
+                'output_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'success' => ['type' => 'boolean'],
+                        'items' => [
+                            'type' => 'array',
+                            'items' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'id' => ['type' => 'string'],
+                                    'name' => ['type' => 'string'],
+                                    'kind' => ['type' => 'string'],
+                                    'collection' => ['type' => 'string'],
+                                    'createdByPostId' => ['type' => ['integer', 'null']],
+                                    'createdByPostTitle' => ['type' => ['string', 'null']],
+                                    'createdByPostExists' => ['type' => 'boolean'],
+                                    'edited' => ['type' => 'boolean'],
+                                    'selectedByDefault' => ['type' => 'boolean'],
+                                ],
+                            ],
+                        ],
+                        'count' => ['type' => 'integer'],
+                        'selectorCount' => ['type' => 'integer'],
+                        'variableCount' => ['type' => 'integer'],
+                        'editedCount' => ['type' => 'integer'],
+                        'prunedRegistryCount' => ['type' => 'integer'],
+                        'hasUndoSnapshot' => ['type' => 'boolean'],
+                    ],
+                ],
+                'execute_callback' => [$this, 'executeListUnusedClasses'],
+                'permission_callback' => [$this, 'canExecuteCleanup'],
+                'meta' => $readOnlyMcpMeta,
+            ]
+        );
+
+        wp_register_ability(
+            self::ABILITY_REMOVE_UNUSED_CLASSES,
+            [
+                'label' => __('Remove Unused Imported Classes', 'oxygen-html-converter'),
+                'description' => __(
+                    'Removes explicitly specified unused plugin-created Oxygen classes and variables after re-verifying under Oxygen\'s design lock that each ID is still unused. Stores a one-level restore snapshot in ohc_cleanup_snapshot.',
+                    'oxygen-html-converter'
+                ),
+                'category' => self::CATEGORY,
+                'input_schema' => [
+                    'type' => 'object',
+                    'additionalProperties' => false,
+                    'properties' => [
+                        'ids' => [
+                            'type' => 'array',
+                            'minItems' => 1,
+                            'items' => [
+                                'type' => 'string',
+                                'minLength' => 1,
+                            ],
+                            'description' => __('Explicit list of unused selector or variable IDs to remove (obtained from list-unused-classes).', 'oxygen-html-converter'),
+                        ],
+                    ],
+                    'required' => ['ids'],
+                ],
+                'output_schema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'success' => ['type' => 'boolean'],
+                        'removed' => ['type' => 'array'],
+                        'removedCount' => ['type' => 'integer'],
+                        'removedSelectors' => ['type' => 'integer'],
+                        'removedVariables' => ['type' => 'integer'],
+                        'skippedIds' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                        ],
+                        'skippedCount' => ['type' => 'integer'],
+                        'canRestore' => ['type' => 'boolean'],
+                        'notices' => [
+                            'type' => 'array',
+                            'items' => ['type' => 'string'],
+                        ],
+                    ],
+                ],
+                'execute_callback' => [$this, 'executeRemoveUnusedClasses'],
+                'permission_callback' => [$this, 'canExecuteCleanup'],
                 'meta' => $mcpMeta,
             ]
         );
@@ -254,6 +368,21 @@ final class ImportAbilities
         }
 
         return true;
+    }
+
+    public function canExecuteCleanup(mixed $input = null): bool
+    {
+        unset($input);
+
+        if (!current_user_can($this->requiredCapability())) {
+            return false;
+        }
+
+        if ($this->requiresUnfilteredHtml() && !current_user_can('unfiltered_html')) {
+            return false;
+        }
+
+        return $this->runtime->canManageDesignStore();
     }
 
     /**
@@ -358,6 +487,68 @@ final class ImportAbilities
         }
 
         return $result->toArray();
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>|WP_Error
+     */
+    public function executeListUnusedClasses(array $input = []): array|WP_Error
+    {
+        unset($input);
+
+        try {
+            $result = $this->importService->findUnusedImportedSelectors();
+        } catch (Throwable $e) {
+            $msg = (defined('WP_DEBUG') && WP_DEBUG && trim($e->getMessage()) !== '')
+                ? $e->getMessage()
+                : __('An unexpected error occurred while listing unused classes.', 'oxygen-html-converter');
+            return $this->makeWpError('list_unused_exception', $msg);
+        }
+
+        if (empty($result['success'])) {
+            return $this->makeWpError(
+                is_string($result['errorCode'] ?? null) ? $result['errorCode'] : 'list_unused_failed',
+                is_string($result['error'] ?? null) ? $result['error'] : __('Could not list unused classes.', 'oxygen-html-converter'),
+                $result
+            );
+        }
+
+        return $result;
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>|WP_Error
+     */
+    public function executeRemoveUnusedClasses(array $input): array|WP_Error
+    {
+        $rawIds = $input['ids'] ?? null;
+        if (!is_array($rawIds) || $rawIds === []) {
+            return $this->makeWpError(
+                'empty_ids',
+                __('An explicit non-empty list of unused class IDs is required.', 'oxygen-html-converter')
+            );
+        }
+
+        try {
+            $result = $this->importService->removeUnusedImportedSelectors(array_values($rawIds));
+        } catch (Throwable $e) {
+            $msg = (defined('WP_DEBUG') && WP_DEBUG && trim($e->getMessage()) !== '')
+                ? $e->getMessage()
+                : __('An unexpected error occurred while removing unused classes.', 'oxygen-html-converter');
+            return $this->makeWpError('remove_unused_exception', $msg);
+        }
+
+        if (empty($result['success'])) {
+            return $this->makeWpError(
+                is_string($result['errorCode'] ?? null) ? $result['errorCode'] : 'remove_unused_failed',
+                is_string($result['error'] ?? null) ? $result['error'] : __('Could not remove unused classes.', 'oxygen-html-converter'),
+                $result
+            );
+        }
+
+        return $result;
     }
 
     /**
