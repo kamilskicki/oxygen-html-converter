@@ -8,6 +8,7 @@ use DOMDocument;
 use DOMElement;
 use DOMText;
 use InvalidArgumentException;
+use OxyHtmlConverter\Css\PageCssIndex;
 use OxyHtmlConverter\Legacy\LegacyStyleEmitter;
 use RuntimeException;
 use Throwable;
@@ -495,6 +496,7 @@ final class ImportService
                     }
 
                     $this->runtime->regenerateCss(0);
+                    PageCssIndex::rebuildFromSelectors($removeSelIds !== [] ? $nextSelectors : $store['selectors']);
                 } catch (Throwable $e) {
                     if ($savedSelectors) {
                         try {
@@ -677,6 +679,9 @@ final class ImportService
 
                     if ($savedSelectors || $savedVariables) {
                         $this->runtime->regenerateCss(0);
+                    }
+                    if ($savedSelectors) {
+                        PageCssIndex::rebuildFromSelectors($nextSelectors);
                     }
                 } catch (Throwable $e) {
                     if ($savedSelectors) {
@@ -1172,6 +1177,7 @@ final class ImportService
                 'usedVariables' => $used['variables'],
                 'legacyPageStylesSnapshot' => $legacyPageStylesSnapshot,
             ], $diff));
+            PageCssIndex::rebuildFromSelectors($effectiveStore['selectors']);
 
             $succeededResult = ImportResult::succeeded(
                 $postId,
@@ -1225,6 +1231,9 @@ final class ImportService
                 $notices,
                 $rollbackError
             );
+            if ($rolledBack) {
+                PageCssIndex::rebuildFromSelectors($beforeStore['selectors']);
+            }
 
             $errorMessage = $e->getMessage();
             if (!$rolledBack && $rollbackError !== null) {
@@ -1310,7 +1319,8 @@ final class ImportService
         if ($removedVariableNames !== []) {
             $this->journal->removeVariablesFromRegistry($removedVariableNames);
         }
-        $this->pruneRegistriesAgainstStore($this->runtime->readDesignStore());
+        $afterUndoStore = $this->runtime->readDesignStore();
+        $this->pruneRegistriesAgainstStore($afterUndoStore);
 
         $restoredLegacyPageStyles = 0;
         if (
@@ -1325,6 +1335,7 @@ final class ImportService
 
         $this->runtime->regenerateCss($postId);
         $this->journal->delete($postId);
+        PageCssIndex::rebuildFromSelectors($afterUndoStore['selectors']);
 
         return ImportResult::succeeded(
             $postId,

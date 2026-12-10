@@ -16,8 +16,17 @@ if (!defined('WP_UNINSTALL_PLUGIN')) {
 }
 
 require_once __DIR__ . '/src/PluginStorage.php';
+require_once __DIR__ . '/src/Css/PageCssDelivery.php';
 
 $oxy_html_converter_delete_owned_data = static function (): void {
+    if (function_exists('wp_upload_dir')) {
+        $oxy_html_converter_uploads = wp_upload_dir();
+        if (is_array($oxy_html_converter_uploads) && is_string($oxy_html_converter_uploads['basedir'] ?? null) && $oxy_html_converter_uploads['basedir'] !== '') {
+            \OxyHtmlConverter\Css\PageCssDelivery::purgeAllBundles(
+                rtrim($oxy_html_converter_uploads['basedir'], '/\\') . '/oxygen/css'
+            );
+        }
+    }
     foreach (\OxyHtmlConverter\PluginStorage::POST_META_KEYS as $oxy_html_converter_meta_key) {
         if (function_exists('delete_post_meta_by_key')) {
             delete_post_meta_by_key($oxy_html_converter_meta_key);

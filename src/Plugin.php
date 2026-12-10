@@ -7,6 +7,8 @@ namespace OxyHtmlConverter;
 use OxyHtmlConverter\Abilities\ImportAbilities;
 use OxyHtmlConverter\Admin\ToolPage;
 use OxyHtmlConverter\Ajax\ImportController;
+use OxyHtmlConverter\Css\PageCssDelivery;
+use OxyHtmlConverter\Css\PageCssIndex;
 use OxyHtmlConverter\Import\ImportJournal;
 use OxyHtmlConverter\Import\ImportService;
 use OxyHtmlConverter\Import\OxygenRuntime;
@@ -27,6 +29,7 @@ final class Plugin
     private const TOOL_MENU_SLUG = 'oxy-html-converter';
     private const TOOL_OXYGEN_SUBMENU_SLUG = 'oxy-html-converter-oxygen';
     private const TOOL_LEGACY_MENU_SLUG = 'oxy-html-converter-tool';
+    private const OXYGEN_SELECTORS_OPTION_KEY = 'oxygen_oxy_selectors_json_string';
 
     /** @var list<string> */
     private const LEGACY_NOTICE_SCREEN_IDS = [
@@ -46,6 +49,7 @@ final class Plugin
     private ?ToolPage $toolPage = null;
     private ?ImportAbilities $abilities = null;
     private ?LegacyStyleEmitter $legacyEmitter = null;
+    private ?PageCssDelivery $pageCssDelivery = null;
 
     public static function getInstance(): self
     {
@@ -81,6 +85,22 @@ final class Plugin
         // Static callable, as before: third parties can remove_action() it, and the class
         // is only autoloaded when a post is actually deleted.
         add_action('before_delete_post', [ImportJournal::class, 'handleBeforeDeletePost']);
+        add_action('before_delete_post', static function (mixed $postId): void {
+            if (is_numeric($postId) && (int) $postId > 0) {
+                PageCssDelivery::deletePostBundle((int) $postId);
+            }
+        });
+
+        // Per-view Oxygen selector CSS delivery (lazy-loaded only when Oxygen emits selectors.css;
+        // index rebuild runs only when Oxygen's selectors option is written in admin/builder/import).
+        add_filter('breakdance_oxy_selectors_css', function (mixed $linkTag): mixed {
+            if (!is_string($linkTag) || $linkTag === '') {
+                return $linkTag;
+            }
+            return $this->pageCssDelivery()->filterStylesheetTag($linkTag);
+        });
+        add_action('update_option_' . self::OXYGEN_SELECTORS_OPTION_KEY, [PageCssIndex::class, 'handleSelectorsOptionSaved'], 10, 2);
+        add_action('add_option_' . self::OXYGEN_SELECTORS_OPTION_KEY, [PageCssIndex::class, 'handleSelectorsOptionSaved'], 10, 2);
 
         // Read-only 0.9.x legacy style emission & dismissible admin notice (loaded only when needed).
         if ($this->hasPotentialLegacyGlobalStyles()) {
@@ -262,6 +282,15 @@ final class Plugin
         }
 
         return $this->legacyEmitter;
+    }
+
+    private function pageCssDelivery(): PageCssDelivery
+    {
+        if ($this->pageCssDelivery === null) {
+            $this->pageCssDelivery = new PageCssDelivery();
+        }
+
+        return $this->pageCssDelivery;
     }
 
     private function ajaxController(): ImportController

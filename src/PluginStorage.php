@@ -24,6 +24,8 @@ final class PluginStorage
         'ohc_selector_registry',
         'ohc_variable_registry',
         'ohc_cleanup_snapshot',
+        'ohc_page_css_index',
+        'ohc_page_css_rev',
         // 0.9.x legacy
         'oxy_html_converter_class_mode',
         'oxy_html_converter_element_mapping_mode',
