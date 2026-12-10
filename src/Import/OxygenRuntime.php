@@ -551,10 +551,11 @@ final class OxygenRuntime implements OxygenRuntimeInterface
             $lastMetaId = 0;
 
             while ($remainingSelectors !== [] || $remainingVariables !== []) {
+                // Revisions and auto-drafts are skipped: WordPress copies the tree meta to every revision, so a page's own history would otherwise count as another page still using its selectors.
                 // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Single-pass chunked scan of Oxygen trees for cross-post selector/variable references.
                 $rows = $wpdb->get_results(
                     $wpdb->prepare(
-                        "SELECT meta_id, meta_value FROM {$wpdb->postmeta} WHERE meta_key = %s AND post_id != %d AND meta_id > %d ORDER BY meta_id ASC LIMIT %d",
+                        "SELECT pm.meta_id, pm.meta_value FROM {$wpdb->postmeta} pm INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = %s AND pm.post_id != %d AND p.post_type != 'revision' AND p.post_status != 'auto-draft' AND pm.meta_id > %d ORDER BY pm.meta_id ASC LIMIT %d",
                         $metaKey,
                         $excludePostId,
                         $lastMetaId,
