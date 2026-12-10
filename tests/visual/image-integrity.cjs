@@ -194,7 +194,7 @@ async function captureImagesInPage(page, opts = {}) {
         if (isLeaf) {
           const alt = (el.getAttribute('alt') || '').trim();
           if (alt) {
-            const safeAlt = alt.slice(0, 40).replace(/"/g, '\\"');
+            const safeAlt = alt.slice(0, 40).replace(/[\\"]/g, '\\$&');
             seg += `[alt="${safeAlt}"]`;
           }
           const parent = el.parentElement;
