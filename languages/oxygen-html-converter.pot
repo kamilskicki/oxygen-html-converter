@@ -9,19 +9,19 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"POT-Creation-Date: 2026-12-10T00:18:38+00:00\n"
+"POT-Creation-Date: 2026-12-10T06:23:51+00:00\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "X-Generator: WP-CLI 2.12.0\n"
 "X-Domain: oxygen-html-converter\n"
 
 #. Plugin Name of the plugin
 #: oxygen-html-converter.php
-#: src/Abilities/ImportAbilities.php:52
+#: src/Abilities/ImportAbilities.php:54
 #: src/Admin/ToolPage.php:67
 #: src/Admin/ToolPage.php:68
 #: src/Admin/ToolPage.php:77
 #: src/Admin/ToolPage.php:78
-#: src/Admin/ToolPage.php:143
+#: src/Admin/ToolPage.php:144
 msgid "HTML Importer for Oxygen"
 msgstr ""
 
@@ -40,1106 +40,88 @@ msgstr ""
 msgid "https://kamilskicki.com"
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:53
+#: src/Abilities/ImportAbilities.php:55
 msgid "Import compiled Oxygen dialect HTML into pages and undo previous imports."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:80
+#: src/Abilities/ImportAbilities.php:82
 msgid "Import Compiled HTML"
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:81
+#: src/Abilities/ImportAbilities.php:83
 msgid "Imports HTML and CSS that were compiled by the OHC compiler (via the admin tool or source-repository CLI `node bin/ohc-compile.cjs`, excluded from release ZIPs) or already written in Oxygen's dialect. Sanitises HTML and CSS on the server, imports through Oxygen's native html-to-page importer, stores leftover CSS (web fonts, verbatim media queries) in a native Oxygen CSS Code element inside the imported wrapper, and records a diff journal for selective replace or undo."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:92
+#: src/Abilities/ImportAbilities.php:94
 msgid "Oxygen dialect HTML body fragment."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:97
+#: src/Abilities/ImportAbilities.php:99
 msgid "Oxygen dialect CSS stylesheet (class selectors, exact breakpoint @media blocks, @keyframes)."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:102
+#: src/Abilities/ImportAbilities.php:104
 msgid "Optional leftover CSS (@import web fonts, @font-face, verbatim @media blocks) stored in a single CSS Code element."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:106
+#: src/Abilities/ImportAbilities.php:108
 msgid "Optional compiler metadata report."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:119
+#: src/Abilities/ImportAbilities.php:121
 msgid "Draft page title when mode is \"draft\"."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:124
+#: src/Abilities/ImportAbilities.php:126
 msgid "Post type when creating a draft."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:129
+#: src/Abilities/ImportAbilities.php:131
 msgid "Target post ID when mode is \"existing\"."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:140
+#: src/Abilities/ImportAbilities.php:142
 msgid "Replace the previous import recorded in this post's journal."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:145
+#: src/Abilities/ImportAbilities.php:147
 msgid "Overwrite a previously imported subtree even if it was edited in Oxygen."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:150
+#: src/Abilities/ImportAbilities.php:152
 msgid "Allow strict https:// <iframe> elements during server-side sanitisation."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:154
+#: src/Abilities/ImportAbilities.php:156
 msgid "Oxygen selector collection name (defaults to \"Imported HTML\")."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:158
+#: src/Abilities/ImportAbilities.php:160
 msgid "Oxygen variable collection name."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:162
+#: src/Abilities/ImportAbilities.php:164
 msgid "Required import class/keyframe prefix (defaults to site prefix or \"ohc-\")."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:166
+#: src/Abilities/ImportAbilities.php:168
 msgid "Optional idempotency key preventing duplicate imports for the same analysis run."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:183
+#: src/Abilities/ImportAbilities.php:185
 msgid "Undo Imported HTML"
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:184
+#: src/Abilities/ImportAbilities.php:186
 msgid "Reverts the last HTML Importer for Oxygen import on a post by removing its marked element subtree and selectively deleting unmodified selectors and variables created by the import."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:196
+#: src/Abilities/ImportAbilities.php:198
 msgid "WordPress post ID whose last import should be undone."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:201
+#: src/Abilities/ImportAbilities.php:203
 msgid "Remove the imported subtree even if it was modified after import."
-msgstr ""
-
-#: src/Abilities/ImportAbilities.php:314
-#: src/Ajax/ImportController.php:92
-msgid "An unexpected error occurred while importing."
-msgstr ""
-
-#: src/Abilities/ImportAbilities.php:321
-msgid "Import failed."
-msgstr ""
-
-#: src/Abilities/ImportAbilities.php:339
-#: src/Import/ImportService.php:140
-#: src/Import/ImportTarget.php:30
-msgid "Target post ID must be a positive integer."
-msgstr ""
-
-#: src/Abilities/ImportAbilities.php:348
-#: src/Ajax/ImportController.php:138
-msgid "An unexpected error occurred while undoing the import."
-msgstr ""
-
-#: src/Abilities/ImportAbilities.php:355
-#: src/Admin/ToolPage.php:418
-msgid "Undo failed."
-msgstr ""
-
-#: src/Admin/ToolPage.php:131
-msgid "You do not have permission to access this page."
-msgstr ""
-
-#: src/Admin/ToolPage.php:145
-msgid "Paste or upload an HTML page. Your browser compiles it into Oxygen dialect HTML and CSS, and WordPress sanitises and imports it through Oxygen's own importer. Imported pages do not depend on this plugin at runtime."
-msgstr ""
-
-#: src/Admin/ToolPage.php:150
-msgid "Importer unavailable:"
-msgstr ""
-
-#: src/Admin/ToolPage.php:157
-msgid "Import restricted:"
-msgstr ""
-
-#: src/Admin/ToolPage.php:158
-msgid "Your WordPress account does not have the unfiltered_html capability (on WordPress Multisite this is restricted to Super Admins by default). You can preview and analyze pages here, but importing into Oxygen is disabled."
-msgstr ""
-
-#: src/Admin/ToolPage.php:167
-msgid "1. Source HTML"
-msgstr ""
-
-#: src/Admin/ToolPage.php:170
-msgid "Upload an HTML file (.html / .htm)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:175
-msgid "Or paste full HTML document or fragment"
-msgstr ""
-
-#: src/Admin/ToolPage.php:181
-msgid "<!doctype html><html>...</html>"
-msgstr ""
-
-#: src/Admin/ToolPage.php:186
-msgid "Advanced options"
-msgstr ""
-
-#: src/Admin/ToolPage.php:189
-msgid "Class prefix"
-msgstr ""
-
-#: src/Admin/ToolPage.php:191
-msgid "Prefix applied to synthesised classes and keyframes."
-msgstr ""
-
-#: src/Admin/ToolPage.php:195
-msgid "Scripts policy during analysis"
-msgstr ""
-
-#: src/Admin/ToolPage.php:197
-msgid "Tailwind + icon libraries (recommended)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:198
-msgid "None (block all scripts)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:200
-msgid "Allowlisted Tailwind and icon CDN scripts execute only inside a separate sandboxed hydration frame during analysis and are always stripped before compilation and import."
-msgstr ""
-
-#: src/Admin/ToolPage.php:206
-msgid "Strict breakpoints (disable 1px snapping)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:214
-msgid "Analyze"
-msgstr ""
-
-#: src/Admin/ToolPage.php:217
-msgid "Clear"
-msgstr ""
-
-#: src/Admin/ToolPage.php:223
-msgid "2. Compiled Preview & Analysis Report"
-msgstr ""
-
-#: src/Admin/ToolPage.php:227
-msgid "Preview viewport width"
-msgstr ""
-
-#: src/Admin/ToolPage.php:228
-msgid "Width:"
-msgstr ""
-
-#: src/Admin/ToolPage.php:245
-msgid "Compiled page preview"
-msgstr ""
-
-#: src/Admin/ToolPage.php:257
-msgid "3. Import Target"
-msgstr ""
-
-#: src/Admin/ToolPage.php:260
-msgid "Choose import target"
-msgstr ""
-
-#: src/Admin/ToolPage.php:263
-msgid "New draft page"
-msgstr ""
-
-#: src/Admin/ToolPage.php:267
-msgid "Existing page or template"
-msgstr ""
-
-#: src/Admin/ToolPage.php:273
-msgid "Page title"
-msgstr ""
-
-#: src/Admin/ToolPage.php:278
-#: src/Admin/ToolPage.php:420
-#: src/Import/ImportService.php:260
-msgid "Imported Page"
-msgstr ""
-
-#: src/Admin/ToolPage.php:285
-msgid "Search pages and templates"
-msgstr ""
-
-#: src/Admin/ToolPage.php:290
-msgid "Type a title to search…"
-msgstr ""
-
-#: src/Admin/ToolPage.php:295
-msgid "Select target"
-msgstr ""
-
-#: src/Admin/ToolPage.php:301
-msgid "Replace my previous import on this page"
-msgstr ""
-
-#: src/Admin/ToolPage.php:312
-msgid "Continue anyway — import despite failed external resources"
-msgstr ""
-
-#: src/Admin/ToolPage.php:325
-msgid "Import into Oxygen"
-msgstr ""
-
-#: src/Admin/ToolPage.php:332
-msgid "4. Import Result"
-msgstr ""
-
-#: src/Admin/ToolPage.php:338
-msgid "Legacy styles (0.9.x compatibility)"
-msgstr ""
-
-#. translators: %d: count of pages still relying on 0.9.x runtime styles.
-#: src/Admin/ToolPage.php:344
-#, php-format
-msgid "%d page still relies on runtime CSS stored by version 0.9.x of this plugin. Keep this plugin active until that page is re-imported through Oxygen 6.2."
-msgid_plural "%d pages still rely on runtime CSS stored by version 0.9.x of this plugin. Keep this plugin active until those pages are re-imported through Oxygen 6.2."
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/Admin/ToolPage.php:357
-msgid "Legacy global runtime CSS (option oxy_html_converter_global_styles) is also present and being emitted for backwards compatibility."
-msgstr ""
-
-#: src/Admin/ToolPage.php:393
-msgid "Paste or upload HTML before analyzing."
-msgstr ""
-
-#: src/Admin/ToolPage.php:394
-msgid "Analyze HTML before importing."
-msgstr ""
-
-#: src/Admin/ToolPage.php:395
-msgid "Loading compiler assets…"
-msgstr ""
-
-#: src/Admin/ToolPage.php:396
-msgid "Compiler bundle URL is not configured."
-msgstr ""
-
-#: src/Admin/ToolPage.php:397
-msgid "Failed to load compiler bundle (HTTP {status})."
-msgstr ""
-
-#: src/Admin/ToolPage.php:398
-msgid "Server returned a non-JSON response (HTTP {status})."
-msgstr ""
-
-#: src/Admin/ToolPage.php:399
-msgid "Unexpected server response."
-msgstr ""
-
-#: src/Admin/ToolPage.php:400
-msgid "Unknown error"
-msgstr ""
-
-#: src/Admin/ToolPage.php:401
-msgid "Compiling HTML in sandboxed preview…"
-msgstr ""
-
-#: src/Admin/ToolPage.php:402
-msgid "Analysis complete. Review the preview and report before importing."
-msgstr ""
-
-#: src/Admin/ToolPage.php:403
-msgid "Analysis completed with {count} failed external resource(s). Output may be unstyled; review the failed URLs and check \"Continue anyway\" to import."
-msgstr ""
-
-#: src/Admin/ToolPage.php:404
-msgid "Analysis failed:"
-msgstr ""
-
-#: src/Admin/ToolPage.php:405
-msgid "Unsupported browser: HTML Importer for Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages."
-msgstr ""
-
-#: src/Admin/ToolPage.php:406
-msgid "Failed external resources (output may be unstyled)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:407
-msgid "{count} external resource(s) failed to load during analysis:"
-msgstr ""
-
-#: src/Admin/ToolPage.php:408
-msgid "Confirm \"Continue anyway\" to import despite failed external resources."
-msgstr ""
-
-#: src/Admin/ToolPage.php:409
-msgid "Relative URLs (will not resolve on the site)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:410
-msgid "{count} relative URL(s) will not resolve on the site unless rewritten:"
-msgstr ""
-
-#: src/Admin/ToolPage.php:411
-msgid "Sanitising and importing into Oxygen…"
-msgstr ""
-
-#: src/Admin/ToolPage.php:412
-msgid "Import completed."
-msgstr ""
-
-#: src/Admin/ToolPage.php:413
-msgid "Imported. Change the source HTML or target to import again."
-msgstr ""
-
-#: src/Admin/ToolPage.php:414
-msgid "Import failed:"
-msgstr ""
-
-#: src/Admin/ToolPage.php:415
-msgid "Undoing import…"
-msgstr ""
-
-#: src/Admin/ToolPage.php:416
-msgid "Import undone."
-msgstr ""
-
-#: src/Admin/ToolPage.php:417
-msgid "Undo failed:"
-msgstr ""
-
-#: src/Admin/ToolPage.php:419
-msgid "Select an existing page or template before importing."
-msgstr ""
-
-#: src/Admin/ToolPage.php:421
-msgid "Searching…"
-msgstr ""
-
-#: src/Admin/ToolPage.php:422
-msgid "No matching pages or templates found."
-msgstr ""
-
-#: src/Admin/ToolPage.php:423
-msgid " — has previous import"
-msgstr ""
-
-#: src/Admin/ToolPage.php:424
-msgid "Loaded file: {name}"
-msgstr ""
-
-#: src/Admin/ToolPage.php:425
-msgid "Could not read the selected file."
-msgstr ""
-
-#: src/Admin/ToolPage.php:426
-msgid "Clear the source HTML and reset the current analysis?"
-msgstr ""
-
-#: src/Admin/ToolPage.php:427
-msgid "(Post #{id})"
-msgstr ""
-
-#: src/Admin/ToolPage.php:428
-msgid "Edit in Oxygen"
-msgstr ""
-
-#: src/Admin/ToolPage.php:429
-msgid "View page"
-msgstr ""
-
-#: src/Admin/ToolPage.php:430
-msgid "Undo this import"
-msgstr ""
-
-#: src/Admin/ToolPage.php:431
-msgid "Force replace edited import"
-msgstr ""
-
-#: src/Admin/ToolPage.php:432
-msgid "Changes were rolled back."
-msgstr ""
-
-#: src/Admin/ToolPage.php:433
-msgid "Rollback could not complete cleanly; inspect the page in Oxygen."
-msgstr ""
-
-#: src/Admin/ToolPage.php:434
-msgid "Oxygen importer warnings"
-msgstr ""
-
-#: src/Admin/ToolPage.php:435
-msgid "Server sanitizer findings"
-msgstr ""
-
-#: src/Admin/ToolPage.php:436
-msgid "Notices"
-msgstr ""
-
-#: src/Admin/ToolPage.php:437
-msgid "Payload summary (verified)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:438
-msgid "Elements"
-msgstr ""
-
-#: src/Admin/ToolPage.php:439
-msgid "Classes created"
-msgstr ""
-
-#: src/Admin/ToolPage.php:440
-msgid "Dialect CSS size"
-msgstr ""
-
-#: src/Admin/ToolPage.php:441
-msgid "Custom CSS (leftover)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:442
-msgid "Links"
-msgstr ""
-
-#: src/Admin/ToolPage.php:443
-msgid "Hidden elements"
-msgstr ""
-
-#: src/Admin/ToolPage.php:444
-msgid "Unprefixed classes (server will reject)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:445
-msgid "External hosts & URLs (kept remote)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:446
-msgid "{hosts} ({count} external URL(s))"
-msgstr ""
-
-#: src/Admin/ToolPage.php:447
-msgid "{count} external image URL(s) kept remote."
-msgstr ""
-
-#: src/Admin/ToolPage.php:448
-msgid "{count} external font URL(s) kept remote."
-msgstr ""
-
-#: src/Admin/ToolPage.php:449
-msgid "Approximated breakpoints (snapped by 1px)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:450
-msgid "Kept as custom CSS (CSS Code element)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:451
-msgid "{count} media query does not match an Oxygen breakpoint: {list}"
-msgstr ""
-
-#: src/Admin/ToolPage.php:452
-msgid "{count} media queries do not match an Oxygen breakpoint: {list}"
-msgstr ""
-
-#: src/Admin/ToolPage.php:453
-msgid "{count} web font import/rule"
-msgstr ""
-
-#: src/Admin/ToolPage.php:454
-msgid "{count} web font imports/rules"
-msgstr ""
-
-#: src/Admin/ToolPage.php:455
-msgid "Scripts & reveal fixups"
-msgstr ""
-
-#: src/Admin/ToolPage.php:456
-msgid "{removed} script(s) removed; {kept} kept during analysis."
-msgstr ""
-
-#: src/Admin/ToolPage.php:457
-msgid "The page appears to depend on JavaScript (DOM/icon/reveal calls detected)."
-msgstr ""
-
-#: src/Admin/ToolPage.php:458
-msgid "{count} scroll-reveal element(s) made visible automatically."
-msgstr ""
-
-#: src/Admin/ToolPage.php:459
-msgid "Unreadable stylesheets"
-msgstr ""
-
-#: src/Admin/ToolPage.php:460
-msgid "Compiler warnings (sandbox notes)"
-msgstr ""
-
-#: src/Admin/ToolPage.php:461
-msgid "None"
-msgstr ""
-
-#: src/Admin/ToolPage.php:462
-msgid "Oxygen Builder 6.2+ with Agents & MCP enabled is required to import."
-msgstr ""
-
-#: src/Admin/ToolPage.php:463
-msgid "Your WordPress account lacks the unfiltered_html capability required to import HTML."
-msgstr ""
-
-#: src/Admin/ToolPage.php:464
-msgid "Compiled HTML exceeds the 2 MiB maximum upload limit."
-msgstr ""
-
-#: src/Admin/ToolPage.php:465
-msgid "Compiled CSS exceeds the 2 MiB maximum upload limit."
-msgstr ""
-
-#: src/Admin/ToolPage.php:466
-msgid "Custom CSS exceeds the 512 KiB maximum upload limit."
-msgstr ""
-
-#: src/Admin/ToolPage.php:467
-msgid "Total import request exceeds the 5 MiB maximum upload limit."
-msgstr ""
-
-#: src/Admin/ToolPage.php:469
-msgid "Removed disallowed HTML element"
-msgstr ""
-
-#: src/Admin/ToolPage.php:470
-msgid "Removed document head element"
-msgstr ""
-
-#: src/Admin/ToolPage.php:471
-msgid "Removed script tag"
-msgstr ""
-
-#: src/Admin/ToolPage.php:472
-msgid "Removed HTML comment"
-msgstr ""
-
-#: src/Admin/ToolPage.php:473
-msgid "Removed CDATA section"
-msgstr ""
-
-#: src/Admin/ToolPage.php:474
-msgid "Stripped raw CDATA marker"
-msgstr ""
-
-#: src/Admin/ToolPage.php:475
-msgid "Removed XML processing instruction"
-msgstr ""
-
-#: src/Admin/ToolPage.php:476
-msgid "Removed disallowed iframe"
-msgstr ""
-
-#: src/Admin/ToolPage.php:477
-msgid "Removed SVG foreignObject element"
-msgstr ""
-
-#: src/Admin/ToolPage.php:478
-msgid "Removed external SVG use reference"
-msgstr ""
-
-#: src/Admin/ToolPage.php:479
-msgid "Removed unsafe SVG animation"
-msgstr ""
-
-#: src/Admin/ToolPage.php:480
-msgid "Removed unsafe HTML attribute"
-msgstr ""
-
-#: src/Admin/ToolPage.php:481
-msgid "Stripped unsafe URL attribute"
-msgstr ""
-
-#: src/Admin/ToolPage.php:482
-msgid "Stripped unsafe inline style"
-msgstr ""
-
-#: src/Admin/ToolPage.php:483
-msgid "Stripped unsafe CSS rule or declaration"
-msgstr ""
-
-#: src/Admin/ToolPage.php:484
-msgid "Stripped disallowed remote @import stylesheet"
-msgstr ""
-
-#: src/Admin/ToolPage.php:485
-msgid "Declared @font-face rule in custom CSS"
-msgstr ""
-
-#: src/Admin/ToolPage.php:486
-msgid "Stripped malformed CSS statement"
-msgstr ""
-
-#: src/Admin/ToolPage.php:487
-msgid "Stripped HTML comment opener in CSS"
-msgstr ""
-
-#: src/Admin/ToolPage.php:488
-msgid "Neutralised closing tag sequence in CSS"
-msgstr ""
-
-#: src/Admin/ToolPage.php:489
-msgid "Moved complex CSS rule to custom CSS"
-msgstr ""
-
-#: src/Admin/ToolPage.php:490
-msgid "Attribute selector paired with external CSS URL"
-msgstr ""
-
-#: src/Ajax/ImportController.php:78
-msgid "Could not parse the import request."
-msgstr ""
-
-#: src/Ajax/ImportController.php:123
-msgid "A valid post ID is required to undo an import."
-msgstr ""
-
-#. translators: %d: post ID.
-#: src/Ajax/ImportController.php:179
-#, php-format
-msgid "(no title #%d)"
-msgstr ""
-
-#: src/Ajax/ImportController.php:214
-msgid "Security check failed. Please reload the page and try again."
-msgstr ""
-
-#: src/Ajax/ImportController.php:223
-#: src/Legacy/LegacyStyleEmitter.php:118
-msgid "You do not have permission to perform this action."
-msgstr ""
-
-#: src/Ajax/ImportController.php:249
-msgid "Import request exceeds the maximum allowed size (5 MiB)."
-msgstr ""
-
-#: src/Ajax/ImportController.php:255
-msgid "Import request JSON is malformed."
-msgstr ""
-
-#: src/Ajax/ImportController.php:269
-msgid "Import request field exceeds the maximum allowed size (5 MiB)."
-msgstr ""
-
-#: src/Ajax/ImportController.php:340
-msgid "Oxygen design store is currently locked by another request. Please try again shortly."
-msgstr ""
-
-#: src/Ajax/ImportController.php:341
-msgid "Could not record the import journal. Enable WP_DEBUG for technical details."
-msgstr ""
-
-#: src/Ajax/ImportController.php:342
-msgid "Failed to undo the import. Enable WP_DEBUG for technical details."
-msgstr ""
-
-#: src/Ajax/ImportController.php:344
-msgid "Import failed; changes were rolled back. Enable WP_DEBUG for technical details."
-msgstr ""
-
-#: src/Ajax/ImportController.php:345
-msgid "Import failed. Enable WP_DEBUG for technical details."
-msgstr ""
-
-#: src/Import/DialectPayload.php:52
-msgid "Import payload field \"html\" must be a string."
-msgstr ""
-
-#: src/Import/DialectPayload.php:60
-msgid "Import payload field \"css\" must be a string."
-msgstr ""
-
-#: src/Import/DialectPayload.php:68
-msgid "Import payload field \"leftoverCss\" must be a string."
-msgstr ""
-
-#: src/Import/DialectPayload.php:76
-msgid "Import payload field \"report\" must be an array."
-msgstr ""
-
-#. translators: 1: actual byte size, 2: maximum allowed byte size.
-#: src/Import/DialectPayload.php:88
-#, php-format
-msgid "Import HTML payload (%1$d bytes) exceeds maximum allowed size (%2$d bytes)."
-msgstr ""
-
-#. translators: 1: actual byte size, 2: maximum allowed byte size.
-#: src/Import/DialectPayload.php:101
-#, php-format
-msgid "Import CSS payload (%1$d bytes) exceeds maximum allowed size (%2$d bytes)."
-msgstr ""
-
-#. translators: 1: actual byte size, 2: maximum allowed byte size.
-#: src/Import/DialectPayload.php:114
-#, php-format
-msgid "Import leftover CSS payload (%1$d bytes) exceeds maximum allowed size (%2$d bytes)."
-msgstr ""
-
-#. translators: %s: limit configuration key name.
-#: src/Import/DialectPayload.php:153
-#, php-format
-msgid "Payload size limit \"%s\" must be a positive integer."
-msgstr ""
-
-#: src/Import/DialectSanitizer.php:249
-msgid "Class prefix must be a non-empty string ending with a hyphen (for example \"ohc-\")."
-msgstr ""
-
-#. translators: %s: invalid class prefix string.
-#: src/Import/DialectSanitizer.php:258
-#, php-format
-msgid "Invalid import class prefix \"%s\". Prefix must start with a letter and end with a hyphen (for example \"ohc-\")."
-msgstr ""
-
-#. translators: 1: required class prefix, 2: list of offending classes or selectors.
-#: src/Import/DialectSanitizer.php:325
-#, php-format
-msgid "Import rejected: all HTML classes, CSS classes, keyframes, and CSS selectors must be scoped to prefix \"%1$s\". Offenders: %2$s"
-msgstr ""
-
-#: src/Import/DialectSanitizer.php:366
-msgid "HTML payload failed to reach a sanitisation fixpoint."
-msgstr ""
-
-#: src/Import/DialectSanitizer.php:1185
-msgid "CSS payload contains forbidden CDATA markers."
-msgstr ""
-
-#: src/Import/DialectSanitizer.php:2088
-msgid "CSS output contained forbidden CDATA markers."
-msgstr ""
-
-#. translators: %d: maximum allowed CSS rule count.
-#: src/Import/DialectSanitizer.php:2525
-#, php-format
-msgid "CSS rule count exceeds maximum allowed limit (%d)."
-msgstr ""
-
-#. translators: %d: maximum allowed CSS nesting depth.
-#: src/Import/DialectSanitizer.php:2540
-#, php-format
-msgid "CSS nesting depth exceeds maximum allowed depth (%d)."
-msgstr ""
-
-#: src/Import/ImportJournal.php:36
-msgid "Journal byte limit must be a positive integer."
-msgstr ""
-
-#: src/Import/ImportJournal.php:411
-msgid "Journal post ID must be a positive integer."
-msgstr ""
-
-#: src/Import/ImportJournal.php:422
-msgid "Failed to encode import journal record."
-msgstr ""
-
-#. translators: 1: actual bytes, 2: max bytes.
-#: src/Import/ImportJournal.php:429
-#, php-format
-msgid "Import journal record (%1$d bytes) exceeds maximum size (%2$d bytes)."
-msgstr ""
-
-#: src/Import/ImportService.php:90
-#: src/Import/ImportService.php:163
-msgid "Oxygen Builder 6.2 or newer is required for this importer."
-msgstr ""
-
-#: src/Import/ImportService.php:113
-msgid "The sanitised HTML fragment is empty; nothing to import."
-msgstr ""
-
-#: src/Import/ImportService.php:148
-msgid "You do not have permission to undo an Oxygen import on this post."
-msgstr ""
-
-#. translators: %d: WordPress post ID.
-#: src/Import/ImportService.php:153
-#, php-format
-msgid "Post with ID %d was not found."
-msgstr ""
-
-#: src/Import/ImportService.php:169
-msgid "No import journal is recorded for this post."
-msgstr ""
-
-#. translators: %s: error message during undo.
-#: src/Import/ImportService.php:178
-#, php-format
-msgid "Failed to undo import: %s"
-msgstr ""
-
-#. translators: %s: comma-separated list of conflicting selector names.
-#: src/Import/ImportService.php:242
-#: src/Import/ImportService.php:435
-#, php-format
-msgid "Import aborted: selector(s) already exist in the site design store with different styles and are not owned by this post: %s"
-msgstr ""
-
-#: src/Import/ImportService.php:265
-msgid "Failed to create draft post."
-msgstr ""
-
-#: src/Import/ImportService.php:273
-msgid "You do not have permission to edit the newly created draft post."
-msgstr ""
-
-#: src/Import/ImportService.php:291
-msgid "Previously imported content was edited since the last import. Pass force_replace to overwrite it."
-msgstr ""
-
-#. translators: %s: error message.
-#: src/Import/ImportService.php:313
-#, php-format
-msgid "Failed to record pending import journal: %s"
-msgstr ""
-
-#: src/Import/ImportService.php:386
-msgid "Oxygen html-to-page importer returned an error."
-msgstr ""
-
-#: src/Import/ImportService.php:389
-msgid "Oxygen html-to-page importer returned an invalid response."
-msgstr ""
-
-#: src/Import/ImportService.php:405
-msgid "Unable to read Oxygen tree after import to attach leftover CSS."
-msgstr ""
-
-#: src/Import/ImportService.php:408
-msgid "Unable to locate imported root wrapper to attach leftover CSS."
-msgstr ""
-
-#: src/Import/ImportService.php:412
-msgid "Unable to attach leftover CSS: inserted root wrapper is not a container element."
-msgstr ""
-
-#: src/Import/ImportService.php:416
-msgid "Imported CSS (Leftover)"
-msgstr ""
-
-#: src/Import/ImportService.php:418
-msgid "Failed to append leftover CSS element inside imported root wrapper."
-msgstr ""
-
-#. translators: 1: number of reused edited classes, 2: comma-separated list of class names.
-#: src/Import/ImportService.php:481
-#, php-format
-msgid "%1$d class reuses a version edited on this site: %2$s"
-msgid_plural "%1$d classes reuse versions edited on this site: %2$s"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/Import/ImportService.php:505
-msgid "Retired legacy 0.9.x runtime CSS for this page (backed up in the import journal for undo)."
-msgstr ""
-
-#. translators: %s: rollback failure detail.
-#: src/Import/ImportService.php:613
-#, php-format
-msgid "(Rollback also encountered an error: %s)"
-msgstr ""
-
-#: src/Import/ImportService.php:665
-msgid "Imported content was edited since import. Pass force to remove it anyway."
-msgstr ""
-
-#: src/Import/ImportService.php:697
-msgid "Restored legacy 0.9.x runtime CSS for this page."
-msgstr ""
-
-#: src/Import/ImportService.php:2765
-msgid "You do not have permission to import HTML into Oxygen."
-msgstr ""
-
-#: src/Import/ImportService.php:2768
-msgid "You need the \"unfiltered_html\" capability to import HTML into Oxygen."
-msgstr ""
-
-#. translators: %s: WordPress post type slug.
-#: src/Import/ImportService.php:2779
-#, php-format
-msgid "Post type \"%s\" is not an allowed Oxygen import target."
-msgstr ""
-
-#: src/Import/ImportService.php:2785
-msgid "You do not have permission to create draft posts of this post type."
-msgstr ""
-
-#. translators: %d: WordPress post ID.
-#: src/Import/ImportService.php:2798
-#, php-format
-msgid "Target post with ID %d was not found."
-msgstr ""
-
-#. translators: 1: post ID, 2: post type slug.
-#: src/Import/ImportService.php:2809
-#, php-format
-msgid "Post #%1$d has post type \"%2$s\", which is not an allowed Oxygen import target."
-msgstr ""
-
-#: src/Import/ImportService.php:2817
-msgid "You do not have permission to edit the target post."
-msgstr ""
-
-#: src/Import/ImportService.php:2848
-msgid "Duplicate submission ignored (already imported for this analysis run)."
-msgstr ""
-
-#: src/Import/ImportTarget.php:47
-msgid "Target post type must be a non-empty post type slug."
-msgstr ""
-
-#. translators: 1: minimum required WordPress version, 2: detected WordPress version.
-#: src/Import/OxygenRuntime.php:96
-#, php-format
-msgid "WordPress %1$s or newer is required (detected %2$s)."
-msgstr ""
-
-#. translators: 1: minimum required PHP version, 2: detected PHP version.
-#: src/Import/OxygenRuntime.php:105
-#, php-format
-msgid "PHP %1$s or newer is required (detected %2$s)."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:112
-msgid "The PHP \"dom\" and \"libxml\" extensions are required to import HTML."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:117
-msgid "Oxygen Builder 6.2 or newer is not active."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:119
-msgid "Oxygen Builder must be running in Oxygen mode (Breakdance mode is not supported)."
-msgstr ""
-
-#. translators: 1: minimum required Oxygen version, 2: detected Oxygen version.
-#: src/Import/OxygenRuntime.php:125
-#, php-format
-msgid "Oxygen Builder %1$s or newer is required (detected %2$s). Oxygen 6.1 and older are not supported (use 0.9.x there)."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:127
-msgid "unknown"
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:130
-msgid "Oxygen's \"Agents & MCP\" setting is disabled. Enable it in Oxygen → Settings → Agents & MCP to use the importer."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:132
-msgid "Oxygen's design-store lock API is unavailable. Enable \"Agents & MCP\" in Oxygen → Settings → Agents & MCP."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:134
-msgid "Oxygen's first-party html-to-page importer is unavailable. Enable \"Agents & MCP\" in Oxygen → Settings → Agents & MCP."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:143
-msgid "Required Oxygen Builder tree or design-store APIs are unavailable."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:307
-msgid "Oxygen design-store lock API is unavailable."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:319
-msgid "Could not acquire Oxygen design store lock."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:332
-msgid "Oxygen tree reader API is unavailable."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:341
-msgid "Cannot save Oxygen tree for an invalid post ID."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:348
-msgid "Oxygen tree persistence API is unavailable."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:357
-msgid "Failed to JSON-encode Oxygen tree."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:407
-msgid "Oxygen html-to-page ability returned an unexpected response."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:416
-msgid "Oxygen html-to-page importer returned an unexpected response."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:419
-msgid "Oxygen's first-party html-to-page importer is unavailable."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:425
-msgid "Oxygen design-store reader APIs are unavailable."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:447
-msgid "Oxygen selectors persistence API is unavailable."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:451
-msgid "Failed to encode Oxygen selectors payload."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:461
-msgid "Oxygen variables persistence API is unavailable."
-msgstr ""
-
-#: src/Import/OxygenRuntime.php:465
-msgid "Failed to encode Oxygen variables payload."
-msgstr ""
-
-#: src/Legacy/LegacyStyleEmitter.php:112
-msgid "Security check failed."
-msgstr ""
-
-#. translators: %d: number of WordPress pages using legacy 0.9.x styles.
-#: src/Legacy/LegacyStyleEmitter.php:296
-#, php-format
-msgid "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d page and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
-msgid_plural "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d pages and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
-msgstr[0] ""
-msgstr[1] ""
-
-#. translators: %d: number of WordPress pages using legacy 0.9.x styles.
-#: src/Legacy/LegacyStyleEmitter.php:307
-#, php-format
-msgid "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d page. Keep this plugin active until that page is re-imported."
-msgid_plural "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d pages. Keep this plugin active until those pages are re-imported."
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/Legacy/LegacyStyleEmitter.php:316
-msgid "HTML Importer for Oxygen is serving legacy 0.9.x global runtime CSS. Keep this plugin active until legacy pages are re-imported."
-msgstr ""
-
-#: src/Legacy/LegacyStyleEmitter.php:332
-msgid "Dismiss this notice"
-msgstr ""
-
-#: src/Plugin.php:88
-#: src/Plugin.php:120
-msgid "HTML Importer for Oxygen:"
-msgstr ""
-
-#: src/Plugin.php:126
-msgid "An older 0.9.x version of the legacy Pro add-on is active. Version 1.0 removed the legacy 0.9.x conversion hooks, so the legacy Pro add-on has no effect and should be updated or deactivated."
-msgstr ""
-
-#: src/Plugin.php:92
-#: src/Admin/ToolPage.php:154
-msgid "Requirements: WordPress 6.9+, PHP 8.2+, Oxygen Builder 6.2+ with \"Agents & MCP\" enabled (Oxygen 6.1 and older are not supported — use 0.9.x there), and a Chromium-based browser for the admin screen during the beta."
 msgstr ""
 
 #: src/Abilities/ImportAbilities.php:230
@@ -1150,16 +132,41 @@ msgstr ""
 msgid "Lists plugin-created Oxygen classes and variables that still exist in Oxygen's design store but are not referenced by any import journal, non-revision/non-auto-draft post tree (including trashed posts), or active selector rule. Read-only inspection; removes nothing from Oxygen."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:277
+#: src/Abilities/ImportAbilities.php:279
 msgid "Remove Unused Imported Classes"
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:278
+#: src/Abilities/ImportAbilities.php:280
 msgid "Removes explicitly specified unused plugin-created Oxygen classes and variables after re-verifying under Oxygen's design lock that each ID is still unused. Stores a one-level restore snapshot in ohc_cleanup_snapshot."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:294
+#: src/Abilities/ImportAbilities.php:296
 msgid "Explicit list of unused selector or variable IDs to remove (obtained from list-unused-classes)."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:443
+#: src/Ajax/ImportController.php:95
+msgid "An unexpected error occurred while importing."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:450
+msgid "Import failed."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:468
+#: src/Import/ImportService.php:140
+#: src/Import/ImportTarget.php:30
+msgid "Target post ID must be a positive integer."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:477
+#: src/Ajax/ImportController.php:141
+msgid "An unexpected error occurred while undoing the import."
+msgstr ""
+
+#: src/Abilities/ImportAbilities.php:484
+#: src/Admin/ToolPage.php:490
+msgid "Undo failed."
 msgstr ""
 
 #: src/Abilities/ImportAbilities.php:505
@@ -1170,12 +177,12 @@ msgstr ""
 msgid "Could not list unused classes."
 msgstr ""
 
-#: src/Abilities/ImportAbilities.php:529
+#: src/Abilities/ImportAbilities.php:530
 msgid "An explicit non-empty list of unused class IDs is required."
 msgstr ""
 
 #: src/Abilities/ImportAbilities.php:539
-#: src/Ajax/ImportController.php:279
+#: src/Ajax/ImportController.php:269
 msgid "An unexpected error occurred while removing unused classes."
 msgstr ""
 
@@ -1183,106 +190,443 @@ msgstr ""
 msgid "Could not remove unused classes."
 msgstr ""
 
-#: src/Ajax/ImportController.php:233
-msgid "An unexpected error occurred while scanning for unused classes."
+#: src/Admin/ToolPage.php:131
+msgid "You do not have permission to access this page."
 msgstr ""
 
-#: src/Ajax/ImportController.php:264
-msgid "An explicit list of unused class IDs is required."
+#: src/Admin/ToolPage.php:146
+msgid "Paste or upload an HTML page. Your browser compiles it into Oxygen dialect HTML and CSS, and WordPress sanitises and imports it through Oxygen's own importer. Imported pages do not depend on this plugin at runtime."
 msgstr ""
 
-#: src/Ajax/ImportController.php:304
-msgid "An unexpected error occurred while restoring removed classes."
+#: src/Admin/ToolPage.php:152
+msgid "Importer unavailable:"
 msgstr ""
 
-#: src/Ajax/ImportController.php:487
-msgid "Failed to remove unused classes. Enable WP_DEBUG for technical details."
+#: src/Admin/ToolPage.php:154
+#: src/Plugin.php:92
+msgid "Requirements: WordPress 6.9+, PHP 8.2+, Oxygen Builder 6.2+ with \"Agents & MCP\" enabled (Oxygen 6.1 and older are not supported — use 0.9.x there), and a Chromium-based browser for the admin screen during the beta."
 msgstr ""
 
-#: src/Ajax/ImportController.php:488
-msgid "Failed to restore removed classes. Enable WP_DEBUG for technical details."
+#: src/Admin/ToolPage.php:162
+msgid "Import restricted:"
 msgstr ""
 
-#: src/Ajax/ImportController.php:489
-msgid "Request failed."
+#: src/Admin/ToolPage.php:163
+msgid "Your WordPress account does not have the unfiltered_html capability (on WordPress Multisite this is restricted to Super Admins by default). You can preview and analyze pages here, but importing into Oxygen is disabled."
 msgstr ""
 
-#: src/Import/ImportJournal.php:508
-msgid "Failed to encode cleanup snapshot."
+#: src/Admin/ToolPage.php:172
+msgid "1. Source HTML"
 msgstr ""
 
-#: src/Import/ImportService.php:350
-msgid "Select at least one unused class or variable to remove."
+#: src/Admin/ToolPage.php:175
+msgid "Upload an HTML file (.html / .htm)"
 msgstr ""
 
-#. translators: %d: number of skipped selector or variable IDs.
-#: src/Import/ImportService.php:428
+#: src/Admin/ToolPage.php:180
+msgid "Or paste full HTML document or fragment"
+msgstr ""
+
+#: src/Admin/ToolPage.php:186
+msgid "<!doctype html><html>...</html>"
+msgstr ""
+
+#: src/Admin/ToolPage.php:191
+msgid "Advanced options"
+msgstr ""
+
+#: src/Admin/ToolPage.php:194
+msgid "Class prefix"
+msgstr ""
+
+#: src/Admin/ToolPage.php:196
+msgid "Prefix applied to synthesised classes and keyframes."
+msgstr ""
+
+#: src/Admin/ToolPage.php:200
+msgid "Scripts policy during analysis"
+msgstr ""
+
+#: src/Admin/ToolPage.php:202
+msgid "Tailwind + icon libraries (recommended)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:203
+msgid "None (block all scripts)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:205
+msgid "Allowlisted Tailwind and icon CDN scripts execute only inside a separate sandboxed hydration frame during analysis and are always stripped before compilation and import."
+msgstr ""
+
+#: src/Admin/ToolPage.php:211
+msgid "Strict breakpoints (disable 1px snapping)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:219
+msgid "Analyze"
+msgstr ""
+
+#: src/Admin/ToolPage.php:222
+msgid "Clear"
+msgstr ""
+
+#: src/Admin/ToolPage.php:228
+msgid "2. Compiled Preview & Analysis Report"
+msgstr ""
+
+#: src/Admin/ToolPage.php:232
+msgid "Preview viewport width"
+msgstr ""
+
+#: src/Admin/ToolPage.php:233
+msgid "Width:"
+msgstr ""
+
+#: src/Admin/ToolPage.php:250
+msgid "Compiled page preview"
+msgstr ""
+
+#: src/Admin/ToolPage.php:262
+msgid "3. Import Target"
+msgstr ""
+
+#: src/Admin/ToolPage.php:265
+msgid "Choose import target"
+msgstr ""
+
+#: src/Admin/ToolPage.php:268
+msgid "New draft page"
+msgstr ""
+
+#: src/Admin/ToolPage.php:272
+msgid "Existing page or template"
+msgstr ""
+
+#: src/Admin/ToolPage.php:278
+msgid "Page title"
+msgstr ""
+
+#: src/Admin/ToolPage.php:283
+#: src/Admin/ToolPage.php:492
+#: src/Import/ImportService.php:824
+msgid "Imported Page"
+msgstr ""
+
+#: src/Admin/ToolPage.php:290
+msgid "Search pages and templates"
+msgstr ""
+
+#: src/Admin/ToolPage.php:295
+msgid "Type a title to search…"
+msgstr ""
+
+#: src/Admin/ToolPage.php:300
+msgid "Select target"
+msgstr ""
+
+#: src/Admin/ToolPage.php:306
+msgid "Replace my previous import on this page"
+msgstr ""
+
+#: src/Admin/ToolPage.php:317
+msgid "Continue anyway — import despite failed external resources"
+msgstr ""
+
+#: src/Admin/ToolPage.php:330
+msgid "Import into Oxygen"
+msgstr ""
+
+#: src/Admin/ToolPage.php:337
+msgid "4. Import Result"
+msgstr ""
+
+#: src/Admin/ToolPage.php:343
+msgid "Legacy styles (0.9.x compatibility)"
+msgstr ""
+
+#. translators: %d: count of pages still relying on 0.9.x runtime styles.
+#: src/Admin/ToolPage.php:349
 #, php-format
-msgid "%d selected item is now in use or no longer removable and was skipped."
-msgid_plural "%d selected items are now in use or no longer removable and were skipped."
+msgid "%d page still relies on runtime CSS stored by version 0.9.x of this plugin. Keep this plugin active until that page is re-imported through Oxygen 6.2."
+msgid_plural "%d pages still rely on runtime CSS stored by version 0.9.x of this plugin. Keep this plugin active until those pages are re-imported through Oxygen 6.2."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/Import/ImportService.php:604
-msgid "There is no cleanup snapshot available to restore."
+#: src/Admin/ToolPage.php:362
+msgid "Legacy global runtime CSS (option oxy_html_converter_global_styles) is also present and being emitted for backwards compatibility."
 msgstr ""
 
-#. translators: %s: comma-separated list of already-present selector or variable names.
-#: src/Import/ImportService.php:717
-#, php-format
-msgid "Skipped restoring items that already exist in Oxygen: %s"
-msgstr ""
-
-#: src/Import/ImportService.php:3908
-msgid "You do not have permission to manage imported Oxygen classes."
-msgstr ""
-
-#: src/Import/ImportService.php:3911
-msgid "You need the \"unfiltered_html\" capability to manage imported Oxygen classes."
-msgstr ""
-
-#: src/Import/ImportService.php:3914
-msgid "You do not have Oxygen design-store permission to manage global classes."
-msgstr ""
-
-#: src/Admin/ToolPage.php:373
+#: src/Admin/ToolPage.php:370
 msgid "Maintenance"
 msgstr ""
 
-#: src/Admin/ToolPage.php:376
+#: src/Admin/ToolPage.php:373
 msgid "Deleting an imported page does not delete its classes. Scan for plugin-created classes and variables that are no longer used by any page, template, trashed post, or active selector rule."
 msgstr ""
 
-#: src/Admin/ToolPage.php:386
+#: src/Admin/ToolPage.php:383
 msgid "Find unused imported classes"
 msgstr ""
 
-#: src/Admin/ToolPage.php:401
+#: src/Admin/ToolPage.php:398
 msgid "Select all unused imported items"
 msgstr ""
 
-#: src/Admin/ToolPage.php:404
+#: src/Admin/ToolPage.php:401
 msgid "Class name"
 msgstr ""
 
-#: src/Admin/ToolPage.php:405
+#: src/Admin/ToolPage.php:402
 msgid "Created for page"
 msgstr ""
 
-#: src/Admin/ToolPage.php:406
+#: src/Admin/ToolPage.php:403
 msgid "Edited?"
 msgstr ""
 
-#: src/Admin/ToolPage.php:414
+#: src/Admin/ToolPage.php:411
 msgid "Remove selected"
 msgstr ""
 
-#: src/Admin/ToolPage.php:422
+#: src/Admin/ToolPage.php:419
 msgid "Confirm removal"
 msgstr ""
 
-#: src/Admin/ToolPage.php:425
+#: src/Admin/ToolPage.php:422
 msgid "Cancel"
+msgstr ""
+
+#: src/Admin/ToolPage.php:465
+msgid "Paste or upload HTML before analyzing."
+msgstr ""
+
+#: src/Admin/ToolPage.php:466
+msgid "Analyze HTML before importing."
+msgstr ""
+
+#: src/Admin/ToolPage.php:467
+msgid "Loading compiler assets…"
+msgstr ""
+
+#: src/Admin/ToolPage.php:468
+msgid "Compiler bundle URL is not configured."
+msgstr ""
+
+#: src/Admin/ToolPage.php:469
+msgid "Failed to load compiler bundle (HTTP {status})."
+msgstr ""
+
+#: src/Admin/ToolPage.php:470
+msgid "Server returned a non-JSON response (HTTP {status})."
+msgstr ""
+
+#: src/Admin/ToolPage.php:471
+msgid "Unexpected server response."
+msgstr ""
+
+#: src/Admin/ToolPage.php:472
+msgid "Unknown error"
+msgstr ""
+
+#: src/Admin/ToolPage.php:473
+msgid "Compiling HTML in sandboxed preview…"
+msgstr ""
+
+#: src/Admin/ToolPage.php:474
+msgid "Analysis complete. Review the preview and report before importing."
+msgstr ""
+
+#: src/Admin/ToolPage.php:475
+msgid "Analysis completed with {count} failed external resource(s). Output may be unstyled; review the failed URLs and check \"Continue anyway\" to import."
+msgstr ""
+
+#: src/Admin/ToolPage.php:476
+msgid "Analysis failed:"
+msgstr ""
+
+#: src/Admin/ToolPage.php:477
+msgid "Unsupported browser: HTML Importer for Oxygen beta requires a Chromium-based browser (Chrome, Edge, Brave, Opera, or Chromium) for deterministic CSS compilation. Switch to a Chromium-based browser to analyze and import pages."
+msgstr ""
+
+#: src/Admin/ToolPage.php:478
+msgid "Failed external resources (output may be unstyled)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:479
+msgid "{count} external resource(s) failed to load during analysis:"
+msgstr ""
+
+#: src/Admin/ToolPage.php:480
+msgid "Confirm \"Continue anyway\" to import despite failed external resources."
+msgstr ""
+
+#: src/Admin/ToolPage.php:481
+msgid "Relative URLs (will not resolve on the site)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:482
+msgid "{count} relative URL(s) will not resolve on the site unless rewritten:"
+msgstr ""
+
+#: src/Admin/ToolPage.php:483
+msgid "Sanitising and importing into Oxygen…"
+msgstr ""
+
+#: src/Admin/ToolPage.php:484
+msgid "Import completed."
+msgstr ""
+
+#: src/Admin/ToolPage.php:485
+msgid "Imported. Change the source HTML or target to import again."
+msgstr ""
+
+#: src/Admin/ToolPage.php:486
+msgid "Import failed:"
+msgstr ""
+
+#: src/Admin/ToolPage.php:487
+msgid "Undoing import…"
+msgstr ""
+
+#: src/Admin/ToolPage.php:488
+msgid "Import undone."
+msgstr ""
+
+#: src/Admin/ToolPage.php:489
+msgid "Undo failed:"
+msgstr ""
+
+#: src/Admin/ToolPage.php:491
+msgid "Select an existing page or template before importing."
+msgstr ""
+
+#: src/Admin/ToolPage.php:493
+msgid "Searching…"
+msgstr ""
+
+#: src/Admin/ToolPage.php:494
+msgid "No matching pages or templates found."
+msgstr ""
+
+#: src/Admin/ToolPage.php:495
+msgid " — has previous import"
+msgstr ""
+
+#: src/Admin/ToolPage.php:496
+msgid "Loaded file: {name}"
+msgstr ""
+
+#: src/Admin/ToolPage.php:497
+msgid "Could not read the selected file."
+msgstr ""
+
+#: src/Admin/ToolPage.php:498
+msgid "Clear the source HTML and reset the current analysis?"
+msgstr ""
+
+#: src/Admin/ToolPage.php:499
+msgid "(Post #{id})"
+msgstr ""
+
+#: src/Admin/ToolPage.php:500
+msgid "Edit in Oxygen"
+msgstr ""
+
+#: src/Admin/ToolPage.php:501
+msgid "View page"
+msgstr ""
+
+#: src/Admin/ToolPage.php:502
+msgid "Undo this import"
+msgstr ""
+
+#: src/Admin/ToolPage.php:503
+msgid "Force replace edited import"
+msgstr ""
+
+#: src/Admin/ToolPage.php:504
+msgid "Changes were rolled back."
+msgstr ""
+
+#: src/Admin/ToolPage.php:505
+msgid "Rollback could not complete cleanly; inspect the page in Oxygen."
+msgstr ""
+
+#: src/Admin/ToolPage.php:506
+msgid "Oxygen importer warnings"
+msgstr ""
+
+#: src/Admin/ToolPage.php:507
+msgid "Server sanitizer findings"
+msgstr ""
+
+#: src/Admin/ToolPage.php:508
+msgid "Notices"
+msgstr ""
+
+#: src/Admin/ToolPage.php:509
+msgid "Payload summary (verified)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:510
+msgid "Elements"
+msgstr ""
+
+#: src/Admin/ToolPage.php:511
+msgid "Classes created"
+msgstr ""
+
+#: src/Admin/ToolPage.php:512
+msgid "Dialect CSS size"
+msgstr ""
+
+#: src/Admin/ToolPage.php:513
+msgid "Custom CSS (leftover)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:514
+msgid "Links"
+msgstr ""
+
+#: src/Admin/ToolPage.php:515
+msgid "Hidden elements"
+msgstr ""
+
+#: src/Admin/ToolPage.php:516
+msgid "Unprefixed classes (server will reject)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:517
+msgid "External hosts & URLs (kept remote)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:518
+msgid "{hosts} ({count} external URL(s))"
+msgstr ""
+
+#: src/Admin/ToolPage.php:519
+msgid "{count} external image URL(s) kept remote."
+msgstr ""
+
+#: src/Admin/ToolPage.php:520
+msgid "{count} external font URL(s) kept remote."
+msgstr ""
+
+#: src/Admin/ToolPage.php:521
+msgid "Approximated breakpoints (snapped by 1px)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:522
+msgid "Kept as custom CSS (CSS Code element)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:523
+msgid "{count} media query does not match an Oxygen breakpoint: {list}"
+msgstr ""
+
+#: src/Admin/ToolPage.php:524
+msgid "{count} media queries do not match an Oxygen breakpoint: {list}"
 msgstr ""
 
 #: src/Admin/ToolPage.php:525
@@ -1337,118 +681,782 @@ msgstr ""
 msgid "RTL logical inset properties"
 msgstr ""
 
+#: src/Admin/ToolPage.php:540
+msgid "{count} web font import/rule"
+msgstr ""
+
+#: src/Admin/ToolPage.php:541
+msgid "{count} web font imports/rules"
+msgstr ""
+
+#: src/Admin/ToolPage.php:542
+msgid "Scripts & reveal fixups"
+msgstr ""
+
+#: src/Admin/ToolPage.php:543
+msgid "{removed} script(s) removed; {kept} kept during analysis."
+msgstr ""
+
+#: src/Admin/ToolPage.php:544
+msgid "The page appears to depend on JavaScript (DOM/icon/reveal calls detected)."
+msgstr ""
+
+#: src/Admin/ToolPage.php:545
+msgid "{count} scroll-reveal element(s) made visible automatically."
+msgstr ""
+
+#: src/Admin/ToolPage.php:546
+msgid "Unreadable stylesheets"
+msgstr ""
+
+#: src/Admin/ToolPage.php:547
+msgid "Compiler warnings (sandbox notes)"
+msgstr ""
+
+#: src/Admin/ToolPage.php:548
+msgid "None"
+msgstr ""
+
+#: src/Admin/ToolPage.php:549
+msgid "Oxygen Builder 6.2+ with Agents & MCP enabled is required to import."
+msgstr ""
+
+#: src/Admin/ToolPage.php:550
+msgid "Your WordPress account lacks the unfiltered_html capability required to import HTML."
+msgstr ""
+
+#: src/Admin/ToolPage.php:551
+msgid "Compiled HTML exceeds the 2 MiB maximum upload limit."
+msgstr ""
+
+#: src/Admin/ToolPage.php:552
+msgid "Compiled CSS exceeds the 2 MiB maximum upload limit."
+msgstr ""
+
+#: src/Admin/ToolPage.php:553
+msgid "Custom CSS exceeds the 512 KiB maximum upload limit."
+msgstr ""
+
 #: src/Admin/ToolPage.php:554
-msgid "Scanning for unused imported classes…"
+msgid "Total import request exceeds the 5 MiB maximum upload limit."
 msgstr ""
 
 #: src/Admin/ToolPage.php:555
-msgid "Could not scan for unused classes:"
+msgid "Scanning for unused imported classes…"
 msgstr ""
 
 #: src/Admin/ToolPage.php:556
-msgid "No unused imported classes or variables were found."
+msgid "Could not scan for unused classes:"
 msgstr ""
 
 #: src/Admin/ToolPage.php:557
-msgid "1 unused imported item found."
+msgid "No unused imported classes or variables were found."
 msgstr ""
 
 #: src/Admin/ToolPage.php:558
-msgid "{count} unused imported items found."
+msgid "1 unused imported item found."
 msgstr ""
 
 #: src/Admin/ToolPage.php:559
-msgid "(1 edited since import, unselected by default)"
+msgid "{count} unused imported items found."
 msgstr ""
 
 #: src/Admin/ToolPage.php:560
-msgid "({count} edited since import, unselected by default)"
+msgid "(1 edited since import, unselected by default)"
 msgstr ""
 
 #: src/Admin/ToolPage.php:561
-msgid "(variable)"
+msgid "({count} edited since import, unselected by default)"
 msgstr ""
 
 #: src/Admin/ToolPage.php:562
-msgid "{title} (#{id})"
+msgid "(variable)"
 msgstr ""
 
 #: src/Admin/ToolPage.php:563
-msgid "Post #{id} (deleted)"
+msgid "{title} (#{id})"
 msgstr ""
 
 #: src/Admin/ToolPage.php:564
-msgid "Post #{id}"
+msgid "Post #{id} (deleted)"
 msgstr ""
 
 #: src/Admin/ToolPage.php:565
-msgid "Unknown"
+msgid "Post #{id}"
 msgstr ""
 
 #: src/Admin/ToolPage.php:566
-msgid "Yes"
+msgid "Unknown"
 msgstr ""
 
 #: src/Admin/ToolPage.php:567
-msgid "No"
+msgid "Yes"
 msgstr ""
 
 #: src/Admin/ToolPage.php:568
-msgid "Select {name}"
+msgid "No"
 msgstr ""
 
 #: src/Admin/ToolPage.php:569
-msgid "Remove 1 selected unused item from Oxygen? You can undo the last removal immediately afterward."
+msgid "Select {name}"
 msgstr ""
 
 #: src/Admin/ToolPage.php:570
-msgid "Remove {count} selected unused items from Oxygen? You can undo the last removal immediately afterward."
+msgid "Remove 1 selected unused item from Oxygen? You can undo the last removal immediately afterward."
 msgstr ""
 
 #: src/Admin/ToolPage.php:571
-msgid "Includes 1 item edited since import."
+msgid "Remove {count} selected unused items from Oxygen? You can undo the last removal immediately afterward."
 msgstr ""
 
 #: src/Admin/ToolPage.php:572
-msgid "Includes {count} items edited since import."
+msgid "Includes 1 item edited since import."
 msgstr ""
 
 #: src/Admin/ToolPage.php:573
-msgid "Removing selected unused classes…"
+msgid "Includes {count} items edited since import."
 msgstr ""
 
 #: src/Admin/ToolPage.php:574
-msgid "Removal failed:"
+msgid "Removing selected unused classes…"
 msgstr ""
 
 #: src/Admin/ToolPage.php:575
-msgid "Removed 1 unused imported item from Oxygen."
+msgid "Removal failed:"
 msgstr ""
 
 #: src/Admin/ToolPage.php:576
-msgid "Removed {count} unused imported items from Oxygen."
+msgid "Removed 1 unused imported item from Oxygen."
 msgstr ""
 
 #: src/Admin/ToolPage.php:577
-msgid "No items were removed because the selected items are now in use or already gone."
+msgid "Removed {count} unused imported items from Oxygen."
 msgstr ""
 
 #: src/Admin/ToolPage.php:578
-msgid "Undo removal"
+msgid "No items were removed because the selected items are now in use or already gone."
 msgstr ""
 
 #: src/Admin/ToolPage.php:579
-msgid "Restoring removed classes…"
+msgid "Undo removal"
 msgstr ""
 
 #: src/Admin/ToolPage.php:580
-msgid "Restore failed:"
+msgid "Restoring removed classes…"
 msgstr ""
 
 #: src/Admin/ToolPage.php:581
-msgid "Restored 1 item from the last cleanup."
+msgid "Restore failed:"
 msgstr ""
 
 #: src/Admin/ToolPage.php:582
+msgid "Restored 1 item from the last cleanup."
+msgstr ""
+
+#: src/Admin/ToolPage.php:583
 msgid "Restored {count} items from the last cleanup."
+msgstr ""
+
+#: src/Admin/ToolPage.php:585
+msgid "Removed disallowed HTML element"
+msgstr ""
+
+#: src/Admin/ToolPage.php:586
+msgid "Removed document head element"
+msgstr ""
+
+#: src/Admin/ToolPage.php:587
+msgid "Removed script tag"
+msgstr ""
+
+#: src/Admin/ToolPage.php:588
+msgid "Removed HTML comment"
+msgstr ""
+
+#: src/Admin/ToolPage.php:589
+msgid "Removed CDATA section"
+msgstr ""
+
+#: src/Admin/ToolPage.php:590
+msgid "Stripped raw CDATA marker"
+msgstr ""
+
+#: src/Admin/ToolPage.php:591
+msgid "Removed XML processing instruction"
+msgstr ""
+
+#: src/Admin/ToolPage.php:592
+msgid "Removed disallowed iframe"
+msgstr ""
+
+#: src/Admin/ToolPage.php:593
+msgid "Removed SVG foreignObject element"
+msgstr ""
+
+#: src/Admin/ToolPage.php:594
+msgid "Removed external SVG use reference"
+msgstr ""
+
+#: src/Admin/ToolPage.php:595
+msgid "Removed unsafe SVG animation"
+msgstr ""
+
+#: src/Admin/ToolPage.php:596
+msgid "Removed unsafe HTML attribute"
+msgstr ""
+
+#: src/Admin/ToolPage.php:597
+msgid "Stripped unsafe URL attribute"
+msgstr ""
+
+#: src/Admin/ToolPage.php:598
+msgid "Stripped unsafe inline style"
+msgstr ""
+
+#: src/Admin/ToolPage.php:599
+msgid "Stripped unsafe CSS rule or declaration"
+msgstr ""
+
+#: src/Admin/ToolPage.php:600
+msgid "Stripped disallowed remote @import stylesheet"
+msgstr ""
+
+#: src/Admin/ToolPage.php:601
+msgid "Declared @font-face rule in custom CSS"
+msgstr ""
+
+#: src/Admin/ToolPage.php:602
+msgid "Stripped malformed CSS statement"
+msgstr ""
+
+#: src/Admin/ToolPage.php:603
+msgid "Stripped HTML comment opener in CSS"
+msgstr ""
+
+#: src/Admin/ToolPage.php:604
+msgid "Neutralised closing tag sequence in CSS"
+msgstr ""
+
+#: src/Admin/ToolPage.php:605
+msgid "Moved complex CSS rule to custom CSS"
+msgstr ""
+
+#: src/Admin/ToolPage.php:606
+msgid "Attribute selector paired with external CSS URL"
+msgstr ""
+
+#: src/Ajax/ImportController.php:81
+msgid "Could not parse the import request."
+msgstr ""
+
+#: src/Ajax/ImportController.php:126
+msgid "A valid post ID is required to undo an import."
+msgstr ""
+
+#. translators: %d: post ID.
+#: src/Ajax/ImportController.php:182
+#, php-format
+msgid "(no title #%d)"
+msgstr ""
+
+#: src/Ajax/ImportController.php:225
+msgid "An unexpected error occurred while scanning for unused classes."
+msgstr ""
+
+#: src/Ajax/ImportController.php:256
+msgid "An explicit list of unused class IDs is required."
+msgstr ""
+
+#: src/Ajax/ImportController.php:292
+msgid "An unexpected error occurred while restoring removed classes."
+msgstr ""
+
+#: src/Ajax/ImportController.php:307
+msgid "Security check failed. Please reload the page and try again."
+msgstr ""
+
+#: src/Ajax/ImportController.php:316
+#: src/Legacy/LegacyStyleEmitter.php:118
+msgid "You do not have permission to perform this action."
+msgstr ""
+
+#: src/Ajax/ImportController.php:342
+msgid "Import request exceeds the maximum allowed size (5 MiB)."
+msgstr ""
+
+#: src/Ajax/ImportController.php:348
+msgid "Import request JSON is malformed."
+msgstr ""
+
+#: src/Ajax/ImportController.php:362
+msgid "Import request field exceeds the maximum allowed size (5 MiB)."
+msgstr ""
+
+#: src/Ajax/ImportController.php:433
+#: src/Ajax/ImportController.php:467
+msgid "Oxygen design store is currently locked by another request. Please try again shortly."
+msgstr ""
+
+#: src/Ajax/ImportController.php:434
+msgid "Could not record the import journal. Enable WP_DEBUG for technical details."
+msgstr ""
+
+#: src/Ajax/ImportController.php:435
+msgid "Failed to undo the import. Enable WP_DEBUG for technical details."
+msgstr ""
+
+#: src/Ajax/ImportController.php:437
+msgid "Import failed; changes were rolled back. Enable WP_DEBUG for technical details."
+msgstr ""
+
+#: src/Ajax/ImportController.php:438
+msgid "Import failed. Enable WP_DEBUG for technical details."
+msgstr ""
+
+#: src/Ajax/ImportController.php:468
+msgid "Failed to remove unused classes. Enable WP_DEBUG for technical details."
+msgstr ""
+
+#: src/Ajax/ImportController.php:469
+msgid "Failed to restore removed classes. Enable WP_DEBUG for technical details."
+msgstr ""
+
+#: src/Ajax/ImportController.php:470
+msgid "Request failed."
+msgstr ""
+
+#: src/Import/DialectPayload.php:52
+msgid "Import payload field \"html\" must be a string."
+msgstr ""
+
+#: src/Import/DialectPayload.php:60
+msgid "Import payload field \"css\" must be a string."
+msgstr ""
+
+#: src/Import/DialectPayload.php:68
+msgid "Import payload field \"leftoverCss\" must be a string."
+msgstr ""
+
+#: src/Import/DialectPayload.php:76
+msgid "Import payload field \"report\" must be an array."
+msgstr ""
+
+#. translators: 1: actual byte size, 2: maximum allowed byte size.
+#: src/Import/DialectPayload.php:88
+#, php-format
+msgid "Import HTML payload (%1$d bytes) exceeds maximum allowed size (%2$d bytes)."
+msgstr ""
+
+#. translators: 1: actual byte size, 2: maximum allowed byte size.
+#: src/Import/DialectPayload.php:101
+#, php-format
+msgid "Import CSS payload (%1$d bytes) exceeds maximum allowed size (%2$d bytes)."
+msgstr ""
+
+#. translators: 1: actual byte size, 2: maximum allowed byte size.
+#: src/Import/DialectPayload.php:114
+#, php-format
+msgid "Import leftover CSS payload (%1$d bytes) exceeds maximum allowed size (%2$d bytes)."
+msgstr ""
+
+#. translators: %s: limit configuration key name.
+#: src/Import/DialectPayload.php:153
+#, php-format
+msgid "Payload size limit \"%s\" must be a positive integer."
+msgstr ""
+
+#: src/Import/DialectSanitizer.php:279
+msgid "Class prefix must be a non-empty string ending with a hyphen (for example \"ohc-\")."
+msgstr ""
+
+#. translators: %s: invalid class prefix string.
+#: src/Import/DialectSanitizer.php:288
+#, php-format
+msgid "Invalid import class prefix \"%s\". Prefix must start with a letter and end with a hyphen (for example \"ohc-\")."
+msgstr ""
+
+#. translators: 1: required class prefix, 2: list of offending classes or selectors.
+#: src/Import/DialectSanitizer.php:355
+#, php-format
+msgid "Import rejected: all HTML classes, CSS classes, keyframes, and CSS selectors must be scoped to prefix \"%1$s\". Offenders: %2$s"
+msgstr ""
+
+#: src/Import/DialectSanitizer.php:396
+msgid "HTML payload failed to reach a sanitisation fixpoint."
+msgstr ""
+
+#: src/Import/DialectSanitizer.php:1570
+msgid "CSS payload contains forbidden CDATA markers."
+msgstr ""
+
+#: src/Import/DialectSanitizer.php:2512
+msgid "CSS output contained forbidden CDATA markers."
+msgstr ""
+
+#. translators: %d: maximum allowed CSS rule count.
+#: src/Import/DialectSanitizer.php:3345
+#, php-format
+msgid "CSS rule count exceeds maximum allowed limit (%d)."
+msgstr ""
+
+#. translators: %d: maximum allowed CSS nesting depth.
+#: src/Import/DialectSanitizer.php:3360
+#, php-format
+msgid "CSS nesting depth exceeds maximum allowed depth (%d)."
+msgstr ""
+
+#: src/Import/ImportJournal.php:44
+msgid "Journal byte limit must be a positive integer."
+msgstr ""
+
+#: src/Import/ImportJournal.php:47
+msgid "Registry entry limit must be a positive integer."
+msgstr ""
+
+#: src/Import/ImportJournal.php:592
+msgid "Failed to encode cleanup snapshot."
+msgstr ""
+
+#: src/Import/ImportJournal.php:650
+msgid "Journal post ID must be a positive integer."
+msgstr ""
+
+#: src/Import/ImportJournal.php:661
+msgid "Failed to encode import journal record."
+msgstr ""
+
+#. translators: 1: actual bytes, 2: max bytes.
+#: src/Import/ImportJournal.php:668
+#, php-format
+msgid "Import journal record (%1$d bytes) exceeds maximum size (%2$d bytes)."
+msgstr ""
+
+#: src/Import/ImportService.php:90
+#: src/Import/ImportService.php:163
+#: src/Import/ImportService.php:218
+#: src/Import/ImportService.php:314
+#: src/Import/ImportService.php:573
+msgid "Oxygen Builder 6.2 or newer is required for this importer."
+msgstr ""
+
+#: src/Import/ImportService.php:113
+msgid "The sanitised HTML fragment is empty; nothing to import."
+msgstr ""
+
+#: src/Import/ImportService.php:148
+msgid "You do not have permission to undo an Oxygen import on this post."
+msgstr ""
+
+#. translators: %d: WordPress post ID.
+#: src/Import/ImportService.php:153
+#, php-format
+msgid "Post with ID %d was not found."
+msgstr ""
+
+#: src/Import/ImportService.php:169
+msgid "No import journal is recorded for this post."
+msgstr ""
+
+#. translators: %s: error message during undo.
+#: src/Import/ImportService.php:178
+#, php-format
+msgid "Failed to undo import: %s"
+msgstr ""
+
+#: src/Import/ImportService.php:352
+msgid "Select at least one unused class or variable to remove."
+msgstr ""
+
+#. translators: %d: number of skipped selector or variable IDs.
+#: src/Import/ImportService.php:424
+#, php-format
+msgid "%d selected item is now in use or no longer removable and was skipped."
+msgid_plural "%d selected items are now in use or no longer removable and were skipped."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/Import/ImportService.php:602
+msgid "There is no cleanup snapshot available to restore."
+msgstr ""
+
+#. translators: %s: comma-separated list of already-present selector or variable names.
+#: src/Import/ImportService.php:718
+#, php-format
+msgid "Skipped restoring items that already exist in Oxygen: %s"
+msgstr ""
+
+#. translators: %s: comma-separated list of conflicting selector names.
+#: src/Import/ImportService.php:806
+#: src/Import/ImportService.php:999
+#, php-format
+msgid "Import aborted: selector(s) already exist in the site design store with different styles and are not owned by this post: %s"
+msgstr ""
+
+#: src/Import/ImportService.php:829
+msgid "Failed to create draft post."
+msgstr ""
+
+#: src/Import/ImportService.php:837
+msgid "You do not have permission to edit the newly created draft post."
+msgstr ""
+
+#: src/Import/ImportService.php:855
+msgid "Previously imported content was edited since the last import. Pass force_replace to overwrite it."
+msgstr ""
+
+#. translators: %s: error message.
+#: src/Import/ImportService.php:877
+#, php-format
+msgid "Failed to record pending import journal: %s"
+msgstr ""
+
+#: src/Import/ImportService.php:950
+msgid "Oxygen html-to-page importer returned an error."
+msgstr ""
+
+#: src/Import/ImportService.php:953
+msgid "Oxygen html-to-page importer returned an invalid response."
+msgstr ""
+
+#: src/Import/ImportService.php:969
+msgid "Unable to read Oxygen tree after import to attach leftover CSS."
+msgstr ""
+
+#: src/Import/ImportService.php:972
+msgid "Unable to locate imported root wrapper to attach leftover CSS."
+msgstr ""
+
+#: src/Import/ImportService.php:976
+msgid "Unable to attach leftover CSS: inserted root wrapper is not a container element."
+msgstr ""
+
+#: src/Import/ImportService.php:980
+msgid "Imported CSS (Leftover)"
+msgstr ""
+
+#: src/Import/ImportService.php:982
+msgid "Failed to append leftover CSS element inside imported root wrapper."
+msgstr ""
+
+#. translators: 1: number of reused edited classes, 2: comma-separated list of class names.
+#: src/Import/ImportService.php:1045
+#, php-format
+msgid "%1$d class reuses a version edited on this site: %2$s"
+msgid_plural "%1$d classes reuse versions edited on this site: %2$s"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/Import/ImportService.php:1069
+msgid "Retired legacy 0.9.x runtime CSS for this page (backed up in the import journal for undo)."
+msgstr ""
+
+#. translators: %s: rollback failure detail.
+#: src/Import/ImportService.php:1227
+#, php-format
+msgid "(Rollback also encountered an error: %s)"
+msgstr ""
+
+#: src/Import/ImportService.php:1279
+msgid "Imported content was edited since import. Pass force to remove it anyway."
+msgstr ""
+
+#: src/Import/ImportService.php:1317
+msgid "Restored legacy 0.9.x runtime CSS for this page."
+msgstr ""
+
+#: src/Import/ImportService.php:4030
+msgid "You do not have permission to manage imported Oxygen classes."
+msgstr ""
+
+#: src/Import/ImportService.php:4033
+msgid "You need the \"unfiltered_html\" capability to manage imported Oxygen classes."
+msgstr ""
+
+#: src/Import/ImportService.php:4036
+msgid "You do not have Oxygen design-store permission to manage global classes."
+msgstr ""
+
+#: src/Import/ImportService.php:4047
+msgid "You do not have permission to import HTML into Oxygen."
+msgstr ""
+
+#: src/Import/ImportService.php:4050
+msgid "You need the \"unfiltered_html\" capability to import HTML into Oxygen."
+msgstr ""
+
+#. translators: %s: WordPress post type slug.
+#: src/Import/ImportService.php:4061
+#, php-format
+msgid "Post type \"%s\" is not an allowed Oxygen import target."
+msgstr ""
+
+#: src/Import/ImportService.php:4067
+msgid "You do not have permission to create draft posts of this post type."
+msgstr ""
+
+#. translators: %d: WordPress post ID.
+#: src/Import/ImportService.php:4080
+#, php-format
+msgid "Target post with ID %d was not found."
+msgstr ""
+
+#. translators: 1: post ID, 2: post type slug.
+#: src/Import/ImportService.php:4091
+#, php-format
+msgid "Post #%1$d has post type \"%2$s\", which is not an allowed Oxygen import target."
+msgstr ""
+
+#: src/Import/ImportService.php:4099
+msgid "You do not have permission to edit the target post."
+msgstr ""
+
+#: src/Import/ImportService.php:4130
+msgid "Duplicate submission ignored (already imported for this analysis run)."
+msgstr ""
+
+#: src/Import/ImportTarget.php:47
+msgid "Target post type must be a non-empty post type slug."
+msgstr ""
+
+#. translators: 1: minimum required WordPress version, 2: detected WordPress version.
+#: src/Import/OxygenRuntime.php:97
+#, php-format
+msgid "WordPress %1$s or newer is required (detected %2$s)."
+msgstr ""
+
+#. translators: 1: minimum required PHP version, 2: detected PHP version.
+#: src/Import/OxygenRuntime.php:107
+#, php-format
+msgid "PHP %1$s or newer is required (detected %2$s)."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:114
+msgid "The PHP \"dom\" and \"libxml\" extensions are required to import HTML."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:119
+msgid "Oxygen Builder 6.2 or newer is not active."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:121
+msgid "Oxygen Builder must be running in Oxygen mode (Breakdance mode is not supported)."
+msgstr ""
+
+#. translators: 1: minimum required Oxygen version, 2: detected Oxygen version.
+#: src/Import/OxygenRuntime.php:127
+#, php-format
+msgid "Oxygen Builder %1$s or newer is required (detected %2$s). Oxygen 6.1 and older are not supported (use 0.9.x there)."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:129
+msgid "unknown"
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:132
+msgid "Oxygen's \"Agents & MCP\" setting is disabled. Enable it in Oxygen → Settings → Agents & MCP to use the importer."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:134
+msgid "Oxygen's design-store lock API is unavailable. Enable \"Agents & MCP\" in Oxygen → Settings → Agents & MCP."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:136
+msgid "Oxygen's first-party html-to-page importer is unavailable. Enable \"Agents & MCP\" in Oxygen → Settings → Agents & MCP."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:145
+msgid "Required Oxygen Builder tree or design-store APIs are unavailable."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:346
+msgid "Oxygen design-store lock API is unavailable."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:358
+msgid "Could not acquire Oxygen design store lock."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:371
+msgid "Oxygen tree reader API is unavailable."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:380
+msgid "Cannot save Oxygen tree for an invalid post ID."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:387
+msgid "Oxygen tree persistence API is unavailable."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:396
+msgid "Failed to JSON-encode Oxygen tree."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:446
+msgid "Oxygen html-to-page ability returned an unexpected response."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:455
+msgid "Oxygen html-to-page importer returned an unexpected response."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:458
+msgid "Oxygen's first-party html-to-page importer is unavailable."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:464
+msgid "Oxygen design-store reader APIs are unavailable."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:486
+msgid "Oxygen selectors persistence API is unavailable."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:490
+msgid "Failed to encode Oxygen selectors payload."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:500
+msgid "Oxygen variables persistence API is unavailable."
+msgstr ""
+
+#: src/Import/OxygenRuntime.php:504
+msgid "Failed to encode Oxygen variables payload."
+msgstr ""
+
+#: src/Legacy/LegacyStyleEmitter.php:112
+msgid "Security check failed."
+msgstr ""
+
+#. translators: %d: number of WordPress pages using legacy 0.9.x styles.
+#: src/Legacy/LegacyStyleEmitter.php:296
+#, php-format
+msgid "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d page and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
+msgid_plural "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d pages and global legacy styles. Keep this plugin active until those pages are re-imported with Oxygen 6.2."
+msgstr[0] ""
+msgstr[1] ""
+
+#. translators: %d: number of WordPress pages using legacy 0.9.x styles.
+#: src/Legacy/LegacyStyleEmitter.php:307
+#, php-format
+msgid "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d page. Keep this plugin active until that page is re-imported."
+msgid_plural "HTML Importer for Oxygen is serving legacy 0.9.x runtime CSS for %d pages. Keep this plugin active until those pages are re-imported."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/Legacy/LegacyStyleEmitter.php:316
+msgid "HTML Importer for Oxygen is serving legacy 0.9.x global runtime CSS. Keep this plugin active until legacy pages are re-imported."
+msgstr ""
+
+#: src/Legacy/LegacyStyleEmitter.php:332
+msgid "Dismiss this notice"
+msgstr ""
+
+#: src/Plugin.php:88
+#: src/Plugin.php:125
+msgid "HTML Importer for Oxygen:"
+msgstr ""
+
+#: src/Plugin.php:127
+msgid "An older 0.9.x version of the legacy Pro add-on is active. Version 1.0 removed the legacy 0.9.x conversion hooks, so the legacy Pro add-on has no effect and should be updated or deactivated."
 msgstr ""
