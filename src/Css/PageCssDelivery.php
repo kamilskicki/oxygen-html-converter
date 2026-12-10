@@ -10,9 +10,11 @@ namespace OxyHtmlConverter\Css;
  * Replaces `selectors.css` via `breakdance_oxy_selectors_css` with a stable per-view
  * exact-order subsequence of `oxy-selectors.json`. Hits read only the first 80 bytes
  * (zero DB queries, zero JSON decode); misses atomically replace the file in place.
+ * Only singular views are scoped (their post set is bounded); every other view, and
+ * any view where something is in doubt, keeps Oxygen's own tag.
  *
  * @phpstan-import-type PageIndex from PageCssIndex
- * @phpstan-type Providers array{bucketDir?: callable(): ?string, renderedPostIds?: callable(): list<int>, rawMeta?: callable(int, string): string, rev?: callable(): ?string, index?: callable(): ?PageIndex, cacheStore?: callable(string): list<array<string, mixed>>, isBuilderOrAdmin?: callable(): bool}
+ * @phpstan-type Providers array{bucketDir?: callable(): ?string, renderedPostIds?: callable(): list<int>, isSingular?: callable(): bool, rawMeta?: callable(int, string): string, rev?: callable(): ?string, index?: callable(): ?PageIndex, cacheStore?: callable(string): list<array<string, mixed>>, isBuilderOrAdmin?: callable(): bool}
  */
 final class PageCssDelivery
 {
@@ -21,6 +23,7 @@ final class PageCssDelivery
     public const MULTI_PREFIX = 'ohc-posts-';
     public const JOURNAL_META_KEY = '_ohc_import_journal';
     public const ENABLED_FILTER = 'oxy_html_converter_page_css_enabled';
+    public const LOCK_FILENAME = 'ohc-build.lock';
     private const HEADER_READ_BYTES = 80;
 
     /** @var Providers */
@@ -150,12 +153,23 @@ final class PageCssDelivery
         return true;
     }
 
-    public static function deletePostBundle(int $postId, ?string $bucketDir = null): bool
+    /** Remove a permanently deleted post's own bundle and every multi-post bundle that names it. */
+    public static function deletePostBundles(int $postId, ?string $bucketDir = null): int
     {
         $dir = $postId > 0 ? ($bucketDir ?? self::defaultBucketDir()) : null;
-        $path = is_string($dir) && $dir !== '' ? rtrim($dir, '/\\') . DIRECTORY_SEPARATOR . self::POST_PREFIX . $postId . '.css' : '';
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Permanent post deletion cleanup.
-        return $path !== '' && is_file($path) && @unlink($path);
+        $removed = 0;
+        if (is_string($dir) && $dir !== '' && is_dir($dir)) {
+            $base = rtrim($dir, '/\\') . DIRECTORY_SEPARATOR;
+            $paths = [$base . self::POST_PREFIX . $postId . '.css', ...(glob($base . self::MULTI_PREFIX . '*.css') ?: [])];
+            foreach ($paths as $i => $path) {
+                $named = $i === 0 || in_array((string) $postId, explode('-', substr(basename($path, '.css'), strlen(self::MULTI_PREFIX))), true);
+                // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Permanent post deletion cleanup.
+                if ($named && is_file($path) && @unlink($path)) {
+                    $removed++;
+                }
+            }
+        }
+        return $removed;
     }
 
     public static function purgeAllBundles(string $bucketDir): int
@@ -163,7 +177,7 @@ final class PageCssDelivery
         $dir = rtrim($bucketDir, '/\\');
         $removed = 0;
         if ($dir !== '' && is_dir($dir)) {
-            foreach ([self::SITE_FILENAME, self::POST_PREFIX . '*.css', self::MULTI_PREFIX . '*.css', 'ohc-*.css.tmp.*'] as $glob) {
+            foreach ([self::SITE_FILENAME, self::POST_PREFIX . '*.css', self::MULTI_PREFIX . '*.css', 'ohc-*.css.tmp.*', self::LOCK_FILENAME] as $glob) {
                 foreach (glob($dir . DIRECTORY_SEPARATOR . $glob) ?: [] as $path) {
                     // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Uninstall cleanup of plugin-owned CSS files.
                     if (is_file($path) && @unlink($path)) {
@@ -188,9 +202,15 @@ final class PageCssDelivery
             return $linkTagHtml;
         }
         $tagInfo = self::parseSelectorsTag($linkTagHtml);
-        $rev = $tagInfo !== null ? (isset($this->providers['rev']) ? ($this->providers['rev'])() : PageCssIndex::readRevision()) : null;
+        // Without Oxygen's content hash the key could not follow CSS edits; archives, search and
+        // other non-singular views render a query-dependent post set, which would mint unbounded files.
+        $isSingular = isset($this->providers['isSingular']) ? ($this->providers['isSingular'])() : (function_exists('is_singular') && is_singular());
+        if ($tagInfo === null || $tagInfo['sourceHash'] === 'unversioned' || !$isSingular) {
+            return $linkTagHtml;
+        }
+        $rev = isset($this->providers['rev']) ? ($this->providers['rev'])() : PageCssIndex::readRevision();
         $bucketDir = (is_string($rev) && $rev !== '') ? (isset($this->providers['bucketDir']) ? ($this->providers['bucketDir'])() : self::defaultBucketDir()) : null;
-        if ($tagInfo === null || !is_string($rev) || $rev === '' || !is_string($bucketDir) || $bucketDir === '' || !is_dir($bucketDir) || !is_writable($bucketDir)) {
+        if (!is_string($rev) || $rev === '' || !is_string($bucketDir) || $bucketDir === '' || !is_dir($bucketDir) || !is_writable($bucketDir)) {
             return $linkTagHtml;
         }
         $bucketDir = rtrim($bucketDir, '/\\');
@@ -223,6 +243,29 @@ final class PageCssDelivery
             }
         }
 
+        // One build at a time per site: after a save every first view misses at once. Views that
+        // lose the race keep Oxygen's tag for this response instead of queueing or double-writing.
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- Advisory build lock in the plugin-owned bucket.
+        $lock = @fopen($bucketDir . DIRECTORY_SEPARATOR . self::LOCK_FILENAME, 'c');
+        if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+            return $linkTagHtml;
+        }
+        try {
+            return $this->buildBundle($linkTagHtml, $bucketDir, $rev, $rawPostMeta, $filename, $bundleKey, $siteKey, $emit);
+        } finally {
+            flock($lock, LOCK_UN);
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Releasing the build lock.
+            fclose($lock);
+        }
+    }
+
+    /**
+     * @param array<int, array{tree: string, journal: string}> $rawPostMeta
+     * @param callable(string, string, string): string         $emit
+     */
+    private function buildBundle(string $linkTagHtml, string $bucketDir, string $rev, array $rawPostMeta, string $filename, string $bundleKey, string $siteKey, callable $emit): string
+    {
+        $sitePath = $bucketDir . DIRECTORY_SEPARATOR . self::SITE_FILENAME;
         $index = isset($this->providers['index']) ? ($this->providers['index'])() : PageCssIndex::readIndex();
         $cacheStore = isset($this->providers['cacheStore']) ? ($this->providers['cacheStore'])($bucketDir) : self::defaultCacheStore($bucketDir);
         if (!is_array($index) || $index['rev'] !== $rev || $index['managed'] === [] || $cacheStore === []) {

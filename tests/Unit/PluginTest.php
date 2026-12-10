@@ -324,8 +324,8 @@ final class PluginTest extends TestCase
             $index = [
                 'v' => 1,
                 'rev' => 'abcdef123456',
-                'managed' => ['m-hero', 'm-other'],
-                'classes' => ['ohc-hero' => 'm-hero', 'ohc-other' => 'm-other'],
+                'managed' => ['m-head', 'm-hero', 'm-other'],
+                'classes' => ['ohc-head' => 'm-head', 'ohc-hero' => 'm-hero', 'ohc-other' => 'm-other'],
                 'custom' => [],
                 'keyframes' => [],
             ];
@@ -338,6 +338,7 @@ final class PluginTest extends TestCase
                 ['id' => 'u-site', 'css' => '.site-nav{display:flex;}'],
                 ['id' => 'm-hero', 'css' => '.ohc-hero{padding:24px;}'],
                 ['id' => 'm-other', 'css' => '.ohc-other{margin:40px;}'],
+                ['id' => 'm-head', 'css' => '.ohc-head{top:0;}'],
             ]));
 
             $tree42 = [
@@ -358,6 +359,12 @@ final class PluginTest extends TestCase
                 'usedSelectors' => [['id' => 'm-hero', 'name' => 'ohc-hero']],
             ]);
 
+            // Header post 7 is built only from classes, so Oxygen never lists it as rendered
+            // (no generated post CSS); the plugin must still see that its tree was read.
+            $tree7 = $tree42;
+            $tree7['root']['children'][0]['data']['properties']['meta']['classes'] = ['m-head'];
+            $GLOBALS['__wp_post_meta'][7]['_oxygen_data'] = (string) json_encode(['tree_json_string' => (string) json_encode($tree7)]);
+
             $GLOBALS['__wp_is_admin'] = false;
             $GLOBALS['__wp_is_singular'] = true;
             $GLOBALS['__wp_queried_object_id'] = 42;
@@ -371,6 +378,10 @@ final class PluginTest extends TestCase
             do_action('wp_head');
             do_action('wp_footer');
             ob_end_clean();
+            // What WordPress core does inside get_post_meta() when Oxygen loads the header and page trees.
+            apply_filters('get_post_metadata', null, 7, '_oxygen_data', true);
+            apply_filters('get_post_metadata', null, 42, '_oxygen_data', true);
+            apply_filters('get_post_metadata', null, 99, '_thumbnail_id', true);
             $filesAfterBoot = $relativePluginFiles();
 
             $origTag = '<link rel="stylesheet" href="http://example.test/wp-content/uploads/oxygen/css/selectors.css?v=111122223333" />';
@@ -381,7 +392,7 @@ final class PluginTest extends TestCase
             };
             $missTag = apply_filters('breakdance_oxy_selectors_css', $origTag);
             $filesAfterMiss = $relativePluginFiles();
-            $bundleCss = is_file($cssBucket . '/ohc-post-42.css') ? (string) file_get_contents($cssBucket . '/ohc-post-42.css') : '';
+            $bundleCss = is_file($cssBucket . '/ohc-posts-7-42.css') ? (string) file_get_contents($cssBucket . '/ohc-posts-7-42.css') : '';
 
             $hitOptionLookups = [];
             $GLOBALS['__wp_on_get_option'] = static function (string $key) use (&$hitOptionLookups): void {
@@ -413,9 +424,9 @@ final class PluginTest extends TestCase
         PHP);
 
         $this->assertNotContains('src/Css/PageCssDelivery.php', $result['filesAfterBoot'], 'Delivery class must stay lazy until Oxygen calls the filter.');
-        $this->assertStringContainsString('/ohc-post-42.css?v=', $result['missTag']);
+        $this->assertStringContainsString('/ohc-posts-7-42.css?v=', $result['missTag']);
         $this->assertSame($result['missTag'], $result['hitTag']);
-        $this->assertStringEndsWith('.site-nav{display:flex;}.ohc-hero{padding:24px;}', $result['bundleCss']);
+        $this->assertStringEndsWith('.site-nav{display:flex;}.ohc-hero{padding:24px;}.ohc-head{top:0;}', $result['bundleCss'], 'A header Oxygen does not list as rendered still gets its classes.');
         $this->assertStringNotContainsString('.ohc-other', $result['bundleCss']);
 
         $this->assertSame(['ohc_page_css_index'], $result['missOptionLookups'], 'Miss may read only ohc_page_css_index.');

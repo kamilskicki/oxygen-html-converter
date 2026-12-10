@@ -50,6 +50,8 @@ final class Plugin
     private ?ImportAbilities $abilities = null;
     private ?LegacyStyleEmitter $legacyEmitter = null;
     private ?PageCssDelivery $pageCssDelivery = null;
+    /** @var array<int, true> Posts whose Oxygen tree was read during this front-end request. */
+    private array $treeReadPostIds = [];
 
     public static function getInstance(): self
     {
@@ -93,7 +95,7 @@ final class Plugin
         add_action('before_delete_post', [ImportJournal::class, 'handleBeforeDeletePost']);
         add_action('before_delete_post', static function (mixed $postId): void {
             if (is_numeric($postId) && (int) $postId > 0) {
-                PageCssDelivery::deletePostBundle((int) $postId);
+                PageCssDelivery::deletePostBundles((int) $postId);
             }
         });
 
@@ -104,6 +106,23 @@ final class Plugin
                 return $linkTag;
             }
             return $this->pageCssDelivery()->filterStylesheetTag($linkTag);
+        });
+        // Oxygen lists a rendered post only when it has generated CSS of its own; headers, footers
+        // and blocks built purely from classes are not listed, so note every tree it actually reads.
+        // Registered only on front-end views of sites that have per-page CSS to deliver.
+        if (!is_admin() && isset(wp_load_alloptions()[PageCssIndex::REV_OPTION_KEY])) {
+            add_filter('get_post_metadata', function (mixed $value, mixed $objectId, mixed $metaKey): mixed {
+                if (($metaKey === '_oxygen_data' || $metaKey === '_breakdance_data') && is_numeric($objectId)) {
+                    $this->treeReadPostIds[(int) $objectId] = true;
+                }
+                return $value;
+            }, 10, 3);
+        }
+        // Sites updated from a version without per-page CSS never ran activation: build the index once.
+        add_action('admin_init', static function (): void {
+            if (PageCssIndex::storedRevision() === null) {
+                PageCssIndex::rebuildFromWordPress();
+            }
         });
         add_action('update_option_' . self::OXYGEN_SELECTORS_OPTION_KEY, [PageCssIndex::class, 'handleSelectorsOptionSaved'], 10, 2);
         add_action('add_option_' . self::OXYGEN_SELECTORS_OPTION_KEY, [PageCssIndex::class, 'handleSelectorsOptionSaved'], 10, 2);
@@ -293,7 +312,12 @@ final class Plugin
     private function pageCssDelivery(): PageCssDelivery
     {
         if ($this->pageCssDelivery === null) {
-            $this->pageCssDelivery = new PageCssDelivery();
+            $this->pageCssDelivery = new PageCssDelivery([
+                'renderedPostIds' => fn (): array => array_values(array_unique([
+                    ...PageCssDelivery::defaultRenderedPostIds(),
+                    ...array_keys($this->treeReadPostIds),
+                ])),
+            ]);
         }
 
         return $this->pageCssDelivery;

@@ -93,11 +93,11 @@ final class PageCssTest extends TestCase
             ['id' => 'm-kf', 'name' => '@keyframes ohc-kf-fade', 'type' => 'custom'],
         ];
         $registry = [
-            'ohc-hero' => ['id' => 'm-hero', 'hash' => 'h1'],
-            '.ohc-hero:hover > span' => ['id' => 'm-custom-attr', 'hash' => 'h2'],
-            'main > section h1' => ['id' => 'm-custom-bare', 'hash' => 'h3'],
-            '.site-btn > .icon' => ['id' => 'm-custom-unmanaged-cls', 'hash' => 'h4'],
-            '@keyframes ohc-kf-fade' => ['id' => 'm-kf', 'hash' => 'h5'],
+            'ohc-hero' => ['id' => 'm-hero', 'hash' => 'h1', 'createdByPostId' => 1],
+            '.ohc-hero:hover > span' => ['id' => 'm-custom-attr', 'hash' => 'h2', 'createdByPostId' => 1],
+            'main > section h1' => ['id' => 'm-custom-bare', 'hash' => 'h3', 'createdByPostId' => 1],
+            '.site-btn > .icon' => ['id' => 'm-custom-unmanaged-cls', 'hash' => 'h4', 'createdByPostId' => 1],
+            '@keyframes ohc-kf-fade' => ['id' => 'm-kf', 'hash' => 'h5', 'createdByPostId' => 1],
         ];
 
         $index = PageCssIndex::build($storeSelectors, $registry);
@@ -142,7 +142,7 @@ final class PageCssTest extends TestCase
         ];
         $registry = [];
         foreach ($storeSelectors as $s) {
-            $registry[$s['name']] = ['id' => $s['id']];
+            $registry[$s['name']] = ['id' => $s['id'], 'createdByPostId' => 1];
         }
         $index = PageCssIndex::build($storeSelectors, $registry);
 
@@ -226,8 +226,8 @@ final class PageCssTest extends TestCase
             ['id' => 'u-after', 'name' => 'site-override', 'type' => 'class'],
         ];
         $registry = [
-            'ohc-p10' => ['id' => 'm-p10', 'hash' => 'h10'],
-            'ohc-p20' => ['id' => 'm-p20', 'hash' => 'h20'],
+            'ohc-p10' => ['id' => 'm-p10', 'hash' => 'h10', 'createdByPostId' => 1],
+            'ohc-p20' => ['id' => 'm-p20', 'hash' => 'h20', 'createdByPostId' => 1],
         ];
         $GLOBALS['__wp_options'][PageCssIndex::SELECTOR_REGISTRY_OPTION_KEY] = wp_json_encode($registry);
         $built = PageCssIndex::rebuildFromSelectors($storeSelectors);
@@ -258,7 +258,7 @@ final class PageCssTest extends TestCase
         }
 
         $currentPosts = [10];
-        $delivery = new PageCssDelivery([
+        $delivery = new PageCssDelivery(['isSingular' => static fn (): bool => true, 
             'bucketDir' => fn (): string => $this->bucketDir,
             'renderedPostIds' => static function () use (&$currentPosts): array {
                 return $currentPosts;
@@ -338,7 +338,7 @@ final class PageCssTest extends TestCase
         ];
         $validCache = [['id' => 'm-1', 'css' => '.ohc-a{color:red;}']];
 
-        $makeDelivery = fn (array $overrides = []): PageCssDelivery => new PageCssDelivery(array_merge([
+        $makeDelivery = fn (array $overrides = []): PageCssDelivery => new PageCssDelivery(array_merge(['isSingular' => static fn (): bool => true, 
             'bucketDir' => fn (): string => $this->bucketDir,
             'renderedPostIds' => static fn (): array => [10],
             'rawMeta' => static fn (int $pid, string $key): string => '',
@@ -406,7 +406,7 @@ final class PageCssTest extends TestCase
     public function testIndexRebuildFromOptionUpdatePayloadAndCleanupOnCorruptPayload(): void
     {
         $GLOBALS['__wp_options'][PageCssIndex::SELECTOR_REGISTRY_OPTION_KEY] = wp_json_encode([
-            'ohc-card' => ['id' => 'm-card', 'hash' => 'hc'],
+            'ohc-card' => ['id' => 'm-card', 'hash' => 'hc', 'createdByPostId' => 1],
         ]);
 
         // Simulate Oxygen saving oxygen_oxy_selectors_json_string via update_option hook (2nd arg = new JSON payload).
@@ -434,22 +434,25 @@ final class PageCssTest extends TestCase
         $this->assertNull(PageCssIndex::readIndex());
         $this->assertFileExists($bundlePath, 'Invalidation must never delete served bundle files.');
 
-        // Only deletePostBundle removes ohc-post-<id>.css (leaving ohc-posts-* and ohc-site.css intact).
-        $multiPath = $this->bucketDir . '/ohc-posts-10-20.css';
+        // Deleting post 10 removes its own bundle and every multi-post bundle naming it, nothing else.
+        $multiPath = $this->bucketDir . '/ohc-posts-5-10-20.css';
+        $otherMultiPath = $this->bucketDir . '/ohc-posts-5-100-20.css';
         $sitePath = $this->bucketDir . '/ohc-site.css';
         file_put_contents($multiPath, '/*ohc:' . str_repeat('a', 32) . '*/.a{}');
+        file_put_contents($otherMultiPath, '/*ohc:' . str_repeat('a', 32) . '*/.a{}');
         file_put_contents($sitePath, '/*ohc:' . str_repeat('a', 32) . '*/.b{}');
-        $this->assertTrue(PageCssDelivery::deletePostBundle(10, $this->bucketDir));
+        $this->assertSame(2, PageCssDelivery::deletePostBundles(10, $this->bucketDir));
         $this->assertFileDoesNotExist($bundlePath);
-        $this->assertFileExists($multiPath);
+        $this->assertFileDoesNotExist($multiPath);
+        $this->assertFileExists($otherMultiPath);
         $this->assertFileExists($sitePath);
     }
 
     public function testMultiPostViewAndNativeOxygenPageWithNoManagedSelectorsAndActivationRebuild(): void
     {
         $GLOBALS['__wp_options'][PageCssIndex::SELECTOR_REGISTRY_OPTION_KEY] = wp_json_encode([
-            'ohc-p10' => ['id' => 'm-p10'],
-            'ohc-p20' => ['id' => 'm-p20'],
+            'ohc-p10' => ['id' => 'm-p10', 'createdByPostId' => 1],
+            'ohc-p20' => ['id' => 'm-p20', 'createdByPostId' => 1],
         ]);
         $GLOBALS['__wp_options'][PageCssIndex::OXYGEN_SELECTORS_OPTION_KEY] = (string) json_encode([
             ['id' => 'm-p10', 'name' => 'ohc-p10', 'type' => 'class'],
@@ -482,7 +485,7 @@ final class PageCssTest extends TestCase
         ]);
 
         $posts = [10, 20];
-        $delivery = new PageCssDelivery([
+        $delivery = new PageCssDelivery(['isSingular' => static fn (): bool => true, 
             'bucketDir' => fn (): string => $this->bucketDir,
             'renderedPostIds' => static function () use (&$posts): array {
                 return $posts;
@@ -504,5 +507,108 @@ final class PageCssTest extends TestCase
         @json_decode('{invalid');
         $this->assertSame('', $delivery->filterStylesheetTag($origTag));
         $this->assertSame(JSON_ERROR_SYNTAX, json_last_error());
+    }
+
+    public function testSelectorsNoImportCreatedOrThatCanMatchWithoutAManagedClassStayUnmanaged(): void
+    {
+        $store = [
+            ['id' => 'm-card', 'name' => 'ohc-card', 'type' => 'class'],
+            ['id' => 'h-btn', 'name' => 'btn', 'type' => 'class'],
+            ['id' => 'c-list', 'name' => '.ohc-card, .human-tile', 'type' => 'custom'],
+            ['id' => 'c-not', 'name' => 'a:not(.ohc-card)', 'type' => 'custom'],
+            ['id' => 'c-both', 'name' => '.ohc-card:hover, .ohc-card > a', 'type' => 'custom'],
+        ];
+        $registry = [
+            'ohc-card' => ['id' => 'm-card', 'hash' => 'h', 'createdByPostId' => 5],
+            // A human selector an import overwrote: registered, but no import created it.
+            'btn' => ['id' => 'h-btn', 'hash' => 'h'],
+            '.ohc-card, .human-tile' => ['id' => 'c-list', 'hash' => 'h', 'createdByPostId' => 5],
+            'a:not(.ohc-card)' => ['id' => 'c-not', 'hash' => 'h', 'createdByPostId' => 5],
+            '.ohc-card:hover, .ohc-card > a' => ['id' => 'c-both', 'hash' => 'h', 'createdByPostId' => 5],
+        ];
+        $index = PageCssIndex::build($store, $registry);
+        $this->assertSame(['c-both', 'm-card'], $index['managed']);
+
+        $cache = [
+            ['id' => 'h-btn', 'css' => '.btn{color:red}'],
+            ['id' => 'm-card', 'css' => '.ohc-card{color:blue}'],
+            ['id' => 'c-list', 'css' => '.ohc-card,.human-tile{gap:1px}'],
+            ['id' => 'c-not', 'css' => 'a:not(.ohc-card){top:0}'],
+            ['id' => 'c-both', 'css' => '.ohc-card:hover,.ohc-card>a{left:0}'],
+        ];
+        // A page that uses no imported class still gets every rule that could match on it.
+        $css = PageCssIndex::buildScopedCss($cache, array_fill_keys($index['managed'], true), []);
+        $this->assertSame('.btn{color:red}.ohc-card,.human-tile{gap:1px}a:not(.ohc-card){top:0}', $css);
+    }
+
+    public function testKeyframesAnimatedByAnUnmanagedRuleAndClassAttributesAreResolved(): void
+    {
+        $store = [
+            ['id' => 'm-attr', 'name' => 'ohc-attr', 'type' => 'class'],
+            ['id' => 'm-kf', 'name' => '@keyframes ohc-fade', 'type' => 'custom'],
+            ['id' => 'm-kf2', 'name' => '@keyframes ohc-unused', 'type' => 'custom'],
+        ];
+        $registry = [];
+        foreach ($store as $s) {
+            $registry[$s['name']] = ['id' => $s['id'], 'hash' => 'h', 'createdByPostId' => 5];
+        }
+        $index = PageCssIndex::build($store, $registry);
+        $cache = [
+            ['id' => 'h-hero', 'css' => '.hero{animation:ohc-fade 1s}'],
+            ['id' => 'm-attr', 'css' => '.ohc-attr{top:0}'],
+            ['id' => 'm-kf', 'css' => '@keyframes ohc-fade{to{opacity:1}}'],
+            ['id' => 'm-kf2', 'css' => '@keyframes ohc-unused{to{opacity:0}}'],
+        ];
+        $this->assertSame(['m-kf' => true], PageCssIndex::resolvePostNeededIds(null, null, $index, $cache));
+
+        $tree = ['root' => ['id' => 1, 'data' => ['type' => 'root', 'properties' => []], 'children' => [[
+            'id' => 2,
+            'data' => ['type' => 'OxygenElements\\Container', 'properties' => ['settings' => ['advanced' => ['attributes' => [
+                ['name' => 'Class', 'value' => 'plain  ohc-attr'],
+            ]]]]],
+            'children' => [],
+        ]]]];
+        $needed = PageCssIndex::resolvePostNeededIds($tree, null, $index, $cache);
+        ksort($needed);
+        $this->assertSame(['m-attr' => true, 'm-kf' => true], $needed);
+    }
+
+    public function testNonSingularViewsUnversionedTagsAndABusyBuildLockKeepOxygensTag(): void
+    {
+        $tag = '<link rel="stylesheet" href="https://example.test/wp-content/uploads/oxygen/css/selectors.css?v=aaaaaaaaaaaaaaaa">' . "\n";
+        $index = PageCssIndex::build(
+            [['id' => 'm-1', 'name' => 'ohc-a', 'type' => 'class']],
+            ['ohc-a' => ['id' => 'm-1', 'hash' => 'h', 'createdByPostId' => 10]]
+        );
+        $singular = true;
+        $delivery = new PageCssDelivery([
+            'isSingular' => static function () use (&$singular): bool {
+                return $singular;
+            },
+            'isBuilderOrAdmin' => static fn (): bool => false,
+            'bucketDir' => fn (): string => $this->bucketDir,
+            'renderedPostIds' => static fn (): array => [10],
+            'rawMeta' => static fn (int $id, string $key): string => $key === PageCssDelivery::JOURNAL_META_KEY ? '' : '{"root":{"id":1,"data":{"properties":{"meta":{"classes":["m-1"]}}},"children":[]}}',
+            'rev' => static fn (): string => $index['rev'],
+            'index' => static fn (): array => $index,
+            'cacheStore' => static fn (): array => [['id' => 'm-1', 'css' => '.ohc-a{color:red;}'], ['id' => 'h-1', 'css' => '.x{top:0}']],
+        ]);
+
+        $singular = false;
+        $this->assertSame($tag, $delivery->filterStylesheetTag($tag), 'Archives and search keep stock CSS: their post set is unbounded.');
+        $singular = true;
+        $this->assertSame(str_replace('?v=aaaaaaaaaaaaaaaa', '', $tag), $delivery->filterStylesheetTag(str_replace('?v=aaaaaaaaaaaaaaaa', '', $tag)));
+        $this->assertSame([], glob($this->bucketDir . '/ohc-*.css') ?: []);
+
+        $lock = fopen($this->bucketDir . '/' . PageCssDelivery::LOCK_FILENAME, 'c');
+        $this->assertNotFalse($lock);
+        $this->assertTrue(flock($lock, LOCK_EX));
+        $this->assertSame($tag, $delivery->filterStylesheetTag($tag), 'A view that loses the build race keeps stock CSS.');
+        $this->assertSame([], glob($this->bucketDir . '/ohc-*.css') ?: []);
+        flock($lock, LOCK_UN);
+        fclose($lock);
+
+        $this->assertStringContainsString('/ohc-post-10.css?v=', $delivery->filterStylesheetTag($tag));
+        $this->assertStringEndsWith('.ohc-a{color:red;}.x{top:0}', (string) file_get_contents($this->bucketDir . '/ohc-post-10.css'));
     }
 }

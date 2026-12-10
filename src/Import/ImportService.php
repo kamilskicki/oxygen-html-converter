@@ -1217,10 +1217,10 @@ final class ImportService
                         'hash' => $ovEntry['afterHash'],
                         'cssHash' => $incomingCssHashes[$ovEntry['name']],
                     ];
+                    // A pre-existing selector no import created keeps no owner: it stays a human
+                    // selector for per-page CSS delivery and ships on every view.
                     if (isset($beforeRegistry[$ovEntry['name']]['createdByPostId']) && $beforeRegistry[$ovEntry['name']]['createdByPostId'] > 0) {
                         $ovUpdate['createdByPostId'] = $beforeRegistry[$ovEntry['name']]['createdByPostId'];
-                    } else {
-                        $ovUpdate['createdByPostId'] = $postId;
                     }
                     $registryUpdates[$ovEntry['name']] = $ovUpdate;
                 }

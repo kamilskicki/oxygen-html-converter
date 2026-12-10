@@ -14,12 +14,17 @@ final class PageCssIndex
     public const SCHEMA_VERSION = 1;
     public const INDEX_OPTION_KEY = 'ohc_page_css_index';
     public const REV_OPTION_KEY = 'ohc_page_css_rev';
+    /** Stored rev meaning "built, nothing managed": tells an upgraded site apart from one never indexed. */
+    public const REV_NONE = 'none';
     public const SELECTOR_REGISTRY_OPTION_KEY = 'ohc_selector_registry';
     public const OXYGEN_SELECTORS_OPTION_KEY = 'oxygen_oxy_selectors_json_string';
 
     /**
      * Build the managed-selector index from Oxygen's store and `ohc_selector_registry`.
-     * Unattributable managed custom selectors (not keyframes, no managed class) are omitted so they always ship.
+     * Only selectors an import created (registry entry with `createdByPostId`) are managed; a
+     * pre-existing selector an import overwrote stays unmanaged and ships on every view.
+     * A custom selector is managed only when every comma-separated part names a managed class
+     * and it has no `:not(`; anything else could match without the class, so it always ships.
      *
      * @param list<mixed>          $storeSelectors
      * @param array<string, mixed> $registry
@@ -35,7 +40,8 @@ final class PageCssIndex
             $id = is_string($sel['id'] ?? null) ? $sel['id'] : '';
             $name = is_string($sel['name'] ?? null) ? $sel['name'] : '';
             $type = is_string($sel['type'] ?? null) ? $sel['type'] : '';
-            if ($id === '' || $name === '' || !array_key_exists($name, $registry)) {
+            $owner = is_array($registry[$name] ?? null) ? ($registry[$name]['createdByPostId'] ?? 0) : 0;
+            if ($id === '' || $name === '' || !is_numeric($owner) || (int) $owner <= 0) {
                 continue;
             }
             if ($type === 'class') {
@@ -46,11 +52,15 @@ final class PageCssIndex
             }
         }
         foreach ($candidateCustom as $id => $text) {
-            foreach (self::extractDotClassTokens($text) as $tok) {
-                if (isset($classes[$tok])) {
-                    $custom[$id] = $text;
+            $attributable = stripos($text, ':not(') === false;
+            foreach ($attributable ? explode(',', $text) : [] as $part) {
+                if (array_intersect_key(array_flip(self::extractDotClassTokens($part)), $classes) === []) {
+                    $attributable = false;
                     break;
                 }
+            }
+            if ($attributable) {
+                $custom[$id] = $text;
             }
         }
         $managed = array_values(array_unique([...array_values($classes), ...array_map('strval', array_keys($custom)), ...array_values($keyframes)]));
@@ -77,9 +87,6 @@ final class PageCssIndex
      */
     public static function resolvePostNeededIds(?array $tree, ?array $journal, array $index, array $cacheStore = []): array
     {
-        if ($index['managed'] === []) {
-            return [];
-        }
         $managedSet = array_fill_keys($index['managed'], true);
         ['classes' => $classes, 'custom' => $custom, 'keyframes' => $keyframes] = $index;
         $classNameById = array_flip($classes);
@@ -151,7 +158,7 @@ final class PageCssIndex
             $cssParts = $postCssCode !== '' ? [$postCssCode] : [];
             foreach ($cacheStore as $entry) {
                 $id = is_string($entry['id'] ?? null) ? $entry['id'] : '';
-                if ($id !== '' && isset($neededIds[$id]) && is_string($entry['css'] ?? null) && $entry['css'] !== '') {
+                if ($id !== '' && (isset($neededIds[$id]) || !isset($managedSet[$id])) && is_string($entry['css'] ?? null) && $entry['css'] !== '') {
                     $cssParts[] = $entry['css'];
                 }
             }
@@ -223,12 +230,12 @@ final class PageCssIndex
         $reg = $registry ?? (function_exists('get_option') ? (self::decodeJsonArray(get_option(self::SELECTOR_REGISTRY_OPTION_KEY, null)) ?? []) : []);
         $index = self::build($storeSelectors, $reg);
         if ($index['managed'] === []) {
-            self::deleteOptions();
+            self::markNothingManaged();
             return $index;
         }
         $encoded = function_exists('wp_json_encode') ? wp_json_encode($index, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : json_encode($index, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (!is_string($encoded) || $encoded === '') {
-            self::deleteOptions();
+            self::markNothingManaged();
             return null;
         }
         if (function_exists('update_option')) {
@@ -254,12 +261,12 @@ final class PageCssIndex
         try {
             $decoded = self::decodeJsonArray($rawSelectors);
             if ($decoded === null) {
-                self::deleteOptions();
+                self::markNothingManaged();
                 return null;
             }
             return self::rebuildFromSelectors(array_values($decoded));
         } catch (\Throwable) {
-            self::deleteOptions();
+            self::markNothingManaged();
             return null;
         }
     }
@@ -276,6 +283,13 @@ final class PageCssIndex
 
     public static function readRevision(): ?string
     {
+        $rev = self::storedRevision();
+        return $rev !== null && $rev !== self::REV_NONE ? $rev : null;
+    }
+
+    /** Raw autoloaded rev: null when the index has never been built on this site. */
+    public static function storedRevision(): ?string
+    {
         $rev = function_exists('wp_load_alloptions')
             ? (wp_load_alloptions()[self::REV_OPTION_KEY] ?? null)
             : (function_exists('get_option') ? get_option(self::REV_OPTION_KEY, '') : null);
@@ -291,6 +305,14 @@ final class PageCssIndex
         }
         /** @var PageIndex $d */
         return $d;
+    }
+
+    private static function markNothingManaged(): void
+    {
+        if (function_exists('delete_option') && function_exists('update_option')) {
+            delete_option(self::INDEX_OPTION_KEY);
+            update_option(self::REV_OPTION_KEY, self::REV_NONE, true);
+        }
     }
 
     public static function deleteOptions(): void
@@ -324,6 +346,11 @@ final class PageCssIndex
         foreach (is_array($props['settings']['advanced']['classes'] ?? null) ? $props['settings']['advanced']['classes'] : [] as $cls) {
             if (is_string($cls)) {
                 $addClass($cls);
+            }
+        }
+        foreach (is_array($props['settings']['advanced']['attributes'] ?? null) ? $props['settings']['advanced']['attributes'] : [] as $attr) {
+            if (is_array($attr) && strtolower((string) ($attr['name'] ?? '')) === 'class' && is_string($attr['value'] ?? null)) {
+                array_map($addClass, preg_split('/\s+/', trim($attr['value'])) ?: []);
             }
         }
         $content = is_array($props['content']['content'] ?? null) ? $props['content']['content'] : [];
