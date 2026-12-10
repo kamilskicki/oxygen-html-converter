@@ -71,8 +71,12 @@ async function runAll() {
       const descM = fm.match(/^description:\s*(.+)$/m);
       assert(nameM && nameM[1].trim() === 'oxygen-builder', 'frontmatter name must equal folder name oxygen-builder');
       assert(descM && descM[1].trim().length > 20 && descM[1].trim().length < 1024, 'description must be non-empty and < 1024 chars');
-      const lines = skillMd.split('\n').length;
-      assert(lines <= 500, `SKILL.md should stay under 500 lines (got ${lines})`);
+      const lines = skillMd.trimEnd().split('\n').length;
+      assert(lines <= 105, `SKILL.md should stay concise (<= 105 lines; got ${lines})`);
+      assert(!skillMd.includes('/tmp/breakpoints.json'), 'SKILL.md must not recommend shared /tmp/breakpoints.json');
+      assert(skillMd.includes('<out>/verify/'), 'SKILL.md must state that run.cjs writes screenshots/diffs to <out>/verify/');
+      assert(skillMd.includes('--status publish'), 'SKILL.md must state default --status publish');
+      assert(/defence in depth/i.test(skillMd) && /not.+sanitiser for hostile HTML/i.test(skillMd), 'SKILL.md must accurately describe active-content defence in depth');
       for (const ref of ['quirks.md', 'abilities.md', 'verification.md', 'troubleshooting.md']) {
         assert(fs.existsSync(path.join(SKILL_DIR, 'references', ref)), `missing references/${ref}`);
         assert(skillMd.includes(`references/${ref}`), `SKILL.md must link to references/${ref}`);

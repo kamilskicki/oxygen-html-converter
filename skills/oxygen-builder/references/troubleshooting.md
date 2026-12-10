@@ -14,7 +14,9 @@
 1. Hosting the image/asset at an absolute `https://...` URL (e.g. WordPress Media Library or CDN) and updating the reference HTML, or
 2. Inlining small SVG/PNG icons as `data:image/svg+xml,...` / `data:image/png;base64,...` data URIs.
 
-## Unexpected margins, spacing, or list bullets
+## Unexpected margins, spacing, or list bullets (Modern Normalize)
+
+Modern Normalize is not required to run the scripts, but if headings, paragraphs, or lists show unexpected default spacing:
 
 - Inspect `oxygen/site-info` → `modern_normalize_enabled`.
 - If `false`: browser defaults remain on headings, paragraphs, and lists. Ask the site owner before enabling Modern Normalize (`oxygen/set-settings` with `{"advanced":{"modern_normalize_enabled":true}}`) on an existing site.
@@ -22,7 +24,7 @@
 
 ## Pixel diff > 2% even though heights match
 
-1. Run `verify.cjs ... --out /tmp/dbg` and open `diff-1440.png` (magenta pixels mark differences).
+1. Open `<out>/verify/diff-<width>.png` (named directly in `summary.first_failure`, along with the topmost differing vertical band `y=<start>-<end>px`; magenta pixels mark differences). Or re-run `verify.cjs ... --out ./work/dbg`.
 2. **Variable Google Font optical-size drift**: `convert.cjs` sets `font-optical-sizing: none` only for Google Fonts requested statically without an `opsz` axis. It also pins a measured optical size for families in its built-in table (Newsreader). If text in another family is slightly wider or narrower than the reference, pass `--opsz "FontName=N"`.
 3. **Font mismatch on webfonts vs system/emoji stacks**: inspect `verify.cjs --full` for `font-family` findings and `report.json` → `font_stack_rewrites`. Confirm webfonts are actually loaded in the reference (`<link>` / `@font-face`), and never promote unloaded named fonts (e.g. `Roboto`) or emoji fonts ahead of safe generics (`system-ui`, `sans-serif`, `serif`, `monospace`).
 4. **Remote images or CDN fonts blocked**: `--offline` blocks remote assets; omit it when converting/verifying pages that load Google Fonts or remote images.
@@ -34,10 +36,13 @@ Pages using JS scroll-reveal animations (`IntersectionObserver` adding `.visible
 ## Mobile or tablet layout shifts at intermediate widths
 
 - Inspect `report.json` → `breakpoint_remaps` and `dropped_media`, plus `build.json` → `warnings`.
-- `verify.cjs` classifies `≤1px` boundary shifts and clean remap probes as `info`, and larger shifts as `warn` (`summary.warnings`) without failing gate widths. Either accept the shifted transition width or ask the site owner to register a custom breakpoint in Oxygen.
+- **Default action on a breakpoint-remap warning: do nothing.** It only matters if the design must match inside the listed px range. `verify.cjs` classifies `≤1px` boundary shifts and clean remap probes as `info`, and larger shifts as `warn` (`summary.warnings`) without failing gate widths.
+- Registering custom breakpoints changes the site globally and requires the site owner's consent.
 - If a page uses `min-width` queries inside authored CSS, `convert.cjs` switches to `merged` mode automatically (or force `--mode merged`).
 
-## Refused rebuild or cleanup (`no marker` / `prefix collision`)
+## Refused build, rebuild, or cleanup (`collection collision` / `no marker` / `prefix collision`)
 
-- `--post-id` refuses posts without the `data-oxy-skill-prefix` root marker (or with a different prefix) so unrelated site pages cannot be wiped by accident. Confirm the post ID before passing `--force`.
-- `cleanup.cjs` refuses prefixes that do not end with `-` or that collide with another registered page's prefix/collection. Prefer `--manifest <out>/build.json` or `--post-id <id>`, and review `--dry-run` (which prints exact selector and variable names) before using `--force-prefix`.
+- **New build into an existing collection**: `build.cjs` refuses if the target collection already holds selectors, variables, or keyframes outside the page's `--prefix` (e.g. a site owner's `brand` collection). Choose a fresh `--prefix` (e.g. `brand-v2-`) or `--collection` rather than using `--force`.
+- **Rebuild `--post-id`**: refuses posts without the `data-oxy-skill-prefix` root marker (or with a different prefix) so unrelated site pages cannot be wiped by accident. Confirm the post ID before passing `--force`.
+- **Partial rebuild failure (exit `3`)**: if `oxygen/edit-post` fails after `oxygen/html-to-page` succeeds, the error and JSON list `old_element_ids` and note that the page now holds both old and new content—delete those old element IDs via `oxygen/edit-post` or re-run rebuild. If a fresh-post import fails, the error reports the `post_id` of the empty draft so you can trash it.
+- **Cleanup**: `cleanup.cjs --collection <name>` always requires `--prefix <pfx>` (no force override for an unscoped wipe). Prefer `--manifest <out>/build.json` (verifies every live record against prefix & collection, skipping and reporting foreign mismatches) or `--post-id <id>`, and review `--dry-run` before `--force-prefix`.

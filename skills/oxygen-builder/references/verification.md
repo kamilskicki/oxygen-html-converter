@@ -10,21 +10,23 @@ node scripts/verify.cjs /path/to/reference.html https://example.com/my-page/
 
 # Full JSON + ref/live/diff PNGs + convert report remaps
 node scripts/verify.cjs /path/to/reference.html https://example.com/my-page/ \
-  --report /tmp/hero-v1/report.json --full --out /tmp/verify-out [--insecure]
+  --report ./work/hero-v1/report.json --full --out ./work/hero-v1/verify [--insecure]
 ```
+
+`scripts/run.cjs` automatically passes `--out <out>/verify`, so `ref-<width>.png`, `live-<width>.png`, `diff-<width>.png`, and full `report.json` are always saved under `<out>/verify/`.
 
 Exit codes: `0` = `pass`, `1` = `fail`, `2` = `inconclusive`, `3` = CLI/Playwright/runtime error.
 
 ## Checks & Severity Classes
 
-1. **Load health (`inconclusive`, exit `2`)**: HTTP ≥ 400, navigation/browser error page (`chrome-error://`), missing file, or an empty content root (0 elements and no visible text).
-2. **Gate widths (`1440, 1100, 900, 600, 390` + `--extra-widths`)**:
-   - **Pixel diff** (`pixel_mismatch`, `visual`, threshold `<= 2.0%`, channel tolerance `24`, screenshot cap 20,000px).
-   - **Height diff** (`height_mismatch`, `visual`, threshold `<= 2.0%`).
+1. **Load health (`inconclusive`, exit `2`)**: HTTP ≥ 400, navigation/browser error page (`chrome-error://`), missing file, or an empty content root (0 elements and no visible text). Draft URLs (`--status draft`) are not publicly readable and return `inconclusive`.
+2. **Gate widths (default `1440, 1100, 900, 600, 390` + `--extra-widths`)**:
+   - **Pixel diff** (`pixel_mismatch`, `visual`, default threshold `<= 2.0%`, channel tolerance `24`, screenshot cap 20,000px). When `pixel_mismatch` is `summary.first_failure`, it names the width, the topmost differing vertical band (`y=<start>-<end>px`), and the `diff-<width>.png` path.
+   - **Height diff** (`height_mismatch`, `visual`, default threshold `<= 2.0%`).
    - **Horizontal overflow** (`horizontal_overflow`, `blocker`): live `scrollWidth > clientWidth + 1` exceeding reference overflow by `> 2px`.
-   - **Images (`blocker`)**: Oxygen grey placeholder SVG (`M0 0h140v140H0z`), `missing_image`, `image_not_loaded`, hidden/zero-size image (`visibility_mismatch`), swapped/altered pixels via 32×32 decoded RGBA hash (`image_pixel_mismatch`, falling back to URL equivalence when cross-origin tainted), and changed `alt` (`alt_mismatch`).
+   - **Images (`blocker`)**: Oxygen grey placeholder SVG (`M0 0h140v140H0z`), `missing_image`, unexpected extra visible image (`extra_image`), image newly wrapped in an `<a href>` (`extra_link` on `img.link`, ignoring href-less Oxygen button wrappers), `image_not_loaded`, hidden/zero-size image (`visibility_mismatch`), swapped/altered pixels via 32×32 decoded RGBA hash (`image_pixel_mismatch`, falling back to URL equivalence when cross-origin tainted), and changed `alt` (`alt_mismatch`).
    - **Text (`blocker`)**: altered/missing visible text (`text_mismatch`) and unexpected extra visible text nodes on the live page (`extra_text`), handling Oxygen's `<li class="oxy-container"><div class="oxy-text">` text wrappers cleanly without false positives.
-   - **Links (`blocker`)**: changed/dropped `href` (`href_mismatch`), missing links (`missing_link`), and dead `#anchor` targets.
+   - **Links (`blocker`)**: changed/dropped `href` (`href_mismatch`), link whose host differs from the reference or introduces an unexpected external host (`link_host_mismatch`, ignoring href-less Oxygen button wrappers), missing links (`missing_link`), and dead `#anchor` targets.
    - **Visibility & computed styles**: `visibility_mismatch` (`blocker`), and `style_mismatch` (`visual`) across color, background-color, effective rendered font (loaded `@font-face` + 72px canvas glyph metrics probe), font-size (`>1.5px`), font-weight (`>=100`), text-align, text-transform, borders, padding (`>4px`), and CSS grid column count.
    - **Accessibility (`a11y`, non-blocker)**: changed `title` or `aria-label` (`a11y_attr_mismatch`).
 3. **Breakpoint probes (`breakpoint_shift`)**:
